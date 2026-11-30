@@ -137,10 +137,6 @@
       "schedule": "*/10 19-23 * * *"
     },
     {
-      "path": "/api/cron/system-jobs/grade-eval",
-      "schedule": "0 5 * * *"
-    },
-    {
       "path": "/api/cron/system-audit",
       "schedule": "0 */4 * * *"
     },

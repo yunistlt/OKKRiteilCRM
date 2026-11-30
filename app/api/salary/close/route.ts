@@ -3,6 +3,7 @@ import { getSession } from '@/lib/auth';
 import { hasAnyRole } from '@/lib/rbac';
 import { supabase } from '@/utils/supabase';
 import { recalcAndPersist } from '@/lib/salary/engine';
+import { recomputeGrades } from '@/lib/salary/grades';
 import { sendPayrollToAccounting } from '@/lib/salary/notify-accounting';
 import { describeError, logError } from '@/lib/error-monitor';
 
@@ -49,7 +50,24 @@ export async function POST(req: Request) {
             new_value: { status: 'closed', closed_at: closedAt },
         });
 
-        // 3. Автоотправка ведомости в бухгалтерию. Не бросает: провал Telegram не должен
+        /**
+         * 3. Грейды по итогам месяца — ровно здесь, один раз. Закрытая ведомость
+         * больше не меняется, значит и грейд по ней окончательный: ежедневный
+         * пересчёт (крон grade-eval) был лишним и убран 30.11.2026. Повторное
+         * закрытие после переоткрытия перепишет те же записи (идемпотентно).
+         * Сбой не отменяет закрытие: табло покажет «сбой», есть ручная кнопка
+         * пересчёта в настройках грейдов.
+         */
+        let grades: { ok: boolean; effectiveFrom?: string; error?: string };
+        try {
+            const r = await recomputeGrades(Number(year), Number(month), actor);
+            grades = { ok: true, effectiveFrom: r.effectiveFrom };
+        } catch (ge: any) {
+            logError('salary/close:grades', ge, { year, month });
+            grades = { ok: false, error: describeError(ge) };
+        }
+
+        // 4. Автоотправка ведомости в бухгалтерию. Не бросает: провал Telegram не должен
         // отменять уже состоявшееся закрытие — UI покажет результат, есть ручной дубль-кнопка.
         const delivery = await sendPayrollToAccounting({
             year: Number(year),
@@ -58,7 +76,7 @@ export async function POST(req: Request) {
             trigger: 'close',
         });
 
-        return NextResponse.json({ ok: true, status: 'closed', closed_at: closedAt, delivery, canonWarning: calc.canonWarning });
+        return NextResponse.json({ ok: true, status: 'closed', closed_at: closedAt, delivery, grades, canonWarning: calc.canonWarning });
     } catch (e: any) {
         /**
          * Причину провала записываем, а не только показываем тостом.

@@ -165,7 +165,7 @@ export async function buildGradeBoard(args: {
     const prev = fromIndex(ymIndex(year, month) - 1);
     const next = fromIndex(ymIndex(year, month) + 1);
 
-    const [comp, plans, ledgerRes, evalRes] = await Promise.all([
+    const [comp, plans, ledgerRes, evalRes, prevPeriodRes] = await Promise.all([
         resolveManagerComp(asOf),
         getPlansForPeriod(year, month),
         supabase
@@ -177,6 +177,14 @@ export async function buildGradeBoard(args: {
             .from('salary_grade_eval')
             .select('manager_id,year,month,qualified,detail')
             .gte('year', prev.year - 1),
+        // Грейды по итогам прошлого месяца назначаются при закрытии его ведомости —
+        // статус нужен, чтобы отличить «ещё не закрыли» от сбоя.
+        supabase
+            .from('salary_period')
+            .select('status')
+            .eq('year', prev.year)
+            .eq('month', prev.month)
+            .maybeSingle(),
     ]);
     if (ledgerRes.error) throw ledgerRes.error;
     if (evalRes.error) throw evalRes.error;
@@ -320,15 +328,16 @@ export async function buildGradeBoard(args: {
 
     const sb = staleBasis as { year: number; month: number } | null;
     /**
-     * Грейды по прошлому месяцу пишет утренний пересчёт (8:00 по Москве).
-     * Отставание нормально только утром 1-го числа; позже — это сбой пересчёта,
-     * и называем его сбоем, а не «итоги не подведены».
+     * Грейды по итогам месяца назначаются один раз — при закрытии его ведомости
+     * (app/api/salary/close). Пока ведомость открыта, действует прошлый грейд — это
+     * норма; закрыта, а грейдов нет — сбой назначения.
      */
+    const prevClosed = (prevPeriodRes.data as any)?.status === 'closed';
     const staleNote = !sb
         ? null
-        : isCurrent && dayNow === 1
-            ? `Грейды по итогам ${MONTHS_GEN[prev.month - 1]} назначаются сегодня в 8:00 по Москве. До этого показан грейд по итогам ${MONTHS_GEN[sb.month - 1]}.`
-            : `Сбой: грейды по итогам ${MONTHS_GEN[prev.month - 1]} не назначены, в зарплате пока учтён грейд по итогам ${MONTHS_GEN[sb.month - 1]}. Сообщите руководителю.`;
+        : !prevClosed
+            ? `Ведомость за ${MONTHS_NOM[prev.month - 1]} ещё не закрыта — грейды по её итогам назначатся при закрытии. Пока действует грейд по итогам ${MONTHS_GEN[sb.month - 1]}.`
+            : `Сбой: ведомость за ${MONTHS_NOM[prev.month - 1]} закрыта, а грейды по ней не назначены. Пока действует грейд по итогам ${MONTHS_GEN[sb.month - 1]}. Сообщите руководителю.`;
 
     const anyTiers = Array.from(tiersByScheme.values())[0] ?? [];
     return {
