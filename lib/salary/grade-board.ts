@@ -320,7 +320,7 @@ export async function buildGradeBoard(args: {
 
     const sb = staleBasis as { year: number; month: number } | null;
     const staleNote = sb
-        ? `Грейды по итогам ${MONTHS_GEN[prev.month - 1]} ещё не пересчитаны — сейчас действуют грейды по итогам ${MONTHS_GEN[sb.month - 1]}.`
+        ? `Итоги ${MONTHS_GEN[prev.month - 1]} ещё не подведены — грейды по ним появятся после ночного пересчёта (каждый день в 8:00 по Москве). Пока показан грейд по итогам ${MONTHS_GEN[sb.month - 1]}.`
         : null;
 
     const anyTiers = Array.from(tiersByScheme.values())[0] ?? [];
