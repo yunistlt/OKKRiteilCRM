@@ -319,9 +319,16 @@ export async function buildGradeBoard(args: {
         : `Грейд растёт за выполнение показателей ${policy.promoteAfterMonths} мес. подряд и падает за ${policy.demoteAfterMonths} мес. невыполнения.`;
 
     const sb = staleBasis as { year: number; month: number } | null;
-    const staleNote = sb
-        ? `Итоги ${MONTHS_GEN[prev.month - 1]} ещё не подведены — грейды по ним появятся после ночного пересчёта (каждый день в 8:00 по Москве). Пока показан грейд по итогам ${MONTHS_GEN[sb.month - 1]}.`
-        : null;
+    /**
+     * Грейды по прошлому месяцу пишет утренний пересчёт (8:00 по Москве).
+     * Отставание нормально только утром 1-го числа; позже — это сбой пересчёта,
+     * и называем его сбоем, а не «итоги не подведены».
+     */
+    const staleNote = !sb
+        ? null
+        : isCurrent && dayNow === 1
+            ? `Грейды по итогам ${MONTHS_GEN[prev.month - 1]} назначаются сегодня в 8:00 по Москве. До этого показан грейд по итогам ${MONTHS_GEN[sb.month - 1]}.`
+            : `Сбой: грейды по итогам ${MONTHS_GEN[prev.month - 1]} не назначены, в зарплате пока учтён грейд по итогам ${MONTHS_GEN[sb.month - 1]}. Сообщите руководителю.`;
 
     const anyTiers = Array.from(tiersByScheme.values())[0] ?? [];
     return {
