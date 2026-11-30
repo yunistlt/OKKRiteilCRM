@@ -9,6 +9,8 @@ import ManagerSalarySimulatorModal from '../ManagerSalarySimulatorModal';
 import { CountedOrdersSplit, ConversionOrdersTable, TeamOrdersTable } from '@/components/salary/salary-drilldowns';
 import RecalcOverlay from '@/components/salary/RecalcOverlay';
 import BlockBreakdown from '@/components/salary/BlockBreakdown';
+import { GradeBoardTable } from '@/components/salary/GradeBoard';
+import type { GradeBoard } from '@/lib/salary/grade-board';
 import type { MyDashboard } from '@/lib/salary/my-dashboard';
 import type { BlockContribution } from '@/lib/salary/blocks/types';
 
@@ -25,6 +27,7 @@ export default function MySalaryPage() {
     const [loading, setLoading] = useState(true);
     const [details, setDetails] = useState<any>(null);
     const [dash, setDash] = useState<MyDashboard | null>(null);
+    const [gradeBoard, setGradeBoard] = useState<GradeBoard | null>(null);
     // Зарплаты коллег — открыты всему отделу (решение владельца 07.10.2026).
     const [colleagues, setColleagues] = useState<any[]>([]);
     const [openColleague, setOpenColleague] = useState<number | null>(null);
@@ -45,6 +48,7 @@ export default function MySalaryPage() {
             setStatus(json.period?.status ?? 'none');
             setDetails(json.details ?? null);
             setDash(json.dashboard ?? null);
+            setGradeBoard(json.gradeBoard ?? null);
             setColleagues(Array.isArray(json.colleagues) ? json.colleagues : []);
             setNeedsRecalc(!!json.needsRecalc);
         } catch (e: any) {
@@ -83,6 +87,8 @@ export default function MySalaryPage() {
     const teamRevenueNoVat: number = details?.teamRevenueNoVat ?? 0;
     const isOpen = status !== 'closed';
     const totalLabel = isOpen ? 'Прогноз ЗП' : 'ЗП к выплате';
+    // Своя строка табло грейдов — для пояснения в плитке «Грейд».
+    const myGrade = gradeBoard?.rows.find((r) => r.isMe) ?? null;
 
     return (
         <div className="mx-auto max-w-5xl space-y-3 p-3">
@@ -140,7 +146,9 @@ export default function MySalaryPage() {
                         {dash?.grade ? (
                             <Kpi label="Грейд"
                                 value={`${dash.grade.level} / ${dash.grade.top}`}
-                                meta={dash.grade.monthsToPromote != null ? `${dash.grade.streak} мес. подряд · до повышения ${dash.grade.monthsToPromote}` : `высший уровень`} />
+                                meta={myGrade
+                                    ? `${myGrade.current.k != null ? `×${myGrade.current.k.toLocaleString('ru-RU')} · ` : ''}${myGrade.current.why}`
+                                    : dash.grade.monthsToPromote != null ? `${dash.grade.streak} мес. подряд · до повышения ${dash.grade.monthsToPromote}` : `высший уровень`} />
                         ) : (
                             <Kpi label="Итого к выплате" value={rub(row.total)} meta={isOpen ? 'предварительно' : 'начислено'} />
                         )}
@@ -269,6 +277,15 @@ export default function MySalaryPage() {
                     <Section title="К_команды — заказы отдела">
                         <TeamOrdersTable orders={teamOrders} teamRevenueNoVat={teamRevenueNoVat} />
                     </Section>
+
+                    {/* ── Грейды отдела ─────────────────────────────────────
+                        У кого какой грейд и почему + гонка месяца. Открыто всем,
+                        как и зарплаты коллег (решение владельца 30.11.2026). */}
+                    {gradeBoard && gradeBoard.rows.length > 0 && (
+                        <Section title="Грейды отдела" hint="у кого какой и почему">
+                            <GradeBoardTable board={gradeBoard} isOpen={isOpen} />
+                        </Section>
+                    )}
 
                     {/* ── Зарплаты коллег ──────────────────────────────────
                         Открыто всему отделу по решению владельца 07.10.2026.

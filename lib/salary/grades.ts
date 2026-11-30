@@ -122,6 +122,25 @@ function criterionValue(metric: GradeCriterionMetric, m: ManagerMetrics, planTar
     }
 }
 
+/** Значения показателей грейда из строки расчёта ЗП (те же формулы, что criterionValue).
+ *  Строка — из salary_calc: снимок закрытого периода или живой расчёт открытого.. */
+export function valuesFromCalcRow(breakdown: any, planTarget: number | null) {
+    const orders: any[] = Array.isArray(breakdown?.countedOrders) ? breakdown.countedOrders : [];
+    const revenue = orders.reduce((s, o) => s + (Number(o.revenueNoVat) || 0), 0);
+    return (metric: GradeCriterionMetric): number => {
+        switch (metric) {
+            case 'plan_attainment':
+                return planTarget && planTarget > 0 ? (revenue / planTarget) * 100 : 0;
+            case 'conversion':
+                return Number(breakdown?.conversionPct) || 0;
+            case 'okk_total_score':
+                return Number(breakdown?.qualityScore) || 0;
+            case 'avg_check':
+                return orders.length > 0 ? revenue / orders.length : 0;
+        }
+    };
+}
+
 export interface CriterionEval {
     metric: GradeCriterionMetric;
     label: string;
@@ -265,18 +284,45 @@ export function evaluatePrizeMonth(
     comp: Map<number, { schemeCode: string }>,
     planByManager: Map<number, number>,
 ): PrizeMonthEval[] {
+    const metricsById = new Map(managers.map((m) => [m.managerId, m]));
+    return evaluatePrizeValues(
+        policy,
+        Array.from(comp.keys()).map((managerId) => {
+            const m = metricsById.get(managerId);
+            const planTarget = planByManager.get(managerId) ?? null;
+            return {
+                managerId,
+                schemeCode: comp.get(managerId)?.schemeCode ?? null,
+                value: (metric: GradeCriterionMetric) => (m ? criterionValue(metric, m, planTarget) : 0),
+            };
+        }),
+    );
+}
+
+/** Вход приза: менеджер + как достать значение показателя (из метрик или из готового расчёта ЗП). */
+export interface PrizeValueInput {
+    managerId: number;
+    schemeCode: string | null;
+    value: (metric: GradeCriterionMetric) => number;
+}
+
+/**
+ * Ядро приза месяца над готовыми значениями показателей. Его же зовёт табло
+ * грейдов (lib/salary/grade-board.ts) поверх строк расчёта ЗП, чтобы «гонка
+ * месяца» на экране и ночной пересчёт раздавали места одним и тем же кодом.
+ */
+export function evaluatePrizeValues(policy: GradePolicy, inputs: PrizeValueInput[]): PrizeMonthEval[] {
     const prize = policy.prize;
     if (!prize) throw new Error('Политика грейдов в режиме «приз месяца» без параметров приза (gate/tiebreak)');
-    const metricsById = new Map(managers.map((m) => [m.managerId, m]));
-    const cohortKey = (managerId: number) => (policy.cohort === 'scheme' ? comp.get(managerId)?.schemeCode ?? '∅' : 'all');
+    const schemeById = new Map(inputs.map((i) => [i.managerId, i.schemeCode]));
+    const cohortKey = (managerId: number) => (policy.cohort === 'scheme' ? schemeById.get(managerId) ?? '∅' : 'all');
     const comparator = prize.gate.comparator ?? 'gte';
 
     const entrants: PrizeEntrant[] = [];
     const valuesById = new Map<number, { gate: number; scores: number[] }>();
-    for (const managerId of Array.from(comp.keys())) {
-        const m = metricsById.get(managerId);
-        const planTarget = planByManager.get(managerId) ?? null;
-        const val = (metric: GradeCriterionMetric) => (m ? criterionValue(metric, m, planTarget) : 0);
+    for (const input of inputs) {
+        const managerId = input.managerId;
+        const val = input.value;
         const gateValue = val(prize.gate.metric);
         const scores = prize.tiebreak.map((metric) => val(metric));
         const gatePassed = comparator === 'lte' ? gateValue <= prize.gate.threshold : gateValue >= prize.gate.threshold;
@@ -308,7 +354,7 @@ export function evaluatePrizeMonth(
                 rank: i + 1, // позиция показателя в приоритете, не место менеджера
             })),
         ];
-        return { ...a, schemeCode: comp.get(a.managerId)?.schemeCode ?? null, criteria };
+        return { ...a, schemeCode: schemeById.get(a.managerId) ?? null, criteria };
     });
 }
 
@@ -493,14 +539,43 @@ async function recomputeMonthlyPrize(args: {
 }): Promise<GradeRecomputeResult> {
     const { policy, throughYear, throughMonth, throughStart, effectiveFrom, actor } = args;
 
-    const [pm, compMap, plans, prevGrades] = await Promise.all([
-        collectPeriodMetrics(throughYear, throughMonth),
+    /**
+     * Показатели месяца берём из расчёта ЗП, а не собираем заново из заказов.
+     *
+     * Закрытый месяц — из зафиксированной ведомости: грейд обязан опираться на
+     * те же цифры, по которым заплатили, и это дешёвое чтение. Раньше здесь
+     * заново гонялся полный сбор показателей (collectPeriodMetrics), и ночной
+     * крон в 8 утра по Москве на холодной базе упирался в лимит запроса 8 с:
+     * весь ноябрь 2026 пересчёт падал с «statement timeout», и грейды по итогам
+     * октября так и не встали. Открытый месяц (запасной путь «прошлый
+     * календарный») считается живьём тем же расчётом, что видит «Моя зарплата».
+     * Модуль грузим лениво: period-view → engine → grades — кольцо импортов.
+     */
+    const { loadPeriodView } = await import('@/lib/salary/period-view');
+    const [view, compMap, plans, prevGrades] = await Promise.all([
+        loadPeriodView(throughYear, throughMonth, { includeEngineers: false }),
         resolveManagerComp(throughStart),
         getPlansForPeriod(throughYear, throughMonth),
         resolveManagerGrades(throughStart),
     ]);
     const comp = new Map(Array.from(compMap.values()).map((c) => [c.managerId, { schemeCode: c.schemeCode }]));
-    const evals = evaluatePrizeMonth(policy, pm.managers, comp, plans.personal);
+    let evals: PrizeMonthEval[];
+    if (view.status === 'none') {
+        // Периода нет вовсе (месяц никто не открывал) — считаем показатели из заказов.
+        const pm = await collectPeriodMetrics(throughYear, throughMonth);
+        evals = evaluatePrizeMonth(policy, pm.managers, comp, plans.personal);
+    } else {
+        const rowById = new Map(view.rows.map((r) => [Number(r.manager_id), r]));
+        evals = evaluatePrizeValues(
+            policy,
+            Array.from(comp.keys()).map((managerId) => {
+                const row = rowById.get(managerId);
+                const value = valuesFromCalcRow(row?.breakdown, plans.personal.get(managerId) ?? null);
+                // Нет строки расчёта = нет показателей за месяц → нули, допуск не пройден.
+                return { managerId, schemeCode: comp.get(managerId)?.schemeCode ?? null, value: row ? value : () => 0 };
+            }),
+        );
+    }
 
     // кэш оценок (прозрачность отчёта): qualified = прошёл гейт
     const evalRows = evals.map((e) => ({
@@ -539,7 +614,7 @@ async function recomputeMonthlyPrize(args: {
         action: 'recompute',
         actor,
         old_value: null,
-        new_value: { mode: 'monthly_prize', throughMonth: throughStart, managers: rows.length, winners: rows.filter((r) => r.place === 1).length },
+        new_value: { mode: 'monthly_prize', throughMonth: throughStart, basis: view.status === 'closed' ? 'snapshot' : view.status === 'open' ? 'live' : 'metrics', managers: rows.length, winners: rows.filter((r) => r.place === 1).length },
     });
 
     return { throughYear, throughMonth, effectiveFrom, mode: policy.mode, rows };

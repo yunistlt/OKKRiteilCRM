@@ -174,6 +174,7 @@ export const DEFAULT_ROUTE_RULES: RouteRule[] = [
     { prefix: '/salary/settings', label: 'Настройки мотивации', description: 'Конструктор схем, ставки, пороги, планы и грейды.', category: 'Зарплата', allowed: ['admin', 'rop'] },
     { prefix: '/salary/my', label: 'Моя зарплата', description: 'Просмотр собственной зарплаты и разбивки менеджером.', category: 'Зарплата', allowed: ['admin', 'rop', 'manager'] },
     { prefix: '/api/salary/my', label: 'API моей зарплаты', description: 'Чтение собственной зарплаты менеджером.', category: 'Зарплата', allowed: ['admin', 'rop', 'manager'] },
+    { prefix: '/api/salary/grade-board', label: 'API рейтинга грейдов', description: 'Грейды отдела, почему они такие, и гонка за грейд в текущем месяце (блок на «Моём дне»).', category: 'Зарплата', allowed: ['admin', 'rop', 'manager'] },
     { prefix: '/api/salary/sim-manager', label: 'API персонального симулятора ЗП', description: 'Срез показателей менеджера для симулятора ЗП (менеджер — только свой).', category: 'Зарплата', allowed: ['admin', 'rop', 'manager'] },
     { prefix: '/salary', label: 'Зарплата', description: 'Ведомость и дашборд ЗП отдела. Закрытие периода и настройки мотивации — отдельными правилами, бухгалтеру они закрыты.', category: 'Зарплата', allowed: ['admin', 'rop', 'buhgalter'] },
     { prefix: '/api/salary', label: 'API зарплаты', description: 'Чтение расчёта ЗП и выгрузка ведомости.', category: 'Зарплата', allowed: ['admin', 'rop', 'buhgalter'] },

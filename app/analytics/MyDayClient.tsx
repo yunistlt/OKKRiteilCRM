@@ -17,6 +17,7 @@
  * экран его только показывает: второй сортировки здесь нет.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { GradeRaceCard } from '@/components/salary/GradeBoard';
 import { openTaskNote } from '@/lib/sales-rop/touch-rules';
 import Link from 'next/link';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
@@ -190,6 +191,7 @@ export default function MyDayClient() {
 
             <div className="space-y-4">
                 <PlanCard plan={day.plan} />
+                <GradeRaceCard />
                 <FunnelCard funnel={day.funnel} />
                 <MetricsCard metrics={day.metrics} plan={day.plan} counts={day.counts} />
                 <UpcomingCard actions={day.all} />

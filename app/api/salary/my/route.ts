@@ -5,6 +5,7 @@ import { supabase } from '@/utils/supabase';
 import { buildTeamOrders, buildIncomingByManager } from '@/lib/salary/report-details';
 import { getRecalcState } from '@/lib/salary/recalc-state';
 import { buildMyDashboard } from '@/lib/salary/my-dashboard';
+import { buildGradeBoard } from '@/lib/salary/grade-board';
 import { ensurePeriodForMonth, loadPeriodView } from '@/lib/salary/period-view';
 
 export const dynamic = 'force-dynamic';
@@ -114,6 +115,19 @@ export async function GET(req: Request) {
             periodRows: view.rows,
         });
 
+        /**
+         * Табло грейдов отдела: у кого какой грейд и почему + гонка месяца.
+         * Открыто всем, как и зарплаты коллег (решение владельца 30.11.2026).
+         * Строится поверх уже посчитанных строк — лишнего расчёта нет. Сбой табло
+         * не должен ронять саму зарплату, поэтому отдельно.
+         */
+        let gradeBoard = null;
+        try {
+            gradeBoard = await buildGradeBoard({ year, month, rows: view.rows, viewerId: Number(mid) });
+        } catch (e: any) {
+            console.error('[salary/my] grade board failed', e?.message);
+        }
+
         return NextResponse.json({
             period: { year, month, status: view.status, closed_at: view.closedAt, closed_by: view.closedBy },
             rows,
@@ -124,6 +138,7 @@ export async function GET(req: Request) {
             colleagues,
             details: { teamOrders: team.orders, teamRevenueNoVat: team.teamRevenueNoVat, incoming: incomingByManager[Number(mid)] ?? [] },
             dashboard,
+            gradeBoard,
         });
     } catch (e: any) {
         return NextResponse.json({ error: e.message }, { status: 500 });
