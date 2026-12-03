@@ -75,6 +75,7 @@ export const NAV_GROUPS: NavGroup[] = [
             title: 'Юридический отдел',
             items: [
                 { name: 'Документы на согласовании', href: '/legal/approvals', icon: '📝', allowed: ['admin', 'jurist'] },
+                { name: 'Претензии', href: '/legal/claims', icon: '📨', allowed: ['admin', 'jurist'] },
                 { name: 'Суды', href: '/legal/matters', icon: '⚖️', allowed: ['admin', 'jurist'] },
                 { name: 'Исполнительные производства', href: '/legal', icon: '📑', allowed: ['admin', 'okk', 'rop', 'manager', 'jurist'] },
             ]

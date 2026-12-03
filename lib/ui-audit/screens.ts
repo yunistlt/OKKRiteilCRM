@@ -132,6 +132,7 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
     { key: 'help-article', title: 'Инструкция', section: 'CRM', path: '/help/bulk-email', route: '/help/[slug]' },
     { key: 'calls', title: 'Звонки', section: 'CRM', path: '/calls', route: '/calls' },
     { key: 'legal-approvals', title: 'Документы на согласовании', section: 'Юридический отдел', path: '/legal/approvals', route: '/legal/approvals' },
+    { key: 'legal-claims', title: 'Претензии', section: 'Юридический отдел', path: '/legal/claims', route: '/legal/claims' },
     { key: 'legal-matters', title: 'Суды', section: 'Юридический отдел', path: '/legal/matters', route: '/legal/matters' },
     { key: 'legal-matter-card', title: 'Карточка дела', section: 'Юридический отдел', path: '/legal/matters/1', route: '/legal/matters/[id]' },
 
