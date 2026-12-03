@@ -18,11 +18,13 @@ import {
   type MatterRowUi,
 } from './matters-shared';
 import RiskAmount from './RiskAmount';
+import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import MatterEventForm from './MatterEventForm';
 import MatterMoneyBlock from './MatterMoneyBlock';
 import MatterLinkForm from './MatterLinkForm';
 import MatterDocumentForm from './MatterDocumentForm';
 import MatterJuristBlock from './MatterJuristBlock';
+import MatterStageSelect from './MatterStageSelect';
 
 type Card = {
   matter: MatterRowUi;
@@ -30,6 +32,7 @@ type Card = {
   links: any[];
   documents: any[];
   facts: any[];
+  tseh_order_url: string | null;
 };
 
 const DOC_KIND_LABELS: Record<string, string> = {
@@ -100,9 +103,7 @@ export default function MatterCard({ id }: { id: number }) {
             ← Суды
           </button>
           <h1 className="text-xl font-bold text-gray-900">Дело {matter.matter_no}</h1>
-          <span className="bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-800">
-            {dictName(dictionaries, 'stage', matter.stage)}
-          </span>
+          <MatterStageSelect matterId={matter.id} stage={matter.stage} dictionaries={dictionaries} onChanged={load} />
           <span className="text-xs text-gray-500">{dictName(dictionaries, 'status', matter.status)}</span>
         </div>
         <div className="text-xs text-gray-600">
@@ -150,7 +151,20 @@ export default function MatterCard({ id }: { id: number }) {
             <Row label="Предмет" value={matter.subject} />
             <Row label="Наша позиция" value={matter.our_position} />
             <Row label="Договор" value={matter.contract_no} extra={matter.contract_date ? formatDate(matter.contract_date) : null} />
-            <Row label="Заказ в CRM" value={matter.order_number} />
+            <div className="flex gap-2 border-b border-gray-100 py-1 text-xs last:border-0">
+              <div className="w-40 shrink-0 text-gray-500">Заказ</div>
+              <div className="flex flex-wrap items-baseline gap-3 text-gray-900">
+                {matter.order_number ? <OrderNumberLink number={matter.order_number} /> : <span className="text-gray-300">—</span>}
+                {card.tseh_order_url && (
+                  <a href={card.tseh_order_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-700 hover:underline">
+                    Открыть в ЦехУспехе ↗
+                  </a>
+                )}
+                {matter.order_number && !card.tseh_order_url && (
+                  <span className="text-gray-400">в ЦехУспехе заказ не найден</span>
+                )}
+              </div>
+            </div>
           </Panel>
 
           <Panel title="Журнал дела">

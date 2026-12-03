@@ -3,6 +3,7 @@
 // Главное правило раздела: «последнее действие» нигде не хранится — оно всегда
 // берётся из журнала. Поэтому список дел собирается вместе с последним событием,
 // а не читает колонку, которая могла отстать от истории.
+import { findTsehOrderId, tsehOrderUrl } from '@/lib/tseh-web';
 import { supabase } from '@/utils/supabase';
 import { calcFinancialRisk, type RiskBreakdown } from './money';
 import { evaluateDeadlines, type DeadlineState } from './deadlines';
@@ -107,6 +108,8 @@ export type MatterCard = {
   links: LegalMatterLink[];
   documents: any[];
   facts: any[];
+  /** Заказ дела в веб-версии ЦехУспеха; null — заказа нет или ЦУ его не знает. */
+  tseh_order_url: string | null;
 };
 
 export async function getMatterCard(id: number): Promise<MatterCard | null> {
@@ -114,11 +117,12 @@ export async function getMatterCard(id: number): Promise<MatterCard | null> {
   if (error) throw error;
   if (!matter) return null;
 
-  const [{ data: events }, { data: links }, { data: documents }, { data: facts }] = await Promise.all([
+  const [{ data: events }, { data: links }, { data: documents }, { data: facts }, tsehOrderId] = await Promise.all([
     supabase.from('legal_matter_events').select('*').eq('matter_id', id).order('event_on', { ascending: false }).order('id', { ascending: false }),
     supabase.from('legal_matter_links').select('*').eq('matter_id', id),
     supabase.from('legal_matter_documents').select('*').eq('matter_id', id).order('created_at', { ascending: false }),
     supabase.from('legal_matter_field_facts').select('*').eq('matter_id', id).order('created_at', { ascending: false }),
+    findTsehOrderId((matter as any).order_number),
   ]);
 
   const list = (events || []) as LegalMatterEvent[];
@@ -129,6 +133,7 @@ export async function getMatterCard(id: number): Promise<MatterCard | null> {
     links: (links || []) as LegalMatterLink[],
     documents: documents || [],
     facts: facts || [],
+    tseh_order_url: tsehOrderId ? tsehOrderUrl(tsehOrderId) : null,
   };
 }
 

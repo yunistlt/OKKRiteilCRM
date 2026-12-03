@@ -3,7 +3,7 @@
 // они живут в «Судах» (/legal/matters).
 // Отдельной страницы «Рекламации» в ЦУ нет: это блок «Аналитика → Анализ NPS»,
 // прямого адреса у него нет, поэтому ведём на веб-версию ЦУ и подсказываем путь.
-const TSEH_WEB_URL = 'https://erp.zmksoft.ru';
+import { TSEH_WEB_URL } from '@/lib/tseh-web';
 
 export default function ClaimsPage() {
   return (
@@ -23,6 +23,9 @@ export default function ClaimsPage() {
         <div className="mt-1 text-xs text-gray-600">
           Рекламации по отгруженным заказам ведутся в веб-версии ЦехУспеха. Там откройте
           «Аналитика → Анализ NPS», блок «Рекламации».
+        </div>
+        <div className="mt-1 text-xs text-gray-600">
+          Заказ конкретного спора открывается из карточки дела в «Судах»: ссылка «Открыть в ЦехУспехе» рядом с номером заказа.
         </div>
         <a
           href={TSEH_WEB_URL}

@@ -20,6 +20,7 @@ import {
 } from './matters-shared';
 import NewMatterForm from './NewMatterForm';
 import RiskAmount from './RiskAmount';
+import MatterStageSelect from './MatterStageSelect';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
 
 type Summary = {
@@ -281,10 +282,8 @@ export default function MattersRegistry() {
                   {row.subject || <Dash />}
                 </td>
                 <td className="px-2 py-2">{dictName(dictionaries, 'matter_side', row.matter_side)}</td>
-                <td className="px-2 py-2">
-                  <span className="bg-gray-100 px-1 py-0.5 font-semibold text-gray-800">
-                    {dictName(dictionaries, 'stage', row.stage)}
-                  </span>
+                <td className="px-2 py-2" onClick={(event) => event.stopPropagation()}>
+                  <MatterStageSelect matterId={row.id} stage={row.stage} dictionaries={dictionaries} onChanged={() => void load()} />
                 </td>
                 <td className="px-2 py-2">
                   {row.last_event ? (
