@@ -8,12 +8,14 @@ import { useRouter } from 'next/navigation';
 import {
   ATTENTION_LABELS,
   dictName,
+  entityName,
   formatDate,
   formatDueHint,
   formatMoney,
   formatMoneyShort,
   type AttentionRow,
   type Dictionaries,
+  type LegalEntityRow,
   type MatterRowUi,
 } from './matters-shared';
 import NewMatterForm from './NewMatterForm';
@@ -39,6 +41,7 @@ export default function MattersRegistry() {
   const [attention, setAttention] = useState<AttentionRow[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [dictionaries, setDictionaries] = useState<Dictionaries>({});
+  const [entities, setEntities] = useState<LegalEntityRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stageFilter, setStageFilter] = useState('');
@@ -71,7 +74,10 @@ export default function MattersRegistry() {
       try {
         const response = await fetch('/api/legal/matters/dictionaries');
         const payload = await response.json();
-        if (response.ok) setDictionaries(payload.dictionaries || {});
+        if (response.ok) {
+          setDictionaries(payload.dictionaries || {});
+          setEntities(payload.entities || []);
+        }
       } catch {
         // Справочник не загрузился — покажем коды, но раздел не уроним.
       }
@@ -82,11 +88,19 @@ export default function MattersRegistry() {
     const needle = query.trim().toLowerCase();
     if (!needle) return matters;
     return matters.filter((row) =>
-      [row.matter_no, row.counterparty_name, row.counterparty_inn, row.subject, row.contract_no]
+      [
+        row.matter_no,
+        row.counterparty_name,
+        row.counterparty_inn,
+        row.subject,
+        row.contract_no,
+        row.note,
+        row.our_entity_inn ? entityName(entities, row.our_entity_inn) : null,
+      ]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(needle)),
     );
-  }, [matters, query]);
+  }, [matters, query, entities]);
 
   const stages = dictionaries.stage || [];
 
@@ -94,7 +108,7 @@ export default function MattersRegistry() {
     <div className="min-h-screen bg-gray-50 p-4">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
         <div className="flex items-baseline gap-3">
-          <h1 className="text-xl font-bold text-gray-900">Претензионно-исковая работа</h1>
+          <h1 className="text-xl font-bold text-gray-900">Суды</h1>
           <a href="/legal" className="text-xs font-semibold text-gray-500 hover:text-gray-900">
             Исполнительные производства →
           </a>
@@ -124,6 +138,7 @@ export default function MattersRegistry() {
       {creating && (
         <NewMatterForm
           dictionaries={dictionaries}
+          entities={entities}
           onCreated={() => {
             setCreating(false);
             void load();
@@ -201,7 +216,7 @@ export default function MattersRegistry() {
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Поиск: номер дела, контрагент, ИНН, суть"
+          placeholder="Поиск: номер дела, контрагент, ИНН, суть, юрлицо, комментарий"
           className="ml-auto w-72 border border-gray-300 px-2 py-1 text-xs"
         />
         <ClearFiltersButton
@@ -217,6 +232,7 @@ export default function MattersRegistry() {
           <thead className="bg-gray-100 text-left text-gray-600">
             <tr>
               <th className="px-2 py-2">Дело</th>
+              <th className="px-2 py-2">Юрлицо группы</th>
               <th className="px-2 py-2">Контрагент</th>
               <th className="px-2 py-2">Категория</th>
               <th className="px-2 py-2">Суть</th>
@@ -226,12 +242,13 @@ export default function MattersRegistry() {
               <th className="px-2 py-2">Следующее действие</th>
               <th className="px-2 py-2">Срок</th>
               <th className="px-2 py-2 text-right">На кону</th>
+              <th className="px-2 py-2">Комментарий юриста</th>
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={10} className="px-2 py-4 text-center text-gray-500">
+                <td colSpan={12} className="px-2 py-4 text-center text-gray-500">
                   Загружаем…
                 </td>
               </tr>
@@ -239,7 +256,7 @@ export default function MattersRegistry() {
 
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={10} className="px-2 py-4 text-center text-gray-500">
+                <td colSpan={12} className="px-2 py-4 text-center text-gray-500">
                   Дел пока нет. Первое заводится кнопкой «Новое дело».
                 </td>
               </tr>
@@ -252,6 +269,9 @@ export default function MattersRegistry() {
                 className="cursor-pointer border-b border-gray-100 hover:bg-gray-50"
               >
                 <td className="px-2 py-2 font-semibold text-gray-900">{row.matter_no}</td>
+                <td className="whitespace-nowrap px-2 py-2">
+                  {row.our_entity_inn ? entityName(entities, row.our_entity_inn) : <Dash />}
+                </td>
                 <td className="px-2 py-2">
                   {row.counterparty_name || <Dash />}
                   {row.counterparty_inn && <div className="text-[11px] text-gray-400">ИНН {row.counterparty_inn}</div>}
@@ -287,6 +307,9 @@ export default function MattersRegistry() {
                 </td>
                 <td className="px-2 py-2 text-right">
                   <RiskAmount risk={row.risk} dictionaries={dictionaries} />
+                </td>
+                <td className="max-w-xs truncate px-2 py-2" title={row.note || ''}>
+                  {row.note || <Dash />}
                 </td>
               </tr>
             ))}

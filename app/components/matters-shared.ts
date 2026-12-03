@@ -46,6 +46,12 @@ export function dictName(dictionaries: Dictionaries, kind: string, code: string 
   return found?.name || String(code);
 }
 
+/** Название нашего юрлица по ИНН; неизвестный ИНН показываем как есть, чтобы не терять данные. */
+export function entityName(entities: LegalEntityRow[], inn: string | null | undefined): string {
+  if (!inn) return '—';
+  return entities.find((entity) => entity.inn === inn)?.short_name || `ИНН ${inn}`;
+}
+
 export function dictColor(dictionaries: Dictionaries, kind: string, code: string | null | undefined): string | null {
   if (!code) return null;
   return dictionaries[kind]?.find((item) => item.code === code)?.color || null;

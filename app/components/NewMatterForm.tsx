@@ -3,15 +3,17 @@
 // Заведение дела. Полей намеренно мало: из опыта карточек ИП — форму на 30 полей
 // не заполняют, раздел умирает. Остальное дозаполняется в карточке и ботом из документов.
 import { useState } from 'react';
-import type { Dictionaries } from './matters-shared';
+import type { Dictionaries, LegalEntityRow } from './matters-shared';
 
 type Props = {
   dictionaries: Dictionaries;
+  entities: LegalEntityRow[];
   onCreated: () => void;
 };
 
-export default function NewMatterForm({ dictionaries, onCreated }: Props) {
+export default function NewMatterForm({ dictionaries, entities, onCreated }: Props) {
   const [form, setForm] = useState({
+    our_entity_inn: '',
     counterparty_name: '',
     counterparty_inn: '',
     matter_side: 'respondent',
@@ -22,6 +24,7 @@ export default function NewMatterForm({ dictionaries, onCreated }: Props) {
     next_action: '',
     next_action_due: '',
     claim_right_on: '',
+    note: '',
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +61,21 @@ export default function NewMatterForm({ dictionaries, onCreated }: Props) {
       <div className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-700">Новое дело</div>
 
       <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+        <Field label="Юрлицо группы">
+          <select
+            value={form.our_entity_inn}
+            onChange={(event) => set('our_entity_inn', event.target.value)}
+            className="w-full border border-gray-300 px-2 py-1 text-xs"
+          >
+            <option value="">—</option>
+            {entities.map((entity) => (
+              <option key={entity.inn} value={entity.inn}>
+                {entity.short_name}
+              </option>
+            ))}
+          </select>
+        </Field>
+
         <Field label="Контрагент">
           <input
             value={form.counterparty_name}
@@ -155,6 +173,18 @@ export default function NewMatterForm({ dictionaries, onCreated }: Props) {
             value={form.next_action_due}
             onChange={(event) => set('next_action_due', event.target.value)}
             className="w-full border border-gray-300 px-2 py-1 text-xs"
+          />
+        </Field>
+      </div>
+
+      <div className="mt-2">
+        <Field label="Комментарий юриста">
+          <textarea
+            value={form.note}
+            onChange={(event) => set('note', event.target.value)}
+            rows={2}
+            className="w-full border border-gray-300 px-2 py-1 text-xs"
+            placeholder="Важные замечания по делу"
           />
         </Field>
       </div>

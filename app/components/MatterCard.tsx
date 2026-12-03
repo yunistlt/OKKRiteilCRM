@@ -14,6 +14,7 @@ import {
   formatDueHint,
   formatMoney,
   type Dictionaries,
+  type LegalEntityRow,
   type MatterRowUi,
 } from './matters-shared';
 import RiskAmount from './RiskAmount';
@@ -21,6 +22,7 @@ import MatterEventForm from './MatterEventForm';
 import MatterMoneyBlock from './MatterMoneyBlock';
 import MatterLinkForm from './MatterLinkForm';
 import MatterDocumentForm from './MatterDocumentForm';
+import MatterJuristBlock from './MatterJuristBlock';
 
 type Card = {
   matter: MatterRowUi;
@@ -46,6 +48,7 @@ export default function MatterCard({ id }: { id: number }) {
   const router = useRouter();
   const [card, setCard] = useState<Card | null>(null);
   const [dictionaries, setDictionaries] = useState<Dictionaries>({});
+  const [entities, setEntities] = useState<LegalEntityRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,7 +75,10 @@ export default function MatterCard({ id }: { id: number }) {
       try {
         const response = await fetch('/api/legal/matters/dictionaries');
         const payload = await response.json();
-        if (response.ok) setDictionaries(payload.dictionaries || {});
+        if (response.ok) {
+          setDictionaries(payload.dictionaries || {});
+          setEntities(payload.entities || []);
+        }
       } catch {
         // Без справочника покажем коды — раздел важнее красоты.
       }
@@ -91,7 +97,7 @@ export default function MatterCard({ id }: { id: number }) {
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
         <div className="flex items-baseline gap-3">
           <button onClick={() => router.push('/legal/matters')} className="text-xs font-semibold text-gray-500 hover:text-gray-900">
-            ← Реестр дел
+            ← Суды
           </button>
           <h1 className="text-xl font-bold text-gray-900">Дело {matter.matter_no}</h1>
           <span className="bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-800">
@@ -133,10 +139,11 @@ export default function MatterCard({ id }: { id: number }) {
             </div>
           </Panel>
 
+          <MatterJuristBlock key={`${matter.our_entity_inn}|${matter.note}`} matter={matter} entities={entities} onSaved={load} />
+
           <Panel title="Суть спора">
             <Row label="Контрагент" value={matter.counterparty_name} extra={matter.counterparty_inn ? `ИНН ${matter.counterparty_inn}` : null} />
             <Row label="Представитель" value={matter.counterparty_rep} />
-            <Row label="Наше юрлицо" value={matter.our_entity_inn} />
             <Row label="Сторона" value={dictName(dictionaries, 'matter_side', matter.matter_side)} />
             <Row label="Категория" value={dictName(dictionaries, 'category', matter.category)} />
             <Row label="Причина" value={dictName(dictionaries, 'cause', matter.cause)} />
