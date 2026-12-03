@@ -1,12 +1,19 @@
 'use client';
 
 // Реестр исполнительных производств — по сути CRM по ИП: строка = производство.
-// Новая строка заводится прямо в таблице, файлы грузятся и отсюда, и из карточки.
-// Клик по строке открывает карточку.
+// Новое производство заводится формой над таблицей, файлы грузятся и из строки,
+// и из карточки. Клик по строке открывает карточку.
+//
+// Таблица — общая GoldTable по золотому стандарту (golds/GOLD_UI_TABLES.md).
+// Андрей 03.12.2026: «в других разделах юр отдела тоже должны быть таблицы по голду».
+// Раньше новая строка вводилась прямо в таблице; при настраиваемых колонках
+// такая строка разъезжается, поэтому она стала формой над таблицей.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ENFORCEMENT_STATUSES, ENFORCEMENT_STATUS_LABELS } from '@/lib/legal-enforcement/types';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
+import GoldTable, { Dash, GoldSearch, type GoldColumn } from '@/components/ui/GoldTable';
+import { formatIntRu } from '@/lib/format';
 import {
   ENFORCEMENT_STATUS_STYLES,
   PROJECT_LABELS,
@@ -16,10 +23,6 @@ import {
   type EnforcementCase,
 } from './enforcement-shared';
 
-function Dash() {
-  return <span className="text-gray-300">—</span>;
-}
-
 export default function EnforcementRegistry() {
   const router = useRouter();
   const [cases, setCases] = useState<EnforcementCase[]>([]);
@@ -27,6 +30,7 @@ export default function EnforcementRegistry() {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [query, setQuery] = useState('');
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -57,8 +61,6 @@ export default function EnforcementRegistry() {
     );
   }, [cases, query]);
 
-  // Образцы считаем отдельно: их суммы не имеют отношения к долгам группы,
-  // а попав в итог, поехали бы дальше в ФД-отчёт.
   const totals = useMemo(() => {
     const real = rows.filter((row) => !row.is_sample);
     return {
@@ -68,148 +70,167 @@ export default function EnforcementRegistry() {
     };
   }, [rows]);
 
+  const statusLabel = (status: string) =>
+    ENFORCEMENT_STATUS_LABELS[status as keyof typeof ENFORCEMENT_STATUS_LABELS] || status;
+
+  const columns: GoldColumn<EnforcementCase>[] = useMemo(() => [
+    {
+      key: 'case_number', title: 'Номер ИП', group: 'Основное', locked: true,
+      render: (row) => (
+        <span className="font-semibold text-gray-900">
+          {row.is_sample && (
+            <span className="mr-1 bg-violet-600 px-1 py-[1px] text-[10px] font-black uppercase text-white">образец</span>
+          )}
+          {row.case_number || <Dash />}
+        </span>
+      ),
+      sortValue: (row) => row.case_number,
+    },
+    {
+      key: 'debtor', title: 'Должник', group: 'Стороны', locked: true,
+      render: (row) => (
+        <>
+          {row.debtor_name || <Dash />}
+          {row.project && <span className="ml-1 text-gray-400">· {PROJECT_LABELS[row.project] || row.project}</span>}
+        </>
+      ),
+      sortValue: (row) => row.debtor_name,
+    },
+    {
+      key: 'claimant', title: 'Взыскатель', group: 'Стороны',
+      render: (row) => row.claimant_name || <Dash />,
+      sortValue: (row) => row.claimant_name,
+    },
+    {
+      key: 'ground', title: 'Основание', group: 'Основное',
+      render: (row) => humanFieldValue('ground', row.ground),
+      sortValue: (row) => (row.ground ? String(humanFieldValue('ground', row.ground)) : null),
+    },
+    {
+      key: 'debt', title: 'Долг', group: 'Деньги', align: 'right',
+      render: (row) => <span className="tabular-nums">{formatMoney(row.debt_amount_kopecks)}</span>,
+      sortValue: (row) => (row.debt_amount_kopecks === null || row.debt_amount_kopecks === undefined ? null : Number(row.debt_amount_kopecks)),
+    },
+    {
+      key: 'started_on', title: 'Возбуждено', group: 'Основное',
+      render: (row) => (row.started_on ? formatDate(row.started_on) : <Dash />),
+      sortValue: (row) => row.started_on,
+    },
+    {
+      key: 'status', title: 'Статус', group: 'Основное',
+      render: (row) => (
+        <span className={`px-2 py-1 text-[10px] font-bold uppercase ${ENFORCEMENT_STATUS_STYLES[row.status] || 'bg-gray-100 text-gray-700'}`}>
+          {statusLabel(row.status)}
+        </span>
+      ),
+      sortValue: (row) => statusLabel(row.status),
+    },
+    {
+      key: 'pending', title: 'На проверке', group: 'Разбор', align: 'right',
+      render: (row) => ((row.pending_facts || 0) > 0
+        ? <span className="bg-amber-100 px-2 py-1 font-bold text-amber-800">{formatIntRu(row.pending_facts)}</span>
+        : <Dash />),
+      sortValue: (row) => row.pending_facts || 0,
+    },
+    {
+      key: 'documents', title: 'Документы', group: 'Разбор',
+      render: (row) => (
+        <div className="flex items-center gap-2">
+          <span className={(row.documents_count || 0) > 0 ? 'text-gray-700' : 'text-gray-300'}>
+            {(row.documents_count || 0) > 0 ? `${formatIntRu(row.documents_count)} шт.` : '—'}
+          </span>
+          <RowUpload caseId={row.id} onUploaded={load} />
+        </div>
+      ),
+      sortValue: (row) => row.documents_count || 0,
+    },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ], [load]);
+
+  const filtersOn = Boolean(statusFilter || query);
+
   return (
-    <div className="min-h-screen bg-gray-50 p-4">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
+    <div className="flex h-screen flex-col bg-gray-50 p-4">
+      <div className="mb-3 flex shrink-0 flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
         <div className="flex items-baseline gap-3">
           <h1 className="text-xl font-bold text-gray-900">Исполнительные производства</h1>
           <a href="/legal/helpdesk" className="text-xs font-semibold text-gray-500 hover:text-gray-900">
             Юридический помощник и договоры →
           </a>
         </div>
-        <div className="flex flex-wrap gap-4 text-xs text-gray-600">
+        <div className="flex flex-wrap items-center gap-4 text-xs text-gray-600">
           <span>
-            Производств: <span className="font-semibold text-gray-900">{rows.length}</span>
+            Производств: <span className="font-semibold text-gray-900">{formatIntRu(rows.length)}</span>
           </span>
           <span>
             Долг всего: <span className="font-semibold text-gray-900">{formatMoney(totals.debt)}</span>
           </span>
           <span>
-            Требуют проверки: <span className="font-semibold text-amber-700">{totals.review}</span>
+            Требуют проверки: <span className="font-semibold text-amber-700">{formatIntRu(totals.review)}</span>
           </span>
           {totals.samples > 0 && (
             <span>
-              Из них образцов: <span className="font-semibold text-violet-700">{totals.samples}</span>{' '}
+              Из них образцов: <span className="font-semibold text-violet-700">{formatIntRu(totals.samples)}</span>{' '}
               <span className="text-gray-400">(в суммы не входят)</span>
             </span>
           )}
+          <button
+            onClick={() => setCreating((value) => !value)}
+            className="bg-gray-900 px-3 py-1 text-xs font-semibold text-white hover:bg-gray-700"
+          >
+            {creating ? 'Отменить' : '+ Новое производство'}
+          </button>
         </div>
       </div>
 
-      <div className="mb-2 flex flex-wrap items-center gap-1">
-        <button
-          onClick={() => setStatusFilter('')}
-          className={`px-3 py-1 text-xs font-semibold ${statusFilter === '' ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
-        >
-          Все
-        </button>
-        {ENFORCEMENT_STATUSES.map((status) => (
-          <button
-            key={status}
-            onClick={() => setStatusFilter(status)}
-            className={`px-3 py-1 text-xs font-semibold ${statusFilter === status ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
-          >
-            {ENFORCEMENT_STATUS_LABELS[status]}
-          </button>
-        ))}
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Поиск: номер, должник, ИНН, взыскатель"
-          className="ml-auto w-72 border border-gray-300 px-2 py-1 text-xs"
+      {creating && (
+        <NewCaseForm
+          onCreated={() => {
+            setCreating(false);
+            void load();
+          }}
         />
-        <ClearFiltersButton
-          active={Boolean(statusFilter || query)}
-          onClear={() => { setStatusFilter(''); setQuery(''); }}
-        />
-      </div>
+      )}
 
-      {error && <div className="mb-2 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <div className="mb-2 shrink-0 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
 
-      <div className="overflow-x-auto bg-white">
-        <table className="min-w-full text-xs">
-          <thead className="bg-gray-100 text-left text-gray-600">
-            <tr>
-              <th className="px-2 py-2">Номер ИП</th>
-              <th className="px-2 py-2">Должник</th>
-              <th className="px-2 py-2">Взыскатель</th>
-              <th className="px-2 py-2">Основание</th>
-              <th className="px-2 py-2 text-right">Долг</th>
-              <th className="px-2 py-2">Возбуждено</th>
-              <th className="px-2 py-2">Статус</th>
-              <th className="px-2 py-2">На проверке</th>
-              <th className="px-2 py-2">Документы</th>
-            </tr>
-          </thead>
-          <tbody>
-            <NewCaseRow onCreated={load} />
-
-            {loading && (
-              <tr>
-                <td colSpan={9} className="px-2 py-4 text-center text-gray-500">
-                  Загружаем…
-                </td>
-              </tr>
-            )}
-
-            {!loading && rows.length === 0 && (
-              <tr>
-                <td colSpan={9} className="px-2 py-4 text-center text-gray-500">
-                  {statusFilter || query
-                    ? 'По этому отбору производств нет. Снимите фильтр или очистите поиск.'
-                    : 'Производств нет. Заведите строку сверху и загрузите документы — остальное заполнит бот.'}
-                </td>
-              </tr>
-            )}
-
-            {rows.map((row) => (
-              <tr
-                key={row.id}
-                onClick={() => router.push(`/legal/enforcement/${row.id}`)}
-                className="cursor-pointer border-t border-gray-100 hover:bg-gray-50"
+      <GoldTable
+        viewKey="legal.enforcement.table"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        onRowClick={(row) => router.push(`/legal/enforcement/${row.id}`)}
+        defaultSort={{ key: 'started_on', dir: 'desc' }}
+        loading={loading}
+        emptyText={filtersOn
+          ? 'По этому отбору производств нет. Снимите фильтр или очистите поиск.'
+          : 'Производств нет. Заведите его кнопкой «Новое производство» и загрузите документы — остальное заполнит бот.'}
+        toolbar={(
+          <>
+            <button
+              onClick={() => setStatusFilter('')}
+              className={`px-3 py-1 text-xs font-semibold ${statusFilter === '' ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+            >
+              Все
+            </button>
+            {ENFORCEMENT_STATUSES.map((status) => (
+              <button
+                key={status}
+                onClick={() => setStatusFilter(status)}
+                className={`px-3 py-1 text-xs font-semibold ${statusFilter === status ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
               >
-                <td className="px-2 py-2 font-semibold text-gray-900">
-                  {row.is_sample && (
-                    <span className="mr-1 bg-violet-600 px-1 py-[1px] text-[10px] font-black uppercase text-white">образец</span>
-                  )}
-                  {row.case_number || <Dash />}
-                </td>
-                <td className="px-2 py-2">
-                  {row.debtor_name || <Dash />}
-                  {row.project && <span className="ml-1 text-gray-400">· {PROJECT_LABELS[row.project] || row.project}</span>}
-                </td>
-                <td className="px-2 py-2">{row.claimant_name || <Dash />}</td>
-                <td className="px-2 py-2">{humanFieldValue('ground', row.ground)}</td>
-                <td className="px-2 py-2 text-right tabular-nums">{formatMoney(row.debt_amount_kopecks)}</td>
-                <td className="px-2 py-2">{formatDate(row.started_on)}</td>
-                <td className="px-2 py-2">
-                  <span className={`px-2 py-1 text-[10px] font-bold uppercase ${ENFORCEMENT_STATUS_STYLES[row.status] || 'bg-gray-100 text-gray-700'}`}>
-                    {ENFORCEMENT_STATUS_LABELS[row.status as keyof typeof ENFORCEMENT_STATUS_LABELS] || row.status}
-                  </span>
-                </td>
-                <td className="px-2 py-2">
-                  {(row.pending_facts || 0) > 0 ? (
-                    <span className="bg-amber-100 px-2 py-1 font-bold text-amber-800">{row.pending_facts}</span>
-                  ) : (
-                    <Dash />
-                  )}
-                </td>
-                {/* Клик по ячейке загрузки не должен открывать карточку. */}
-                <td className="px-2 py-2" onClick={(event) => event.stopPropagation()}>
-                  <div className="flex items-center gap-2">
-                    <span className={(row.documents_count || 0) > 0 ? 'text-gray-700' : 'text-gray-300'}>
-                      {(row.documents_count || 0) > 0 ? `${row.documents_count} шт.` : '—'}
-                    </span>
-                    <RowUpload caseId={row.id} onUploaded={load} />
-                  </div>
-                </td>
-              </tr>
+                {ENFORCEMENT_STATUS_LABELS[status]}
+              </button>
             ))}
-          </tbody>
-        </table>
-      </div>
+            <span className="ml-auto flex items-center gap-2">
+              <GoldSearch value={query} onChange={setQuery} placeholder="Поиск: номер, должник, ИНН, взыскатель" />
+              <ClearFiltersButton active={filtersOn} onClear={() => { setStatusFilter(''); setQuery(''); }} />
+            </span>
+          </>
+        )}
+      />
 
-      <p className="mt-2 text-xs text-gray-500">
+      <p className="mt-2 shrink-0 text-xs text-gray-500">
         Строка открывается по клику. Файлы принимаются в любом виде: PDF, Word, картинка или скан, а также архивы ZIP и RAR —
         архив бот распакует сам. После загрузки разбор ставится в очередь автоматически.
       </p>
@@ -217,8 +238,8 @@ export default function EnforcementRegistry() {
   );
 }
 
-/** Строка создания прямо в таблице: минимум полей, остальное достанет бот. */
-function NewCaseRow({ onCreated }: { onCreated: () => void }) {
+/** Заведение производства: минимум полей, остальное достанет бот из документов. */
+function NewCaseForm({ onCreated }: { onCreated: () => void }) {
   const [form, setForm] = useState({ debtor_name: '', debtor_inn: '', project: '', case_number: '', is_sample: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -249,76 +270,44 @@ function NewCaseRow({ onCreated }: { onCreated: () => void }) {
     }
   };
 
+  const field = 'w-full border border-gray-300 px-2 py-1 text-xs';
+  const label = 'mb-0.5 block text-[11px] uppercase tracking-wide text-gray-500';
+
   return (
-    <>
-      <tr className="border-t border-gray-200 bg-gray-50">
-        <td className="px-2 py-1">
-          <input
-            value={form.case_number}
-            onChange={(event) => setForm({ ...form, case_number: event.target.value })}
-            placeholder="номер ИП, если есть"
-            className="w-full min-w-[7rem] border border-gray-300 px-2 py-1 text-xs"
-          />
-        </td>
-        <td className="px-2 py-1">
-          {/* На узком экране поля встают в столбик: в строку они схлопывались до нечитаемых. */}
-          <div className="flex flex-col gap-1 sm:flex-row">
-            <input
-              value={form.debtor_name}
-              onChange={(event) => setForm({ ...form, debtor_name: event.target.value })}
-              placeholder="юрлицо группы"
-              className="w-full min-w-[9rem] border border-gray-300 px-2 py-1 text-xs"
-            />
-            <input
-              value={form.debtor_inn}
-              onChange={(event) => setForm({ ...form, debtor_inn: event.target.value })}
-              placeholder="ИНН"
-              className="w-full min-w-[7rem] border border-gray-300 px-2 py-1 text-xs sm:w-28"
-            />
-          </div>
-        </td>
-        <td className="px-2 py-1" colSpan={2}>
-          <select
-            value={form.project}
-            onChange={(event) => setForm({ ...form, project: event.target.value })}
-            className="w-full border border-gray-300 px-2 py-1 text-xs"
-          >
-            <option value="">проект не выбран</option>
-            {Object.entries(PROJECT_LABELS).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
+    <div className="mb-3 shrink-0 bg-white p-3">
+      <div className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-700">Новое производство</div>
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-5">
+        <label className="block">
+          <span className={label}>Номер ИП</span>
+          <input value={form.case_number} onChange={(e) => setForm({ ...form, case_number: e.target.value })} placeholder="если есть" className={field} />
+        </label>
+        <label className="block">
+          <span className={label}>Юрлицо группы</span>
+          <input value={form.debtor_name} onChange={(e) => setForm({ ...form, debtor_name: e.target.value })} className={field} />
+        </label>
+        <label className="block">
+          <span className={label}>ИНН</span>
+          <input value={form.debtor_inn} onChange={(e) => setForm({ ...form, debtor_inn: e.target.value })} className={field} />
+        </label>
+        <label className="block">
+          <span className={label}>Проект</span>
+          <select value={form.project} onChange={(e) => setForm({ ...form, project: e.target.value })} className={field}>
+            <option value="">не выбран</option>
+            {Object.entries(PROJECT_LABELS).map(([key, value]) => (
+              <option key={key} value={key}>{value}</option>
             ))}
           </select>
-        </td>
-        <td className="px-2 py-1 text-gray-400" colSpan={4}>
-          <label className="flex items-center gap-1 text-gray-600">
-            <input
-              type="checkbox"
-              checked={form.is_sample}
-              onChange={(event) => setForm({ ...form, is_sample: event.target.checked })}
-            />
-            это образец / тест
-          </label>
-        </td>
-        <td className="px-2 py-1">
-          <button
-            onClick={create}
-            disabled={busy}
-            className="w-full bg-gray-900 px-2 py-1 text-xs font-bold text-white disabled:opacity-50"
-          >
-            {busy ? 'Создаём…' : '+ Добавить'}
-          </button>
-        </td>
-      </tr>
-      {error && (
-        <tr>
-          <td colSpan={9} className="bg-red-50 px-2 py-1 text-xs text-red-700">
-            {error}
-          </td>
-        </tr>
-      )}
-    </>
+        </label>
+        <label className="flex items-end gap-1 pb-1 text-xs text-gray-600">
+          <input type="checkbox" checked={form.is_sample} onChange={(e) => setForm({ ...form, is_sample: e.target.checked })} />
+          это образец / тест
+        </label>
+      </div>
+      {error && <div className="mt-2 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      <button onClick={create} disabled={busy} className="mt-2 bg-gray-900 px-3 py-1 text-xs font-semibold text-white hover:bg-gray-700 disabled:opacity-50">
+        {busy ? 'Заводим…' : 'Завести производство'}
+      </button>
+    </div>
   );
 }
 

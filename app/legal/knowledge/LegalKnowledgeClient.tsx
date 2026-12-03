@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import GoldTable, { Dash, GoldSearch, type GoldColumn } from '@/components/ui/GoldTable';
+import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
 
 /**
  * Правила юротдела — то, по чему ИИ-юрисконсульт проверяет договор.
@@ -8,6 +10,10 @@ import { useCallback, useEffect, useState } from 'react';
  * Выведены из разбора наших же договоров, поэтому у каждого правила показано
  * основание: на чём оно замечено. Правило можно поправить, выключить или
  * добавить своё — без выкатки, прямо отсюда.
+ *
+ * Список — общая таблица GoldTable по золотому стандарту (раздел договора —
+ * колонкой, а не заголовками-группами). Андрей 03.12.2026: «в других разделах
+ * юр отдела тоже должны быть таблицы по голду».
  */
 type Rule = {
     id: number;
@@ -37,6 +43,8 @@ export default function LegalKnowledgeClient() {
     const [editId, setEditId] = useState<number | 'new' | null>(null);
     const [draft, setDraft] = useState(EMPTY);
     const [saving, setSaving] = useState(false);
+    const [query, setQuery] = useState('');
+    const [severity, setSeverity] = useState<'' | Rule['severity']>('');
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -85,11 +93,74 @@ export default function LegalKnowledgeClient() {
         await load();
     };
 
-    const topics = Array.from(new Set(rules.map((r) => r.topic)));
+    const rows = useMemo(() => {
+        const needle = query.trim().toLowerCase();
+        return rules.filter((row) =>
+            (!severity || row.severity === severity)
+            && (!needle || [row.topic, row.rule, row.evidence].filter(Boolean).some((v) => String(v).toLowerCase().includes(needle))));
+    }, [rules, query, severity]);
+
+    const columns: GoldColumn<Rule>[] = useMemo(() => [
+        {
+            key: 'topic', title: 'Раздел договора', group: 'Основное', locked: true,
+            render: (row) => <span className="font-semibold text-gray-900">{row.topic}</span>,
+            sortValue: (row) => row.topic,
+        },
+        {
+            key: 'severity', title: 'Насколько строго', group: 'Основное',
+            render: (row) => (
+                <span className={`border px-2 py-0.5 text-[11px] font-semibold uppercase ${SEVERITY[row.severity].cls}`}>
+                    {SEVERITY[row.severity].label}
+                </span>
+            ),
+            sortValue: (row) => ({ red: 0, watch: 1, norm: 2 }[row.severity]),
+        },
+        {
+            key: 'rule', title: 'Правило', group: 'Основное', locked: true,
+            render: (row) => <div className={row.isActive ? 'text-gray-900' : 'text-gray-400'}>{row.rule}</div>,
+            sortValue: (row) => row.rule,
+        },
+        {
+            key: 'evidence', title: 'Основание', group: 'Основное',
+            render: (row) => (row.evidence ? <div className="line-clamp-3" title={row.evidence}>{row.evidence}</div> : <Dash />),
+            sortValue: (row) => row.evidence,
+        },
+        {
+            key: 'active', title: 'В проверке', group: 'Состояние',
+            render: (row) => (row.isActive
+                ? <span className="font-semibold text-green-700">да</span>
+                : <span className="font-semibold text-amber-700">выключено</span>),
+            sortValue: (row) => (row.isActive ? 0 : 1),
+        },
+        {
+            key: 'updated', title: 'Изменено', group: 'Состояние', hiddenByDefault: true,
+            render: (row) => (row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('ru-RU') : <Dash />),
+            sortValue: (row) => row.updatedAt,
+        },
+        {
+            key: 'actions', title: 'Действия', group: 'Состояние', locked: true,
+            render: (row) => (
+                <div className="flex items-center gap-3 whitespace-nowrap">
+                    <button
+                        onClick={() => { setEditId(row.id); setDraft({ topic: row.topic, rule: row.rule, severity: row.severity, evidence: row.evidence, isActive: row.isActive }); }}
+                        className="text-[11px] font-bold text-blue-700 hover:underline"
+                    >
+                        Править
+                    </button>
+                    <button onClick={() => void toggle(row)} className="text-[11px] font-bold text-gray-500 hover:underline">
+                        {row.isActive ? 'Выключить' : 'Включить'}
+                    </button>
+                </div>
+            ),
+        },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    ], []);
+
+    const filtersOn = Boolean(severity || query);
 
     return (
-        <div className="mx-auto max-w-4xl p-4">
-            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
+        <div className="flex h-screen flex-col bg-gray-50 p-4">
+            <div className="mb-3 flex shrink-0 flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
                 <div>
                     <h1 className="text-xl font-black">Правила юротдела</h1>
                     <p className="mt-1 text-sm text-gray-600">
@@ -105,10 +176,10 @@ export default function LegalKnowledgeClient() {
                 </button>
             </div>
 
-            {note && <div className="mb-3 border-l-[3px] border-l-blue-600 bg-blue-50 px-3 py-2 text-sm text-blue-900">{note}</div>}
+            {note && <div className="mb-3 shrink-0 border-l-[3px] border-l-blue-600 bg-blue-50 px-3 py-2 text-sm text-blue-900">{note}</div>}
 
             {editId !== null && (
-                <div className="mb-4 border border-gray-300 bg-white p-3">
+                <div className="mb-3 max-h-[50vh] shrink-0 overflow-auto border border-gray-300 bg-white p-3">
                     <div className="grid gap-2 md:grid-cols-[1fr_1fr]">
                         <label className="text-sm">
                             <span className="mb-1 block text-gray-600">Раздел договора</span>
@@ -162,40 +233,32 @@ export default function LegalKnowledgeClient() {
                 </div>
             )}
 
-            {loading ? (
-                <p className="p-6 text-sm text-gray-500">Загружаю…</p>
-            ) : rules.length === 0 ? (
-                <p className="border border-dashed p-8 text-center text-sm text-gray-500">Правил пока нет.</p>
-            ) : (
-                topics.map((topic) => (
-                    <section key={topic} className="mb-4">
-                        <h2 className="mb-2 border-b border-gray-200 pb-1 text-sm font-bold uppercase tracking-wide text-gray-700">{topic}</h2>
-                        {rules.filter((r) => r.topic === topic).map((row) => (
-                            <div key={row.id} className={`mb-2 border bg-white p-3 ${row.isActive ? 'border-gray-200' : 'border-gray-200 opacity-50'}`}>
-                                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                                    <span className={`border px-2 py-0.5 text-[11px] font-semibold uppercase ${SEVERITY[row.severity].cls}`}>
-                                        {SEVERITY[row.severity].label}
-                                    </span>
-                                    <div className="flex items-center gap-3">
-                                        <button
-                                            onClick={() => { setEditId(row.id); setDraft({ topic: row.topic, rule: row.rule, severity: row.severity, evidence: row.evidence, isActive: row.isActive }); }}
-                                            className="text-[11px] font-bold text-blue-700 hover:underline"
-                                        >
-                                            Править
-                                        </button>
-                                        <button onClick={() => void toggle(row)} className="text-[11px] font-bold text-gray-500 hover:underline">
-                                            {row.isActive ? 'Выключить' : 'Включить'}
-                                        </button>
-                                    </div>
-                                </div>
-                                <p className="mt-2 text-sm text-gray-900">{row.rule}</p>
-                                {row.evidence && <p className="mt-1 text-xs text-gray-500">Основание: {row.evidence}</p>}
-                                {!row.isActive && <p className="mt-1 text-xs text-amber-700">Выключено — в проверку договоров не идёт.</p>}
-                            </div>
+            <GoldTable
+                viewKey="legal.knowledge.table"
+                columns={columns}
+                rows={rows}
+                rowKey={(row) => row.id}
+                defaultSort={{ key: 'topic', dir: 'asc' }}
+                loading={loading}
+                emptyText={filtersOn ? 'Ничего не нашлось' : 'Правил пока нет.'}
+                toolbar={(
+                    <>
+                        {([['', 'Все'], ['red', SEVERITY.red.label], ['watch', SEVERITY.watch.label], ['norm', SEVERITY.norm.label]] as const).map(([code, label]) => (
+                            <button
+                                key={code || 'all'}
+                                onClick={() => setSeverity(code)}
+                                className={`px-3 py-1 text-xs font-semibold ${severity === code ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+                            >
+                                {label}
+                            </button>
                         ))}
-                    </section>
-                ))
-            )}
+                        <span className="ml-auto flex items-center gap-2">
+                            <GoldSearch value={query} onChange={setQuery} placeholder="Поиск: раздел, правило, основание" />
+                            <ClearFiltersButton active={filtersOn} onClear={() => { setSeverity(''); setQuery(''); }} />
+                        </span>
+                    </>
+                )}
+            />
         </div>
     );
 }

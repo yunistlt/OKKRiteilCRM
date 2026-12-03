@@ -1,8 +1,13 @@
 'use client';
 
-// Реестр претензионно-исковой работы: строка = один спор, а не одна претензия.
+// Реестр «Суды»: строка = один спор, а не одна претензия.
 // Наверху — шесть показателей и «что требует внимания»: руководитель открывает
 // раздел и сразу видит, где нужно вмешаться, не листая весь реестр.
+//
+// Таблица — общая GoldTable по золотому стандарту (golds/GOLD_UI_TABLES.md):
+// прокручивается только тело, шапка и колонка «Дело» прилипают, сортировка,
+// ширина, колонки, масштаб, страницы — и всё помнится за человеком.
+// Андрей 03.12.2026: «таблица не по голду».
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -11,7 +16,6 @@ import {
   entityName,
   formatDate,
   formatDueHint,
-  formatMoney,
   formatMoneyShort,
   type AttentionRow,
   type Dictionaries,
@@ -22,6 +26,8 @@ import NewMatterForm from './NewMatterForm';
 import RiskAmount from './RiskAmount';
 import MatterStageSelect from './MatterStageSelect';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
+import GoldTable, { Dash, GoldSearch, type GoldColumn } from '@/components/ui/GoldTable';
+import { formatIntRu } from '@/lib/format';
 
 type Summary = {
   total: number;
@@ -32,14 +38,14 @@ type Summary = {
   riskKopecks: number;
 };
 
-function Dash() {
-  return <span className="text-gray-300">—</span>;
-}
+/** Свёрнут ли блок «Что требует внимания» — помним за человеком (золото §7.1). */
+const ATTENTION_VIEW_KEY = 'legal.matters.attention';
 
 export default function MattersRegistry() {
   const router = useRouter();
   const [matters, setMatters] = useState<MatterRowUi[]>([]);
   const [attention, setAttention] = useState<AttentionRow[]>([]);
+  const [attentionOpen, setAttentionOpen] = useState(true);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [dictionaries, setDictionaries] = useState<Dictionaries>({});
   const [entities, setEntities] = useState<LegalEntityRow[]>([]);
@@ -85,6 +91,25 @@ export default function MattersRegistry() {
     })();
   }, []);
 
+  useEffect(() => {
+    fetch(`/api/settings/view?viewKey=${ATTENTION_VIEW_KEY}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload) => {
+        if (typeof payload?.settings?.open === 'boolean') setAttentionOpen(payload.settings.open);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const toggleAttention = () => {
+    const next = !attentionOpen;
+    setAttentionOpen(next);
+    fetch('/api/settings/view', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ viewKey: ATTENTION_VIEW_KEY, settings: { open: next } }),
+    }).catch(() => undefined);
+  };
+
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return matters;
@@ -104,10 +129,99 @@ export default function MattersRegistry() {
   }, [matters, query, entities]);
 
   const stages = dictionaries.stage || [];
+  const stageOrder = useMemo(() => {
+    const order = new Map<string, number>();
+    stages.forEach((item, index) => order.set(item.code, index));
+    return order;
+  }, [stages]);
+
+  const columns: GoldColumn<MatterRowUi>[] = useMemo(() => [
+    {
+      key: 'matter_no', title: 'Дело', group: 'Основное', locked: true,
+      render: (row) => <span className="font-semibold text-gray-900">{row.matter_no}</span>,
+      sortValue: (row) => row.matter_no,
+    },
+    {
+      key: 'entity', title: 'Юрлицо группы', group: 'Стороны',
+      render: (row) => (row.our_entity_inn ? entityName(entities, row.our_entity_inn) : <Dash />),
+      sortValue: (row) => (row.our_entity_inn ? entityName(entities, row.our_entity_inn) : null),
+    },
+    {
+      key: 'counterparty', title: 'Контрагент', group: 'Стороны', locked: true,
+      render: (row) => (
+        <>
+          {row.counterparty_name || <Dash />}
+          {row.counterparty_inn && <div className="text-[11px] text-gray-400">ИНН {row.counterparty_inn}</div>}
+        </>
+      ),
+      sortValue: (row) => row.counterparty_name,
+    },
+    {
+      key: 'category', title: 'Категория', group: 'Основное',
+      render: (row) => (row.category ? dictName(dictionaries, 'category', row.category) : <Dash />),
+      sortValue: (row) => (row.category ? dictName(dictionaries, 'category', row.category) : null),
+    },
+    {
+      key: 'subject', title: 'Суть', group: 'Основное',
+      render: (row) => (row.subject ? <div className="line-clamp-2" title={row.subject}>{row.subject}</div> : <Dash />),
+      sortValue: (row) => row.subject,
+    },
+    {
+      key: 'side', title: 'Сторона', group: 'Стороны',
+      render: (row) => dictName(dictionaries, 'matter_side', row.matter_side),
+      sortValue: (row) => dictName(dictionaries, 'matter_side', row.matter_side),
+    },
+    {
+      key: 'stage', title: 'Стадия', group: 'Ход дела',
+      render: (row) => <MatterStageSelect matterId={row.id} stage={row.stage} dictionaries={dictionaries} onChanged={() => void load()} />,
+      sortValue: (row) => stageOrder.get(row.stage) ?? 999,
+    },
+    {
+      key: 'last_event', title: 'Последнее действие', group: 'Ход дела',
+      render: (row) => (row.last_event ? (
+        <>
+          <div className="line-clamp-2" title={row.last_event.title}>{row.last_event.title}</div>
+          <div className="text-[11px] text-gray-400">{formatDate(row.last_event.event_on)}</div>
+        </>
+      ) : <Dash />),
+      sortValue: (row) => row.last_event?.event_on,
+    },
+    {
+      key: 'next_action', title: 'Следующее действие', group: 'Ход дела',
+      render: (row) => (row.next_action
+        ? <div className="line-clamp-2" title={row.next_action}>{row.next_action}</div>
+        : <span className="text-red-600">не задано</span>),
+      sortValue: (row) => row.next_action,
+    },
+    {
+      key: 'due', title: 'Срок', group: 'Ход дела',
+      render: (row) => (
+        <>
+          {row.next_action_due ? formatDate(row.next_action_due) : <Dash />}
+          {row.deadlines.actionOverdue && <div className="text-[11px] font-semibold text-red-600">просрочено</div>}
+          {row.deadlines.limitationSoon && <div className="text-[11px] font-semibold text-amber-700">давность на исходе</div>}
+          {row.deadlines.limitationExpired && <div className="text-[11px] font-semibold text-red-700">давность истекла</div>}
+        </>
+      ),
+      sortValue: (row) => row.next_action_due,
+    },
+    {
+      key: 'risk', title: 'На кону', group: 'Деньги', align: 'right',
+      render: (row) => <RiskAmount risk={row.risk} dictionaries={dictionaries} />,
+      sortValue: (row) => Number(row.risk?.totalKopecks ?? 0),
+    },
+    {
+      key: 'note', title: 'Комментарий юриста', group: 'Основное',
+      render: (row) => (row.note ? <div className="line-clamp-2" title={row.note}>{row.note}</div> : <Dash />),
+      sortValue: (row) => row.note,
+    },
+  ], [dictionaries, entities, stageOrder, load]);
+
+  const filtersOn = Boolean(stageFilter || query);
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
+    <div className="flex h-screen flex-col bg-gray-50 p-4">
+      <div className="mb-3 flex shrink-0 flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
         <div className="flex items-baseline gap-3">
           <h1 className="text-xl font-bold text-gray-900">Суды</h1>
           <a href="/legal" className="text-xs font-semibold text-gray-500 hover:text-gray-900">
@@ -126,199 +240,131 @@ export default function MattersRegistry() {
       </div>
 
       {summary && (
-        <div className="mb-3 grid grid-cols-2 gap-px bg-gray-200 md:grid-cols-6">
-          <Tile label="Всего дел" value={String(summary.total)} />
-          <Tile label="В работе" value={String(summary.open)} />
-          <Tile label="Требуют действия" value={String(summary.needAttention)} tone={summary.needAttention > 0 ? 'warn' : undefined} />
-          <Tile label="Суды" value={String(summary.inCourt)} />
-          <Tile label="Исполнение" value={String(summary.inEnforcement)} />
+        <div className="mb-3 grid shrink-0 grid-cols-2 gap-px bg-gray-200 md:grid-cols-6">
+          <Tile label="Всего дел" value={formatIntRu(summary.total)} />
+          <Tile label="В работе" value={formatIntRu(summary.open)} />
+          <Tile label="Требуют действия" value={formatIntRu(summary.needAttention)} tone={summary.needAttention > 0 ? 'warn' : undefined} />
+          <Tile label="Суды" value={formatIntRu(summary.inCourt)} />
+          <Tile label="Исполнение" value={formatIntRu(summary.inEnforcement)} />
           <Tile label="Финансовый риск" value={formatMoneyShort(summary.riskKopecks)} />
         </div>
       )}
 
       {creating && (
-        <NewMatterForm
-          dictionaries={dictionaries}
-          entities={entities}
-          onCreated={() => {
-            setCreating(false);
-            void load();
-          }}
-        />
-      )}
-
-      {attention.length > 0 && (
-        <div className="mb-3 bg-white">
-          <div className="border-b border-gray-200 px-2 py-2 text-xs font-bold uppercase tracking-wide text-gray-700">
-            Что требует внимания
-          </div>
-          <table className="min-w-full text-xs">
-            <thead className="bg-gray-100 text-left text-gray-600">
-              <tr>
-                <th className="px-2 py-2">Дело</th>
-                <th className="px-2 py-2">Контрагент</th>
-                <th className="px-2 py-2">Что нужно сделать</th>
-                <th className="px-2 py-2">Срок</th>
-                <th className="px-2 py-2">Почему здесь</th>
-                <th className="px-2 py-2 text-right">На кону</th>
-              </tr>
-            </thead>
-            <tbody>
-              {attention.map((item) => (
-                <tr
-                  key={item.matter.id}
-                  onClick={() => router.push(`/legal/matters/${item.matter.id}`)}
-                  className="cursor-pointer border-b border-gray-100 hover:bg-amber-50"
-                >
-                  <td className="px-2 py-2 font-semibold text-gray-900">{item.matter.matter_no}</td>
-                  <td className="px-2 py-2">{item.matter.counterparty_name || <Dash />}</td>
-                  <td className="px-2 py-2">{item.matter.next_action || <span className="text-red-600">не задано</span>}</td>
-                  <td className="px-2 py-2">
-                    {formatDate(item.matter.next_action_due)}
-                    {item.matter.deadlines.actionDueInDays !== null && (
-                      <span className={`ml-1 ${item.matter.deadlines.actionOverdue ? 'text-red-600' : 'text-gray-500'}`}>
-                        {formatDueHint(item.matter.deadlines.actionDueInDays)}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-2 py-2">
-                    {item.reasons.map((reason) => (
-                      <span key={reason} className="mr-1 bg-amber-100 px-1 py-0.5 text-[11px] font-semibold text-amber-800">
-                        {ATTENTION_LABELS[reason]}
-                      </span>
-                    ))}
-                  </td>
-                  <td className="px-2 py-2 text-right">
-                    <RiskAmount risk={item.matter.risk} dictionaries={dictionaries} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="max-h-[50vh] shrink-0 overflow-auto">
+          <NewMatterForm
+            dictionaries={dictionaries}
+            entities={entities}
+            onCreated={() => {
+              setCreating(false);
+              void load();
+            }}
+          />
         </div>
       )}
 
-      <div className="mb-2 flex flex-wrap items-center gap-1">
-        <button
-          onClick={() => setStageFilter('')}
-          className={`px-3 py-1 text-xs font-semibold ${stageFilter === '' ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
-        >
-          Все
-        </button>
-        {stages.map((stage) => (
+      {/* «Что требует внимания» сворачивается — и это помнится: иначе при
+          длинном списке на основную таблицу не остаётся места. */}
+      {attention.length > 0 && (
+        <div className="mb-3 shrink-0 bg-white">
           <button
-            key={stage.code}
-            onClick={() => setStageFilter(stage.code)}
-            className={`px-3 py-1 text-xs font-semibold ${stageFilter === stage.code ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+            type="button"
+            onClick={toggleAttention}
+            className="flex w-full items-center justify-between border-b border-gray-200 px-4 py-2 text-left text-xs font-bold uppercase tracking-wide text-gray-700 hover:bg-gray-50"
           >
-            {stage.name}
+            <span>Что требует внимания · {formatIntRu(attention.length)}</span>
+            <span className="text-gray-400">{attentionOpen ? '▲' : '▼'}</span>
           </button>
-        ))}
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Поиск: номер дела, контрагент, ИНН, суть, юрлицо, комментарий"
-          className="ml-auto w-72 border border-gray-300 px-2 py-1 text-xs"
-        />
-        <ClearFiltersButton
-          active={Boolean(stageFilter || query)}
-          onClear={() => { setStageFilter(''); setQuery(''); }}
-        />
-      </div>
+          {attentionOpen && (
+            <div className="max-h-48 overflow-auto">
+              <table className="min-w-full text-xs">
+                <thead className="sticky top-0 bg-gray-100 text-left text-gray-600">
+                  <tr>
+                    <th className="px-4 py-2 font-normal">Дело</th>
+                    <th className="px-4 py-2 font-normal">Контрагент</th>
+                    <th className="px-4 py-2 font-normal">Что нужно сделать</th>
+                    <th className="px-4 py-2 font-normal">Срок</th>
+                    <th className="px-4 py-2 font-normal">Почему здесь</th>
+                    <th className="px-4 py-2 text-right font-normal">На кону</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {attention.map((item, index) => (
+                    <tr
+                      key={item.matter.id}
+                      onClick={() => router.push(`/legal/matters/${item.matter.id}`)}
+                      className={`cursor-pointer border-b border-gray-100 hover:bg-amber-50 ${index % 2 ? 'bg-gray-50' : ''}`}
+                    >
+                      <td className="px-4 py-2 font-semibold text-gray-900">{item.matter.matter_no}</td>
+                      <td className="px-4 py-2">{item.matter.counterparty_name || <Dash />}</td>
+                      <td className="px-4 py-2">{item.matter.next_action || <span className="text-red-600">не задано</span>}</td>
+                      <td className="px-4 py-2">
+                        {item.matter.next_action_due ? formatDate(item.matter.next_action_due) : <Dash />}
+                        {item.matter.deadlines.actionDueInDays !== null && (
+                          <span className={`ml-1 ${item.matter.deadlines.actionOverdue ? 'text-red-600' : 'text-gray-500'}`}>
+                            {formatDueHint(item.matter.deadlines.actionDueInDays)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2">
+                        {item.reasons.map((reason) => (
+                          <span key={reason} className="mr-1 bg-amber-100 px-1 py-0.5 text-[11px] font-semibold text-amber-800">
+                            {ATTENTION_LABELS[reason]}
+                          </span>
+                        ))}
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        <RiskAmount risk={item.matter.risk} dictionaries={dictionaries} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
-      {error && <div className="mb-2 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <div className="mb-2 shrink-0 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
 
-      <div className="overflow-x-auto bg-white">
-        <table className="min-w-full text-xs">
-          <thead className="bg-gray-100 text-left text-gray-600">
-            <tr>
-              <th className="px-2 py-2">Дело</th>
-              <th className="px-2 py-2">Юрлицо группы</th>
-              <th className="px-2 py-2">Контрагент</th>
-              <th className="px-2 py-2">Категория</th>
-              <th className="px-2 py-2">Суть</th>
-              <th className="px-2 py-2">Сторона</th>
-              <th className="px-2 py-2">Стадия</th>
-              <th className="px-2 py-2">Последнее действие</th>
-              <th className="px-2 py-2">Следующее действие</th>
-              <th className="px-2 py-2">Срок</th>
-              <th className="px-2 py-2 text-right">На кону</th>
-              <th className="px-2 py-2">Комментарий юриста</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && (
-              <tr>
-                <td colSpan={12} className="px-2 py-4 text-center text-gray-500">
-                  Загружаем…
-                </td>
-              </tr>
-            )}
-
-            {!loading && rows.length === 0 && (
-              <tr>
-                <td colSpan={12} className="px-2 py-4 text-center text-gray-500">
-                  Дел пока нет. Первое заводится кнопкой «Новое дело».
-                </td>
-              </tr>
-            )}
-
-            {rows.map((row) => (
-              <tr
-                key={row.id}
-                onClick={() => router.push(`/legal/matters/${row.id}`)}
-                className="cursor-pointer border-b border-gray-100 hover:bg-gray-50"
+      <GoldTable
+        viewKey="legal.matters.table"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        onRowClick={(row) => router.push(`/legal/matters/${row.id}`)}
+        defaultSort={{ key: 'matter_no', dir: 'desc' }}
+        loading={loading}
+        emptyText={filtersOn ? 'Ничего не нашлось' : 'Дел пока нет. Первое заводится кнопкой «Новое дело».'}
+        toolbar={(
+          <>
+            <button
+              onClick={() => setStageFilter('')}
+              className={`px-3 py-1 text-xs font-semibold ${stageFilter === '' ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+            >
+              Все
+            </button>
+            {stages.map((stage) => (
+              <button
+                key={stage.code}
+                onClick={() => setStageFilter(stage.code)}
+                className={`px-3 py-1 text-xs font-semibold ${stageFilter === stage.code ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
               >
-                <td className="px-2 py-2 font-semibold text-gray-900">{row.matter_no}</td>
-                <td className="whitespace-nowrap px-2 py-2">
-                  {row.our_entity_inn ? entityName(entities, row.our_entity_inn) : <Dash />}
-                </td>
-                <td className="px-2 py-2">
-                  {row.counterparty_name || <Dash />}
-                  {row.counterparty_inn && <div className="text-[11px] text-gray-400">ИНН {row.counterparty_inn}</div>}
-                </td>
-                <td className="px-2 py-2">{dictName(dictionaries, 'category', row.category)}</td>
-                <td className="max-w-xs truncate px-2 py-2" title={row.subject || ''}>
-                  {row.subject || <Dash />}
-                </td>
-                <td className="px-2 py-2">{dictName(dictionaries, 'matter_side', row.matter_side)}</td>
-                <td className="px-2 py-2" onClick={(event) => event.stopPropagation()}>
-                  <MatterStageSelect matterId={row.id} stage={row.stage} dictionaries={dictionaries} onChanged={() => void load()} />
-                </td>
-                <td className="px-2 py-2">
-                  {row.last_event ? (
-                    <>
-                      <div>{row.last_event.title}</div>
-                      <div className="text-[11px] text-gray-400">{formatDate(row.last_event.event_on)}</div>
-                    </>
-                  ) : (
-                    <Dash />
-                  )}
-                </td>
-                <td className="px-2 py-2">
-                  {row.next_action || <span className="text-red-600">не задано</span>}
-                </td>
-                <td className="px-2 py-2">
-                  {formatDate(row.next_action_due)}
-                  {row.deadlines.actionOverdue && <div className="text-[11px] font-semibold text-red-600">просрочено</div>}
-                  {row.deadlines.limitationSoon && <div className="text-[11px] font-semibold text-amber-700">давность на исходе</div>}
-                  {row.deadlines.limitationExpired && <div className="text-[11px] font-semibold text-red-700">давность истекла</div>}
-                </td>
-                <td className="px-2 py-2 text-right">
-                  <RiskAmount risk={row.risk} dictionaries={dictionaries} />
-                </td>
-                <td className="max-w-xs truncate px-2 py-2" title={row.note || ''}>
-                  {row.note || <Dash />}
-                </td>
-              </tr>
+                {stage.name}
+              </button>
             ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="mt-2 text-[11px] text-gray-400">
-        Один конфликт — одно дело: претензия, суд и взыскание живут внутри него стадиями, а не отдельными строками.
-      </div>
+            <span className="ml-auto flex items-center gap-2">
+              <GoldSearch
+                value={query}
+                onChange={setQuery}
+                placeholder="Поиск: номер дела, контрагент, ИНН, суть, юрлицо, комментарий"
+                width="w-80"
+              />
+              <ClearFiltersButton active={filtersOn} onClear={() => { setStageFilter(''); setQuery(''); }} />
+            </span>
+          </>
+        )}
+      />
     </div>
   );
 }
