@@ -229,7 +229,7 @@ export default function IncomingMailAlerts() {
                     <div className="px-3 py-2">
                         {alert.orderNumber ? (
                             <div className="text-sm font-semibold text-gray-900">
-                                Заказ <OrderNumberLink number={alert.orderNumber} />
+                                Заказ <OrderNumberLink number={alert.orderNumber} panel={alert.kind === 'mail' ? 'mail' : undefined} />
                             </div>
                         ) : (
                             // Звонок с незнакомого номера — заказа у него нет, и

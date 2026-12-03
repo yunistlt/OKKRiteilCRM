@@ -119,6 +119,24 @@ export default function OrdersClient() {
     const [openOrderId, setOpenOrderId] = useState<number | null>(null);
 
     /**
+     * Номер в адресе сменился, пока страница уже открыта.
+     *
+     * Состояние выше читает адрес один раз — при открытии страницы. Окошко
+     * «Письмо по заказу» висит и над списком заказов, и щелчок по номеру в нём
+     * менял адрес, а карточка не открывалась: срабатывало только «открыть в
+     * новой вкладке» (Ирина Гордеева, доработка 99, 01.12.2026). Следим за
+     * самим параметром, а не за состоянием: адрес мы и сами переписываем под
+     * открытую карточку, и закрытие карточки не должно открывать её снова.
+     */
+    const orderParam = (searchParams.get('order') || '').trim() || null;
+    const seenOrderParam = useRef(orderParam);
+    useEffect(() => {
+        if (orderParam === seenOrderParam.current) return;
+        seenOrderParam.current = orderParam;
+        if (orderParam) setOpenOrderNumber(orderParam);
+    }, [orderParam]);
+
+    /**
      * В ссылке стоит НОМЕР заказа, а не идентификатор карточки. У заказов из
      * RetailCRM они совпадают, у своих — нет: номер 900043, идентификатор
      * 900000043. Пока свои номера были с буквой («1039А»), числовые ссылки
@@ -364,6 +382,7 @@ export default function OrdersClient() {
          */
         url.searchParams.delete('replyTo');
         url.searchParams.delete('replySubject');
+        url.searchParams.delete('panel');
 
 
         window.history.replaceState(null, '', `${url.pathname}${url.search}`);
@@ -777,6 +796,9 @@ export default function OrdersClient() {
 
             {openOrderId !== null && (
                 <OrderDetailsModal
+                    // Другой заказ — новая карточка: иначе панель и черновики
+                    // прежнего заказа переезжали бы в следующий.
+                    key={openOrderId}
                     orderId={openOrderId}
                     isOpen
                     // Пришли из списка писем — карточка сразу открывает ответ
@@ -784,6 +806,7 @@ export default function OrdersClient() {
                     // Ответ подставляем только тому заказу, с которым пришла ссылка из списка писем.
                     replyTo={searchParams.get('order') === openOrderNumber ? searchParams.get('replyTo') : null}
                     replySubject={searchParams.get('order') === openOrderNumber ? searchParams.get('replySubject') : null}
+                    initialPanel={searchParams.get('order') === openOrderNumber && searchParams.get('panel') === 'mail' ? 'mail' : null}
                     /**
                      * Пришли из «Моего дня» — туда и возвращаемся.
                      *

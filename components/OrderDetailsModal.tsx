@@ -46,6 +46,12 @@ interface OrderDetailsModalProps {
     /** Переход из списка писем: ответить этому адресату на это письмо. */
     replyTo?: string | null;
     replySubject?: string | null;
+    /**
+     * Какую боковую панель открыть сразу. Окошко «Письмо по заказу» передаёт
+     * `mail`: человек щёлкнул по письму — ему нужна переписка, а не карточка
+     * (Ирина Гордеева, доработка 99).
+     */
+    initialPanel?: PanelKind | null;
 }
 
 interface OrderDetails {
@@ -320,7 +326,7 @@ const toArray = (value: any) => {
     return [];
 };
 
-export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, replySubject }: OrderDetailsModalProps) {
+export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, replySubject, initialPanel }: OrderDetailsModalProps) {
 
     const statusName = useStatusNames();
     const names = useDictionaryNames();
@@ -537,7 +543,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
     const [catalogNote, setCatalogNote] = useState<string | null>(null);
     const catalogTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [printTemplates, setPrintTemplates] = useState<Array<{ id: string; code: string; name: string }>>([]);
-    const [panel, setPanel] = useState<PanelKind | null>(null);
+    const [panel, setPanel] = useState<PanelKind | null>(initialPanel ?? null);
     /** Сколько писем клиента менеджер ещё не читал — цифра на кнопке «Переписка». */
     const [mailUnread, setMailUnread] = useState(0);
     const [taskCount, setTaskCount] = useState<{ done: number; total: number } | null>(null);

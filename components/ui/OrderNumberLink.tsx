@@ -29,15 +29,17 @@ type Props = {
      * Ирины Гордеевой 12.10.2026).
      */
     from?: string;
+    /** Открыть в карточке боковую панель: `mail` — сразу переписка. */
+    panel?: 'mail';
 };
 
-export default function OrderNumberLink({ number, className, fallback = '—', onOpen, from }: Props) {
+export default function OrderNumberLink({ number, className, fallback = '—', onOpen, from, panel }: Props) {
     const value = number === null || number === undefined ? '' : String(number).trim();
     if (!value) return <span className="text-gray-400">{fallback}</span>;
 
     return (
         <Link
-            href={`/orders?order=${encodeURIComponent(value)}${from ? `&from=${encodeURIComponent(from)}` : ''}`}
+            href={`/orders?order=${encodeURIComponent(value)}${from ? `&from=${encodeURIComponent(from)}` : ''}${panel ? `&panel=${panel}` : ''}`}
             className={className ?? 'font-semibold text-blue-700 hover:underline'}
             onClick={(event) => {
                 // Щелчок с Ctrl/Cmd или колесом — человек хочет новую вкладку,
