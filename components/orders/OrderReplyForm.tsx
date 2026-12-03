@@ -5,7 +5,7 @@ import { uploadOrderFile } from '@/lib/orders/upload-order-file';
 import { useEffect, useRef, useState } from 'react';
 import { Loader, Send } from 'lucide-react';
 import { stripOrderThreadTag } from '@/lib/email-subject';
-import { isNoReplyAddress } from '@/lib/order-mail/recipients';
+import { isNoReplyAddress, splitAddresses } from '@/lib/order-mail/recipients';
 import { fetchJsonRetry } from '@/lib/fetch-json';
 
 interface OrderReplyFormProps {
@@ -319,6 +319,11 @@ export default function OrderReplyForm({ orderNumber, onClose, onSent, replyTo }
             setError('Заполните адресата, тему и текст письма.');
             return;
         }
+        const wrongAddress = splitAddresses(to).find((address) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address));
+        if (wrongAddress) {
+            setError(`Проверьте адрес «${wrongAddress}» в поле «Кому». Несколько адресов пишите через запятую.`);
+            return;
+        }
 
         cancelled.current = false;
         setHoldLeft(HOLD_SECONDS);
@@ -588,10 +593,11 @@ export default function OrderReplyForm({ orderNumber, onClose, onSent, replyTo }
                 <div>
                     <label className="mb-1 block text-[10px] font-black uppercase text-gray-400">Кому</label>
                     <input
-                        type="email"
+                        type="text"
+                        inputMode="email"
                         value={to}
                         onChange={(e) => setTo(e.target.value)}
-                        placeholder="client@example.com"
+                        placeholder="client@example.com — несколько адресов через запятую"
                         className="w-full border border-gray-300 px-2 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
                     />
                     {!copyOpen && (

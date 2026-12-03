@@ -7,6 +7,22 @@
  * отправитель.
  */
 
+/**
+ * Адреса из одного поля: «a@x.ru, b@y.ru», через «;» или пробел.
+ *
+ * В «Кому» менеджеры вписывают сразу двух-трёх человек клиента — письмо с
+ * двумя адресами в строке не уходило (Матвеева Е., доработка 97, 26.11.2026).
+ * Повторы убираем, регистр приводим к нижнему.
+ */
+export function splitAddresses(value: unknown): string[] {
+    return Array.from(new Set(
+        String(value ?? '')
+            .split(/[,;\s]+/)
+            .map((item) => item.trim().toLowerCase())
+            .filter(Boolean),
+    ));
+}
+
 /** Наш ящик и наш домен: письма уходят с него и приходят на него. */
 export const OUR_MAIL_DOMAIN = 'zmktlt.ru';
 

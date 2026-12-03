@@ -33,3 +33,13 @@ describe('ответить всем', () => {
         expect(othersOf({ from: 'one@client.ru', toAll: ['rop@zmktlt.ru'], cc: [] })).toHaveLength(0);
     });
 });
+
+describe('несколько адресов в «Кому» (доработка 97)', () => {
+    it('делит строку по запятой, точке с запятой и пробелам', async () => {
+        const { splitAddresses } = await import('@/lib/order-mail/recipients');
+        expect(splitAddresses('s4@safeburg.ru,  zlatoustovskaya.ei@transoil.com'))
+            .toEqual(['s4@safeburg.ru', 'zlatoustovskaya.ei@transoil.com']);
+        expect(splitAddresses('A@x.ru; b@y.ru a@x.ru')).toEqual(['a@x.ru', 'b@y.ru']);
+        expect(splitAddresses('  ')).toEqual([]);
+    });
+});

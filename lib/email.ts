@@ -204,7 +204,8 @@ export async function sendOrderEmail(input: SendOrderEmailInput): Promise<SendOr
          * конверте — в заголовках письма её нет, на то она и скрытая.
          */
         const envelopeTo = Array.from(new Set([
-            input.to,
+            // В «Кому» может стоять несколько адресов через запятую.
+            ...String(input.to ?? '').split(/[,;\s]+/),
             ...(input.cc ?? []),
             ...(input.bcc ?? []),
         ].map((address) => String(address ?? '').trim()).filter(Boolean)));

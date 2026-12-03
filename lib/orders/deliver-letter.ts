@@ -12,7 +12,7 @@ import { sendOrderEmail } from '@/lib/email';
 import { recordOrderEmailSend } from '@/lib/order-email-log';
 import { buildOrderDocumentPdf, loadOrderDocumentData } from '@/lib/own-crm/order-document-pdf';
 import { safeStorageSegment } from '@/lib/storage-path';
-import { isNoReplyAddress } from '@/lib/order-mail/recipients';
+import { isNoReplyAddress, splitAddresses } from '@/lib/order-mail/recipients';
 
 /** Письмо отправить нельзя, и человеку надо сказать почему. */
 export class LetterProblem extends Error {
@@ -118,9 +118,10 @@ export async function deliverOrderLetter(body: LetterToDeliver, actor: string | 
      * встал `noreply@webasyst.biz`, клиент не получил ничего (заказ 900454,
      * 05.11.2026). Останавливаемся до отправки и называем адрес.
      */
-    if (isNoReplyAddress(body.to)) {
+    const robot = splitAddresses(body.to).find((address) => isNoReplyAddress(address));
+    if (robot) {
         throw new LetterProblem(
-            `${body.to} — служебный ящик уведомлений, письма он не принимает. `
+            `${robot} — служебный ящик уведомлений, письма он не принимает. `
             + 'Поставьте в «Кому» почту клиента из заказа.',
         );
     }

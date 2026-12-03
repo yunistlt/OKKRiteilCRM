@@ -5,6 +5,7 @@ import { supabase } from '@/utils/supabase';
 import { findSendByClientKey, getLastOrderEmailSend } from '@/lib/order-email-log';
 import { deliverOrderLetter, LetterProblem, nextThreadSeq } from '@/lib/orders/deliver-letter';
 import { safeEnqueueSystemJob } from '@/lib/system-jobs';
+import { splitAddresses } from '@/lib/order-mail/recipients';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -22,7 +23,11 @@ export const maxDuration = 60;
 
 const BodySchema = z.object({
     orderNumber: z.union([z.string(), z.number()]).transform((v) => String(v)),
-    to: z.string().email(),
+    // Несколько адресов через запятую — все в «Кому» (доработка 97).
+    to: z.string()
+        .transform((value) => splitAddresses(value))
+        .pipe(z.array(z.string().email()).min(1).max(20))
+        .transform((list) => list.join(', ')),
     subjectText: z.string().min(1).max(300),
     html: z.string().min(1),
     seq: z.number().int().positive().optional(),
@@ -77,9 +82,9 @@ const BodySchema = z.object({
  * «сдвоенные» заказы. Адрес проверяем по самому заказу, по карточке его
  * клиента и по тем, с кем по заказу уже переписывались.
  */
-async function addressBelongsToOrder(orderNumber: string, email: string): Promise<boolean> {
-    const target = email.trim().toLowerCase();
-    if (!target) return false;
+async function foreignAddresses(orderNumber: string, emails: string[]): Promise<string[]> {
+    const targets = emails.map((email) => email.trim().toLowerCase()).filter(Boolean);
+    if (!targets.length) return [];
 
     const { data: order } = await supabase
         .from('orders')
@@ -116,7 +121,7 @@ async function addressBelongsToOrder(orderNumber: string, email: string): Promis
         .limit(50);
     for (const row of ((letters ?? []) as any[])) add(row.from_email);
 
-    return known.has(target);
+    return targets.filter((target) => !known.has(target));
 }
 
 
@@ -173,12 +178,16 @@ export async function POST(req: Request) {
      * Чужой адресат — останавливаемся. Человек подтверждает отправку явно
      * (`allowForeignRecipient`), и тогда письмо уходит, куда он решил.
      */
-    if (!body.allowForeignRecipient && !(await addressBelongsToOrder(body.orderNumber, body.to))) {
+    const foreign = body.allowForeignRecipient ? [] : await foreignAddresses(body.orderNumber, splitAddresses(body.to));
+    if (foreign.length) {
+        const list = foreign.join(', ');
         return NextResponse.json(
             {
                 ok: false,
                 error: 'foreign_recipient',
-                message: `Адрес ${body.to} не числится за клиентом заказа №${body.orderNumber}. Проверьте, тому ли вы пишете.`,
+                message: foreign.length === 1
+                    ? `Адрес ${list} не числится за клиентом заказа №${body.orderNumber}. Проверьте, тому ли вы пишете.`
+                    : `Адреса ${list} не числятся за клиентом заказа №${body.orderNumber}. Проверьте, тому ли вы пишете.`,
             },
             { status: 409 },
         );
