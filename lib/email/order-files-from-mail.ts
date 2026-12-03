@@ -23,7 +23,7 @@
 import { supabase } from '@/utils/supabase';
 import { openImapSession, findSentFolder, isImapConfigured } from '@/lib/email/imap';
 import { safeStorageSegment } from '@/lib/storage-path';
-import { attachMailFileToOrder } from '@/lib/email/attachments';
+import { attachMailFileToOrder, fileSha256 } from '@/lib/email/attachments';
 import { simpleParser } from 'mailparser';
 
 const BUCKET = 'okk-assets';
@@ -145,6 +145,7 @@ async function pullFolder(params: {
                     path,
                     fromName: author,
                     sourceAt: parsed.date ? parsed.date.toISOString() : null,
+                    sha256: fileSha256(file.content),
                 });
 
                 if (written) result.added += 1;

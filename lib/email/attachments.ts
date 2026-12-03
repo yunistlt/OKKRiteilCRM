@@ -15,6 +15,7 @@
  * переписывает тот же объект, а не плодит новый; строка в заказе ставится
  * только если такой же там ещё не лежит.
  */
+import { createHash } from 'crypto';
 import { supabase } from '@/utils/supabase';
 import { fetchEmailContentByUid, openImapSession } from '@/lib/email/imap';
 import { safeStorageSegment } from '@/lib/storage-path';
@@ -76,6 +77,29 @@ async function orderOfLetter(letter: any): Promise<string | null> {
     return linked ? linked.number : null;
 }
 
+/** Контрольная сумма содержимого файла: по ней отличаем новую версию от повтора. */
+export function fileSha256(bytes: Uint8Array | Buffer): string {
+    return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
+ * Сумма файла, который уже лежит в заказе. Строки, записанные до 03.12.2026,
+ * суммы не хранят — считаем её по файлу из хранилища один раз и запоминаем.
+ * Файл не скачался — сумму не знаем, и считаем его повтором: лишняя строка
+ * хуже, чем отложенная до следующего письма версия.
+ */
+async function knownFileSha(row: { id: number; content_sha256: string | null; storage_bucket: string | null; storage_path: string | null }): Promise<string | null> {
+    if (row.content_sha256) return row.content_sha256;
+    if (!row.storage_path) return null;
+
+    const { data, error } = await supabase.storage.from(row.storage_bucket || BUCKET).download(row.storage_path);
+    if (error || !data) return null;
+
+    const sha = fileSha256(Buffer.from(await data.arrayBuffer()));
+    await supabase.from('order_files').update({ content_sha256: sha }).eq('id', row.id);
+    return sha;
+}
+
 /**
  * Записать файл в заказ, если такого там ещё нет. Возвращает, завелась ли
  * новая строка: вызывающий отличает «положили» от «уже было».
@@ -97,18 +121,26 @@ export async function attachMailFileToOrder(params: {
     sourceAt?: string | null;
     /** Чем подписать источник в списке файлов. По умолчанию — вложение письма. */
     note?: string;
+    /**
+     * Контрольная сумма содержимого. Клиент присылает исправленную
+     * спецификацию под тем же именем, и размер у неё часто тот же — повтором
+     * считаем только файл с тем же содержимым (доработка 100, заказ 900547).
+     */
+    sha256: string;
 }): Promise<boolean> {
-    const { data: already } = await supabase
+    const { data: sameName } = await supabase
         .from('order_files')
-        .select('id')
+        .select('id, content_sha256, storage_bucket, storage_path')
         .eq('order_number', params.orderNumber)
         .eq('file_name', params.fileName)
         .eq('size_bytes', params.size)
         .is('deleted_at', null)
-        .limit(1)
-        .maybeSingle();
+        .limit(20);
 
-    if (already) return false;
+    for (const row of (sameName ?? []) as any[]) {
+        const sha = await knownFileSha(row);
+        if (sha === null || sha === params.sha256) return false;
+    }
 
     const { error } = await supabase.from('order_files').insert({
         order_number: params.orderNumber,
@@ -120,6 +152,7 @@ export async function attachMailFileToOrder(params: {
         note: params.note ?? 'Вложение письма',
         uploaded_by: params.fromName || 'Письмо клиента',
         source_at: params.sourceAt ?? null,
+        content_sha256: params.sha256,
     });
 
     // Уникальный индекс сработал — значит файл уже в заказе, и это не ошибка.
@@ -238,6 +271,7 @@ export async function storePendingAttachments(limit = 10): Promise<SaveResult> {
                         path,
                         fromName: letter.from_name || letter.from_email || null,
                         sourceAt: content.receivedAt,
+                        sha256: fileSha256(bytes),
                     });
                 }
             }
@@ -358,6 +392,7 @@ async function storeOutgoing(limit: number, session: Awaited<ReturnType<typeof o
                 path,
                 fromName: 'Наше письмо',
                 sourceAt: content.receivedAt,
+                sha256: fileSha256(bytes),
             });
 
             if (written) result.files += 1;
