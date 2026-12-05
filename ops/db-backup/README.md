@@ -50,7 +50,7 @@ OWNER_CHAT_ID=<личка владельца>
 | Что | Срок |
 |---|---|
 | Дампы каждые 2 часа | 48 часов |
-| Ночной дамп (03:xx UTC) | 14 дней |
+| Ночной дамп (02:05 UTC = 05:05 МСК) | 30 дней (`OKK_KEEP_DAYS`) |
 
 Формат `-Fc` (сжатый, выборочное восстановление через `pg_restore`).
 
@@ -64,7 +64,7 @@ OWNER_CHAT_ID=<личка владельца>
 ## Третья копия: домашняя Ubuntu
 
 `okk-backup-pull.sh` — домашняя машина (`ssh home`, MacBookPro9-2, 915 ГБ) раз в сутки
-забирает с VPS ночные дампы и держит их 90 дней.
+забирает с VPS вечерний дамп (18:05 UTC = 21:05 МСК) в 21:00 EET и держит 90 дней.
 
 Зачем третья: две первые копии живут у провайдеров. Домашняя спасает от потери аккаунта
 Supabase или Timeweb, от шифровальщика и от нашей же ошибки, замеченной через месяц.
@@ -86,7 +86,7 @@ allowed`), shell отбивается (`SSH_ORIGINAL_COMMAND does not run rsync`
 cp okk-backup-pull.sh ~/ && chmod +x ~/okk-backup-pull.sh
 # ~/.okk-backup.env (права 600): TELEGRAM_BOT_TOKEN и OWNER_CHAT_ID
 crontab -e
-30 7 * * * set -a; . $HOME/.okk-backup.env; set +a; $HOME/okk-backup-pull.sh >> $HOME/okk-backup-pull.log 2>&1
+0 21 * * * set -a; . $HOME/.okk-backup.env; set +a; $HOME/okk-backup-pull.sh >> $HOME/okk-backup-pull.log 2>&1
 ```
 
 Тревога в Telegram: не забралось с VPS, дома пусто, или самый свежий дамп старше 36 часов
