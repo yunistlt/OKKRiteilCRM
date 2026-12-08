@@ -165,6 +165,7 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
     { key: 'lead-invoice', title: 'Счёт для клиента (ловец лидов)', section: 'Публичные', path: '/lead-catcher/invoice/test', route: '/lead-catcher/invoice/[token]', public: true },
 
     // ── Служебные (не проверяем) ──────────────────────────────────────────
+    { key: 'settings-statuses', title: 'Статусы заказов (старый адрес)', section: 'Служебные', path: '/settings/statuses', route: '/settings/statuses', skip: 'только переадресует в «Статусы и переходы»' },
     { key: 'debug-action', title: 'Отладка действий', section: 'Служебные', path: '/debug-action', route: '/debug-action', skip: 'отладочная страница разработчика' },
     { key: 'debug-db', title: 'Отладка БД', section: 'Служебные', path: '/debug-db', route: '/debug-db', skip: 'отладочная страница разработчика' },
 ];
