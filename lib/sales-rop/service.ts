@@ -104,6 +104,11 @@ export type Settings = Thresholds & {
     talkMinutesTarget: number;
     /** Норма состоявшихся разговоров в день, одна на всех. */
     talksTarget: number;
+    /** Норма писем по заказам в день; 0 — не задана. */
+    lettersTarget: number;
+    /** Рабочие часы по заводскому времени — для «плана на сейчас». */
+    workdayStartHour: number;
+    workdayEndHour: number;
     /**
      * Куда отдел идёт вдолгую — словами владельца.
      *
@@ -201,6 +206,9 @@ export async function loadSettings(): Promise<Settings> {
         ownerReport: String(map.get('owner_report') ?? 'true') === 'true',
         talkMinutesTarget: num('talk_minutes_target', 120),
         talksTarget: num('talks_target', 35),
+        lettersTarget: num('letters_target', 0),
+        workdayStartHour: num('workday_start_hour', 9),
+        workdayEndHour: num('workday_end_hour', 18),
         excludedStatuses: String(map.get('plan_excluded_statuses') || '')
             .split(',')
             .map((x) => x.trim())

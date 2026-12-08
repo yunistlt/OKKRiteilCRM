@@ -207,7 +207,7 @@ function workdays(today: Date): { total: number; left: number; passed: number } 
 }
 
 /** План, факт и прогноз месяца — из настроек мотивации, как у зарплаты и бота. */
-async function loadPlan(managerId: number, today: Date) {
+export async function loadPlan(managerId: number, today: Date) {
     const { data: planRow } = await supabase
         .from('salary_plan')
         .select('target')
@@ -296,7 +296,7 @@ async function loadFunnel(managerId: number, today: Date) {
  * телефонии. Мёртвая таблица отвечает пустотой, а пустота выглядит как
  * «звонков не было», поэтому поломка месяц никого не разбудила.
  */
-async function loadMetrics(managerId: number, today: Date) {
+export async function loadMetrics(managerId: number, today: Date) {
     const date = today.toISOString().slice(0, 10);
     const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10);
 
@@ -343,7 +343,7 @@ async function loadMetrics(managerId: number, today: Date) {
  * новые заявки с горящим SLA и зависшие сделки, после чего выстраиваем всё по
  * весу. Менеджер очередь не составляет — её составляет система.
  */
-async function loadQueue(managerId: number, today: Date): Promise<NextAction[]> {
+export async function loadQueue(managerId: number, today: Date): Promise<NextAction[]> {
     const date = today.toISOString().slice(0, 10);
     const actions: NextAction[] = [];
     const seen = new Set<number>();

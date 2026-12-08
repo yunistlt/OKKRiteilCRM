@@ -1,0 +1,327 @@
+/**
+ * «Мой день» руководителя: день каждого менеджера отдела на одном экране.
+ *
+ * Владелец 08.12.2026: «я должен видеть задачи и прогресс по дню каждого
+ * менеджера, план/факт на текущий момент по звонкам, письмам, обработанным
+ * заявкам, и заказы, которые держать в фокусе».
+ *
+ * Своих правил здесь нет — только сборка готового:
+ *   • задачи дня — та же очередь, что видит сам менеджер (`loadQueue`);
+ *   • звонки — тот же срез, что у вечернего отчёта бота (`loadMetrics`);
+ *   • выручка месяца — снимок зарплаты (`loadPlan`);
+ *   • касания по заказам — одна функция базы на систему (`sales_rop_touches`);
+ *   • нормы — настройки бота-РОПа (`/settings/sales-rop`).
+ * Поэтому цифра у руководителя и у менеджера не может разойтись.
+ *
+ * «План на сейчас» — дневная норма, пропорциональная прошедшей доле рабочего
+ * дня: в 13:30 при дне 9–18 это половина нормы.
+ */
+import { supabase } from '@/utils/supabase';
+import { loadMetrics, loadPlan, loadQueue, type NextAction } from '@/lib/analytics/my-day';
+import { loadPresaleOrders, loadSettings } from '@/lib/sales-rop/service';
+import { touchClosesTask } from '@/lib/sales-rop/touch-rules';
+import { TSEH_UTC_OFFSET_HOURS } from '@/lib/sales-rop/local-day';
+
+/** Заявка ещё не взята: статусы новой заявки, как в очереди менеджера. */
+const NEW_LEAD_STATUSES = ['novyi-1', 'zapros-kontaktov'];
+
+/** Счёт выставлен — деньги на подходе, такой заказ терять нельзя. */
+const INVOICE_STATUS = 'prepayed';
+
+/** Сколько заказов в фокусе показывать на человека. */
+const FOCUS_PER_MANAGER = 8;
+
+export type PlanFact = {
+    /** Факт на сейчас. */
+    fact: number;
+    /** Откуда норма: настройка РОПа или среднее за 14 рабочих дней. */
+    normSource?: 'setting' | 'average' | null;
+    /** Норма на весь день; null — норма не задана. */
+    dayPlan: number | null;
+    /** Сколько должно быть сделано к этому часу; null — норма не задана. */
+    planNow: number | null;
+};
+
+export type FocusOrder = {
+    orderId: number;
+    orderNumber: string;
+    client: string;
+    amount: number;
+    statusName: string;
+    /** Почему в фокусе — словами. */
+    why: string;
+    /** Дней без касания; null — касаний не было вовсе. */
+    daysSilent: number | null;
+    /** Дата следующего контакта, если стоит. */
+    contactDate: string | null;
+    /** Трогали ли заказ сегодня и чем. */
+    touchedToday: string | null;
+};
+
+export type ManagerDay = {
+    managerId: number;
+    name: string;
+    tasks: PlanFact & { total: number; open: NextAction[]; done: NextAction[] };
+    calls: PlanFact & { total: number; minutes: number };
+    letters: PlanFact;
+    leads: PlanFact & {
+        /** Заявки дня, по которым ещё ничего не сделано. */
+        waiting: Array<{ orderId: number; orderNumber: string; minutes: number }>;
+    };
+    month: { target: number; fact: number; factPct: number; forecastPct: number; soldOrders: number };
+    focus: FocusOrder[];
+};
+
+export type TeamDay = {
+    date: string;
+    /** Доля прошедшего рабочего дня, 0…1. */
+    dayShare: number;
+    workday: { start: number; end: number };
+    norms: { talks: number | null; letters: number | null; tasks: number | null; bigDeal: number };
+    managers: ManagerDay[];
+};
+
+/** Доля прошедшего рабочего дня по заводскому времени. */
+export function workdayShare(now: Date, startHour: number, endHour: number): number {
+    const local = new Date(now.getTime() + TSEH_UTC_OFFSET_HOURS * 3600_000);
+    const hours = local.getUTCHours() + local.getUTCMinutes() / 60;
+    if (endHour <= startHour) return 1;
+    return Math.min(1, Math.max(0, (hours - startHour) / (endHour - startHour)));
+}
+
+function planFact(
+    fact: number,
+    dayPlan: number | null,
+    share: number,
+    normSource: PlanFact['normSource'] = null,
+): PlanFact {
+    return {
+        fact,
+        normSource: dayPlan === null ? null : normSource,
+        dayPlan,
+        planNow: dayPlan === null ? null : Math.round(dayPlan * share),
+    };
+}
+
+/** Состав отдела — реестр участников ЗП, как у разбора дня и отчёта по звонкам. */
+async function loadRoster(): Promise<Array<{ id: number; name: string }>> {
+    const { data: parts } = await supabase.from('salary_participant').select('manager_id');
+    const ids = ((parts ?? []) as any[]).map((p) => Number(p.manager_id)).filter((x) => Number.isFinite(x) && x > 0);
+    if (!ids.length) return [];
+    const { data } = await supabase
+        .from('managers')
+        .select('id, first_name, last_name, active')
+        .in('id', ids)
+        .eq('active', true);
+    return ((data ?? []) as any[])
+        .map((m) => ({
+            id: Number(m.id),
+            name: [m.last_name, m.first_name].filter(Boolean).join(' ').trim() || `Менеджер ${m.id}`,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+/**
+ * Кто из людей какой менеджер: почта входа → менеджер.
+ *
+ * Письмо пишется в реестр с почтой отправителя (`sent_by`) и, как правило, без
+ * `order_id` — привязывать его к менеджеру заказа нельзя: письмо логиста по
+ * чужому заказу записалось бы менеджеру. Считаем тому, кто отправил.
+ */
+async function loadSenderManagers(): Promise<Map<string, number>> {
+    const { data } = await supabase
+        .from('profiles')
+        .select('email, retail_crm_manager_id')
+        .not('retail_crm_manager_id', 'is', null);
+    return new Map(
+        ((data ?? []) as any[])
+            .filter((r) => r.email)
+            .map((r) => [String(r.email).trim().toLowerCase(), Number(r.retail_crm_manager_id)]),
+    );
+}
+
+/** Письма клиентам по отправителю за период. Автописьма системы не в счёт. */
+async function countLetters(
+    from: string,
+    to: string,
+    senders: Map<string, number>,
+    weekdaysOnly = false,
+): Promise<Map<number, number>> {
+    const { data } = await supabase
+        .from('order_email_sends')
+        .select('sent_by, created_at')
+        .gte('created_at', from)
+        .lt('created_at', to)
+        .limit(10000);
+
+    const out = new Map<number, number>();
+    for (const r of (data ?? []) as any[]) {
+        if (weekdaysOnly) {
+            const wd = new Date(r.created_at).getUTCDay();
+            if (wd === 0 || wd === 6) continue;
+        }
+        const m = senders.get(String(r.sent_by ?? '').trim().toLowerCase());
+        if (m) out.set(m, (out.get(m) ?? 0) + 1);
+    }
+    return out;
+}
+
+async function loadLettersByManager(date: string, senders: Map<string, number>): Promise<Map<number, number>> {
+    const start = new Date(`${date}T00:00:00Z`);
+    return countLetters(start.toISOString(), new Date(start.getTime() + 86400000).toISOString(), senders);
+}
+
+/**
+ * Среднее писем в рабочий день за 14 дней — запасная норма, пока своя не
+ * задана. Так же устроена норма звонков (`sales_rop_call_baseline`).
+ */
+async function loadLettersBaseline(date: string, senders: Map<string, number>): Promise<Map<number, number>> {
+    const end = new Date(`${date}T00:00:00Z`);
+    const start = new Date(end.getTime() - 14 * 86400000);
+    let workdays = 0;
+    for (let t = start.getTime(); t < end.getTime(); t += 86400000) {
+        const wd = new Date(t).getUTCDay();
+        if (wd !== 0 && wd !== 6) workdays += 1;
+    }
+    if (!workdays) return new Map();
+    const total = await countLetters(start.toISOString(), end.toISOString(), senders, true);
+    return new Map(Array.from(total.entries()).map(([m, n]) => [m, Math.round(n / workdays)]));
+}
+
+/** Заявки, поступившие сегодня: сколько всего и какие ещё не тронуты. */
+async function loadLeadsToday(date: string) {
+    const { data } = await supabase
+        .from('orders')
+        .select('order_id, number, manager_id, created_at, status')
+        .is('crm_deleted_at', null)
+        .gte('created_at', `${date}T00:00:00`)
+        .not('manager_id', 'is', null)
+        .limit(1000);
+    return ((data ?? []) as any[]).map((o) => ({
+        orderId: Number(o.order_id),
+        orderNumber: String(o.number ?? o.order_id),
+        managerId: Number(o.manager_id),
+        createdAt: String(o.created_at),
+        isNew: NEW_LEAD_STATUSES.includes(String(o.status)),
+    }));
+}
+
+function daysSince(iso: string | null | undefined, now: Date): number | null {
+    if (!iso) return null;
+    const t = new Date(iso).getTime();
+    if (!Number.isFinite(t)) return null;
+    return Math.max(0, Math.floor((now.getTime() - t) / 86400000));
+}
+
+export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
+    // Та же дата, что у очереди менеджера (`loadQueue`), иначе задачи разойдутся.
+    const date = now.toISOString().slice(0, 10);
+    const settings = await loadSettings();
+    const share = workdayShare(now, settings.workdayStartHour, settings.workdayEndHour);
+
+    const senders = await loadSenderManagers();
+    const [roster, touchRows, letters, leads, presale, callBase, letterBase] = await Promise.all([
+        loadRoster(),
+        supabase.rpc('sales_rop_touches', { p_date: date }),
+        loadLettersByManager(date, senders),
+        loadLeadsToday(date),
+        loadPresaleOrders().catch(() => [] as Awaited<ReturnType<typeof loadPresaleOrders>>),
+        // Запасная норма разговоров — та же, с которой сравнивает вечерний отчёт.
+        supabase.rpc('sales_rop_call_baseline', { p_days: 14 }),
+        loadLettersBaseline(date, senders),
+    ]);
+
+    const avgTalks = new Map<number, number>(
+        (((callBase as any).data ?? []) as any[]).map((r) => [Number(r.manager_id), Math.round(Number(r.avg_talks ?? 0))]),
+    );
+
+    const touched = new Map<number, string>(
+        (((touchRows as any).data ?? []) as any[]).map((r) => [Number(r.order_id), String(r.touch_kind)]),
+    );
+
+    const talksNorm = settings.talksTarget > 0 ? settings.talksTarget : null;
+    const lettersNorm = settings.lettersTarget > 0 ? settings.lettersTarget : null;
+
+    const managers = await Promise.all(
+        roster.map(async (m): Promise<ManagerDay> => {
+            const [queue, plan, metrics] = await Promise.all([
+                loadQueue(m.id, now),
+                loadPlan(m.id, now),
+                loadMetrics(m.id, now),
+            ]);
+
+            const done = queue.filter((a) => a.done);
+            const open = queue.filter((a) => !a.done);
+
+            const myLeads = leads.filter((l) => l.managerId === m.id);
+            const processed = myLeads.filter((l) => touchClosesTask(touched.get(l.orderId) ?? null) || !l.isNew);
+            const waiting = myLeads
+                .filter((l) => !processed.includes(l))
+                .map((l) => ({
+                    orderId: l.orderId,
+                    orderNumber: l.orderNumber,
+                    minutes: Math.max(0, Math.floor((now.getTime() - new Date(l.createdAt).getTime()) / 60000)),
+                }))
+                .sort((a, b) => b.minutes - a.minutes);
+
+            const focus: FocusOrder[] = presale
+                .filter((o) => o.managerId === m.id)
+                // Тендеры и дубли РОП исключил из плана дня — в фокус их тоже не берём.
+                .filter((o) => !settings.excludedStatuses.includes(o.statusCode))
+                .filter((o) => o.amount >= settings.bigDealAmount || o.statusCode === INVOICE_STATUS)
+                .sort(
+                    (a, b) =>
+                        Number(b.statusCode === INVOICE_STATUS) - Number(a.statusCode === INVOICE_STATUS) ||
+                        b.amount - a.amount,
+                )
+                .slice(0, FOCUS_PER_MANAGER)
+                .map((o) => ({
+                    orderId: o.orderId,
+                    orderNumber: o.number,
+                    client: o.client || 'Покупатель не указан',
+                    amount: o.amount,
+                    statusName: o.statusName,
+                    why: o.statusCode === INVOICE_STATUS ? 'Выставлен счёт — ждём оплату' : 'Крупная сделка',
+                    daysSilent: daysSince(o.lastTouchAt, now),
+                    contactDate: o.contactDate ? String(o.contactDate).slice(0, 10) : null,
+                    touchedToday: touched.get(o.orderId) ?? null,
+                }));
+
+            return {
+                managerId: m.id,
+                name: m.name,
+                tasks: { ...planFact(done.length, queue.length || null, share, 'setting'), total: queue.length, open, done },
+                calls: {
+                    ...(talksNorm !== null
+                        ? planFact(metrics.talksToday, talksNorm, share, 'setting')
+                        : planFact(metrics.talksToday, avgTalks.get(m.id) || null, share, 'average')),
+                    total: metrics.callsToday,
+                    minutes: Math.round(metrics.calls.reduce((s, c) => s + (c.answered ? c.durationSec : 0), 0) / 60),
+                },
+                letters:
+                    lettersNorm !== null
+                        ? planFact(letters.get(m.id) ?? 0, lettersNorm, share, 'setting')
+                        : planFact(letters.get(m.id) ?? 0, letterBase.get(m.id) || null, share, 'average'),
+                // Каждая заявка дня должна быть разобрана в тот же день: план —
+                // все пришедшие, «на сейчас» — тоже все, срок ответа полчаса.
+                leads: { fact: processed.length, dayPlan: myLeads.length, planNow: myLeads.length, waiting },
+                month: {
+                    target: plan.target,
+                    fact: plan.fact,
+                    factPct: plan.factPct,
+                    forecastPct: plan.forecastPct,
+                    soldOrders: plan.soldOrders,
+                },
+                focus,
+            };
+        }),
+    );
+
+    return {
+        date,
+        dayShare: share,
+        workday: { start: settings.workdayStartHour, end: settings.workdayEndHour },
+        norms: { talks: talksNorm, letters: lettersNorm, tasks: settings.dailyTarget, bigDeal: settings.bigDealAmount },
+        managers,
+    };
+}
