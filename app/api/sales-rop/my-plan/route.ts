@@ -32,6 +32,7 @@ type TaskRow = {
     manager_id: number;
     reason_code: string | null;
     weight: number | null;
+    client_card_id: number | null;
 };
 
 /**
@@ -55,6 +56,7 @@ function toTask(row: TaskRow) {
         orderId: Number(row.order_id),
         orderNumber: String(row.order_number ?? ''),
         client: row.client || 'Покупатель не указан',
+        clientCardId: row.client_card_id ? Number(row.client_card_id) : null,
         amount: Number(row.amount ?? 0),
         reason: row.reason_text || '',
         statusName: row.status_name || '',
@@ -77,7 +79,7 @@ export async function GET(request: Request) {
     const isChief = CHIEF_ROLES.has(String(session.user.role));
 
     const columns =
-        'order_id, order_number, client, amount, reason_text, status_name, touched, touch_kind, manager_id, reason_code, weight';
+        'order_id, order_number, client, amount, reason_text, status_name, touched, touch_kind, manager_id, reason_code, weight, client_card_id';
 
     // Менеджер со своим планом видит только его — чужие задачи ему не работа.
     if (ownManagerId && !isChief) {

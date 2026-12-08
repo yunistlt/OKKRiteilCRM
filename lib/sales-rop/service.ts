@@ -477,7 +477,9 @@ async function loadDevelopmentTasks(
         byManager.set(managerId, list);
     }
 
-    return Array.from(byManager.values()).flat();
+    const result = Array.from(byManager.values()).flat();
+    await attachClientCards(result.map((t) => [t, t.orderId]));
+    return result;
 }
 
 /**
@@ -536,7 +538,9 @@ async function loadReactivationTasks(
         byManager.set(managerId, list);
     }
 
-    return Array.from(byManager.values()).flat();
+    const result = Array.from(byManager.values()).flat();
+    await attachClientCards(result.map((t) => [t, t.orderId]));
+    return result;
 }
 
 /**
@@ -688,6 +692,9 @@ async function loadClientTouchTasks(settings: Settings, today: string): Promise<
     // заказчик остаётся забытым — ровно то, ради чего это и делалось.
     const quotaNew = Math.max(1, Math.floor(perDay / 2));
     const byManager = new Map<number | null, Task[]>();
+    // Последний заказ клиента — только чтобы найти его карточку: в строке
+    // плана чужой заказ не называем, а карточка клиента общая.
+    const cardOrder: Array<[Task, number]> = [];
     const newByManager = new Map<number, number>();
 
     /**
@@ -758,7 +765,7 @@ async function loadClientTouchTasks(settings: Settings, today: string): Promise<
         const lastOrderId = Number(r.last_order_id ?? 0);
         const ourOrder = lastOrderId > 0 && orderManager.get(lastOrderId) === managerId;
 
-        list.push({
+        const task: Task = {
             orderId: ourOrder ? lastOrderId : 0,
             number: ourOrder ? String(r.last_order_number ?? '') : '',
             client: r.client_name ?? '',
@@ -771,12 +778,68 @@ async function loadClientTouchTasks(settings: Settings, today: string): Promise<
             reasonCode: 'client_touch',
             reasonText: reasonText + tail,
             weight: Math.max(bought, potential),
-        });
+        };
+        list.push(task);
+        cardOrder.push([task, lastOrderId]);
         byManager.set(managerId, list);
         if (isNew) newByManager.set(managerId, takenNew + 1);
     }
 
+    await attachClientCards(cardOrder);
     return Array.from(byManager.values()).flat();
+}
+
+/**
+ * Карточка клиента для задач развития — по его последнему заказу.
+ *
+ * Тот же путь, что у кнопки «карточка заказчика» в заказе: заказчик-юрлицо
+ * открывается сам, живой человек — через компанию, где он контактное лицо.
+ * Карточки нет — ссылки нет, строка остаётся текстом. Три запроса на весь
+ * план, раз в день.
+ */
+async function attachClientCards(pairs: Array<[Task, number]>): Promise<void> {
+    const orderIds = Array.from(new Set(pairs.map(([, id]) => id).filter((id) => Number.isFinite(id) && id > 0)));
+    if (orderIds.length === 0) return;
+
+    const { data: orderRows } = await supabase
+        .from('orders')
+        .select('id, customer, rp_customer_id:raw_payload->customer->>id')
+        .in('id', orderIds);
+    const customerOfOrder = new Map<number, string>();
+    for (const row of (orderRows ?? []) as any[]) {
+        const customerId = row.customer?.id ?? row.rp_customer_id ?? null;
+        if (customerId) customerOfOrder.set(Number(row.id), String(customerId));
+    }
+    const customerIds = Array.from(new Set(customerOfOrder.values()));
+    if (customerIds.length === 0) return;
+
+    const cardOf = new Map<string, number>();
+    const { data: cards } = await supabase.from('clients').select('id').in('id', customerIds);
+    for (const row of (cards ?? []) as any[]) cardOf.set(String(row.id), Number(row.id));
+
+    // Заказчик — человек, а не компания: берём компанию, где он контактное
+    // лицо, с наибольшим числом заказов (как companyOfContact).
+    const people = customerIds.filter((id) => !cardOf.has(id));
+    if (people.length > 0) {
+        const { data: links } = await supabase
+            .from('client_contacts')
+            .select('client_id, contact_id, orders_count')
+            .in('contact_id', people);
+        const best = new Map<string, { clientId: number; orders: number }>();
+        for (const row of (links ?? []) as any[]) {
+            if (!row.client_id) continue;
+            const key = String(row.contact_id);
+            const orders = Number(row.orders_count ?? 0);
+            const prev = best.get(key);
+            if (!prev || orders > prev.orders) best.set(key, { clientId: Number(row.client_id), orders });
+        }
+        for (const [key, v] of Array.from(best.entries())) cardOf.set(key, v.clientId);
+    }
+
+    for (const [task, orderId] of pairs) {
+        const customerId = customerOfOrder.get(orderId);
+        task.clientCardId = customerId ? cardOf.get(customerId) ?? null : null;
+    }
 }
 
 /**
@@ -1759,6 +1822,7 @@ function taskRow(date: string, t: Task) {
         reason_code: t.reasonCode,
         reason_text: t.reasonText,
         weight: t.weight,
+        client_card_id: t.clientCardId ?? null,
     };
 }
 

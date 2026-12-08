@@ -60,6 +60,8 @@ export type NextAction = {
     orderId: number;
     orderNumber: string;
     client: string;
+    /** Карточка клиента: куда ведёт задача развития клиента (не в заказ). */
+    clientCardId?: number | null;
     amount: number;
     statusName: string;
     /** Что делать — одним глаголом, как на кнопке. */
@@ -350,7 +352,7 @@ async function loadQueue(managerId: number, today: Date): Promise<NextAction[]> 
 
     const { data: tasks } = await supabase
         .from('sales_rop_task')
-        .select('order_id, order_number, client, amount, reason_text, reason_code, status_name, touched, touch_kind')
+        .select('order_id, order_number, client, amount, reason_text, reason_code, status_name, touched, touch_kind, client_card_id')
         .eq('plan_date', date)
         .eq('manager_id', managerId);
 
@@ -389,6 +391,7 @@ async function loadQueue(managerId: number, today: Date): Promise<NextAction[]> 
             orderId,
             orderNumber: String(row.order_number ?? ''),
             client: row.client || 'Покупатель не указан',
+            clientCardId: row.client_card_id ? Number(row.client_card_id) : null,
             amount: money(row.amount),
             statusName: row.status_name || '',
             action: promise ? 'Позвонить' : 'Связаться',

@@ -16,6 +16,11 @@ describe('письмо бота-РОПа в интерфейсе', () => {
         expect(segments.map((s) => (s.kind === 'text' ? s.text : s.label)).join('')).not.toContain('<');
     });
 
+    it('название клиента ссылкой ведёт в карточку клиента', () => {
+        const segments = renderLetterLine('<a href="https://okk.zmksoft.com/clients/51986">ТОО «КазТЭЦ»</a> — 19 114 647 ₽');
+        expect(segments[0]).toEqual({ kind: 'client', label: 'ТОО «КазТЭЦ»', clientId: '51986' });
+    });
+
     it('ссылка на нашу карточку тоже понимается', () => {
         const segments = renderLetterLine('<a href="/orders?order=1019%D0%90">№1019А</a> — свой заказ');
         expect(segments[0]).toMatchObject({ kind: 'order', label: '№1019А' });

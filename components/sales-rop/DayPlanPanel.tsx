@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { formatRub } from '@/lib/format';
-import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import TaskTargetLink from '@/components/sales-rop/TaskTargetLink';
 
 export type PlanTask = {
     /** Блок дня: деньги в работе или работа вдолгую. */
@@ -25,6 +25,8 @@ export type PlanTask = {
     orderId: number;
     orderNumber: string;
     client: string;
+    /** Карточка клиента: куда ведёт строка развития клиента. */
+    clientCardId?: number | null;
     amount: number;
     reason: string;
     statusName: string;
@@ -205,20 +207,20 @@ export default function DayPlanPanel({
                                                         никуда не вела. У касания по клиенту номера может
                                                         не быть вовсе: последний заказ ведёт другой
                                                         менеджер, и чужой номер мы не называем. */}
-                                                    {task.orderNumber ? (
-                                                        <OrderNumberLink
-                                                            number={task.orderNumber}
-                                                            from="my-day"
-                                                            className={`text-sm font-bold ${task.done ? 'text-gray-400 line-through' : 'text-blue-700 hover:underline'}`}
-                                                        />
-                                                    ) : (
-                                                        <span className="text-sm font-bold text-gray-700">По клиенту</span>
-                                                    )}
+                                                    {/* Развитие клиента — название клиента ссылкой на
+                                                        карточку клиента, без номера заказа (решение
+                                                        владельца 08.12.2026). */}
+                                                    <TaskTargetLink
+                                                        task={task}
+                                                        className={`text-sm font-bold ${task.done ? 'text-gray-400 line-through' : 'text-blue-700 hover:underline'}`}
+                                                    />
                                                     <span className="shrink-0 text-xs tabular-nums text-gray-600">{formatRub(task.amount)}</span>
                                                 </div>
-                                                <p className={`truncate text-xs ${task.done ? 'text-gray-400' : 'text-gray-800'}`} title={task.client}>
-                                                    {task.client}
-                                                </p>
+                                                {task.block !== 'development' && (
+                                                    <p className={`truncate text-xs ${task.done ? 'text-gray-400' : 'text-gray-800'}`} title={task.client}>
+                                                        {task.client}
+                                                    </p>
+                                                )}
                                                 {task.managerName && (
                                                     <p className="text-[11px] font-semibold text-gray-500">{task.managerName}</p>
                                                 )}

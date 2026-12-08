@@ -14,13 +14,22 @@
  */
 import { useEffect, useState } from 'react';
 import { formatRub } from '@/lib/format';
-import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import TaskTargetLink from '@/components/sales-rop/TaskTargetLink';
 import { renderLetter } from '@/lib/sales-rop/letter-render';
 
 /** Сколько секунд окно держится: столько нужно, чтобы прочитать план. */
 const READING_SECONDS = 15;
 
-type MorningTask = { orderId: number; orderNumber: string; client: string; amount: number; reason: string; done: boolean };
+type MorningTask = {
+    orderId: number;
+    orderNumber: string;
+    client: string;
+    clientCardId?: number | null;
+    block?: 'active' | 'development';
+    amount: number;
+    reason: string;
+    done: boolean;
+};
 
 export type MorningPlan = {
     scope: 'own' | 'department';
@@ -95,6 +104,14 @@ export default function MorningPlanModal({ plan, onClose }: { plan: MorningPlan;
                                             >
                                                 {segment.label}
                                             </a>
+                                        ) : segment.kind === 'client' ? (
+                                            <a
+                                                key={index}
+                                                href={`/clients/${segment.clientId}`}
+                                                className="font-bold text-blue-700 hover:underline"
+                                            >
+                                                {segment.label}
+                                            </a>
                                         ) : (
                                             <span key={index}>{segment.text}</span>
                                         ),
@@ -111,14 +128,10 @@ export default function MorningPlanModal({ plan, onClose }: { plan: MorningPlan;
                                             по номеру, а не по внутреннему номеру строки.
                                             Нет номера — это касание по клиенту, заказ
                                             другого менеджера мы не называем. */}
-                                        {task.orderNumber ? (
-                                            <OrderNumberLink number={task.orderNumber} from="my-day" className="text-sm font-bold text-blue-700 hover:underline" />
-                                        ) : (
-                                            <span className="text-sm font-bold text-gray-700">По клиенту</span>
-                                        )}
+                                        <TaskTargetLink task={{ ...task, block: task.block ?? 'active' }} />
                                         <span className="text-sm tabular-nums text-gray-700">{formatRub(task.amount)}</span>
                                     </div>
-                                    <p className="text-sm text-gray-900">{task.client}</p>
+                                    {task.block !== 'development' && <p className="text-sm text-gray-900">{task.client}</p>}
                                     {task.who && <p className="text-xs font-semibold text-gray-500">{task.who}</p>}
                                     {task.reason && <p className="mt-0.5 text-xs text-gray-600">{task.reason}</p>}
                                 </li>
