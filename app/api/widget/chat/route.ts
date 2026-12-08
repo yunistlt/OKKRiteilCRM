@@ -8,6 +8,8 @@ import { safeEnqueueSystemJob } from '@/lib/system-jobs';
 import { callbackWindow, isDialablePhone } from '@/lib/callback-hours';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
+import { calcGreeting, calcProductTitle, calcSpecMessage, cleanCalcPrice, cleanCalcSpecs } from '@/lib/leads/calc-lead';
+import { reopenSessionForLead, shouldReopenSessionForLead } from '@/lib/leads/reopen-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -255,6 +257,8 @@ export async function POST(req: Request) {
         }
 
         const sessionId = session!.id;
+        // Считаем по состоянию ДО запроса: ниже has_contacts уже будет новым.
+        const reopenForLead = shouldReopenSessionForLead(session);
 
         // Update session activity timestamp and interested products
         await supabase
@@ -267,36 +271,32 @@ export async function POST(req: Request) {
 
         // ── Калькулятор: пользователь нажал "Получить КП" на конфигураторе ────────
         if (type === 'calc_lead') {
-            const { specs, price } = body as { specs?: Record<string, string>, price?: number };
+            const specs = cleanCalcSpecs((body as { specs?: unknown }).specs);
+            const price = cleanCalcPrice((body as { price?: unknown }).price);
 
             // Сохраняем товар в сессию
-            const productName = specs?.category_name
-                ? `${specs.category_name} ${specs.temp || ''}°C / ${specs.volume || ''}л`
-                : 'Муфельная печь СНОЛЭКС';
             await supabase.from('widget_sessions')
-                .update({ interested_products: [productName] })
+                .update({ interested_products: [calcProductTitle(specs)] })
                 .eq('id', sessionId);
 
-            // Логируем событие
+            // Логируем событие вместе с тем, что человек собрал: без этого видно только «был расчёт».
             await supabase.from('widget_events').insert({
                 session_id: sessionId,
                 event_type: 'calc_lead',
+                event_data: { specs, price },
                 url: visitorData?.visitedPages?.slice(-1)[0]?.url || null,
                 page_title: visitorData?.visitedPages?.slice(-1)[0]?.title || null,
             });
 
-            const volLabel  = specs?.volume ? `${specs.volume} л` : '';
-            const tempLabel = specs?.temp   ? `${specs.temp} °C`  : '';
-            const phaseLabel = specs?.phase ? `${specs.phase} В`  : '';
-            const priceStr = price ? price.toLocaleString('ru-RU') + ' руб.' : '';
+            const greeting = calcGreeting(specs, price);
 
-            const greeting = `Отличный выбор! Вы подобрали СНОЛЭКС ${tempLabel} / ${volLabel} (${phaseLabel}) — ориентировочная цена ${priceStr} с учётом НДС.\n\nЧтобы инженер-технолог подготовил официальное КП с финальным расчётом и техническим паспортом изделия, оставьте, пожалуйста, email — пришлю предложение на фирменном бланке.`;
-
-            await supabase.from('widget_messages').insert({
-                session_id: sessionId,
-                role: 'assistant',
-                content: greeting,
-            });
+            // Спецификация идёт в переписку отдельным сообщением: ловец лидов собирает заказ
+            // из переписки, и так конфигурация доходит до менеджера. Роль — user: это запрос
+            // клиента, а system и assistant виджет подтягивает опросом и показал бы её в окне чата.
+            await supabase.from('widget_messages').insert([
+                { session_id: sessionId, role: 'user', content: calcSpecMessage(specs, price) },
+                { session_id: sessionId, role: 'assistant', content: greeting },
+            ]);
 
             return NextResponse.json({ reply: greeting }, { headers: CORS_HEADERS });
         }
@@ -400,11 +400,13 @@ export async function POST(req: Request) {
                 return NextResponse.json({ error: 'Name and valid phone are required' }, { status: 400, headers: CORS_HEADERS });
             }
 
+            if (reopenForLead) await reopenSessionForLead(supabase, sessionId);
             await Promise.all([
                 supabase
                     .from('widget_sessions')
                     .update({
                         has_contacts: true,
+                        contact_phone: normalized,
                         updated_at: new Date().toISOString(),
                     })
                     .eq('id', sessionId),
@@ -485,6 +487,7 @@ export async function POST(req: Request) {
             }
         }
         const emailMatch = message.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+        if (reopenForLead && (normalizedPhone || emailMatch)) await reopenSessionForLead(supabase, sessionId);
         if (emailMatch) {
             await supabase.from('widget_sessions').update({ 
                 has_contacts: true,

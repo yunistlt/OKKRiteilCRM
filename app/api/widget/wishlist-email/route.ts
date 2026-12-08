@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { reopenSessionForLead, shouldReopenSessionForLead } from '@/lib/leads/reopen-session';
 import { supabase } from '@/utils/supabase';
 import nodemailer from 'nodemailer';
 import { checkRateLimit } from '@/lib/rate-limit';
@@ -125,16 +126,18 @@ export async function POST(req: Request) {
 
         // Fetch session id or create if doesn't exist.
         let sessionId: string | null = null;
+        let reopenForLead = false;
         if (visitorId && typeof visitorId === 'string') {
             // Try to find existing session
             const { data: existingSession } = await supabase
                 .from('widget_sessions')
-                .select('id')
+                .select('id, is_lead_created, has_contacts, crm_order_id, crm_order_number, utm_campaign')
                 .eq('visitor_id', visitorId)
                 .maybeSingle();
             
             if (existingSession) {
                 sessionId = existingSession.id;
+                reopenForLead = shouldReopenSessionForLead(existingSession);
             } else {
                 // Create new session if form was submitted before any chat message.
                 const fallbackNickname = `Гость-${visitorId.substring(0, 8)}`;
@@ -174,6 +177,7 @@ export async function POST(req: Request) {
 
         // Передаём email в чат и помечаем сессию — Семён-Архивариус создаст лид в RetailCRM
         if (sessionId) {
+            if (reopenForLead) await reopenSessionForLead(supabase, sessionId);
             await Promise.all([
                 // Записываем email в историю чата как сообщение пользователя — Семён его распознает
                 supabase.from('widget_messages').insert({
