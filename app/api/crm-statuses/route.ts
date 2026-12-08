@@ -15,16 +15,30 @@ export async function GET() {
         return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
 
-    const [{ data: groups }, { data: statuses }, { data: transitions }] = await Promise.all([
+    const [{ data: groups }, { data: statuses }, { data: transitions }, { data: agentRows }] = await Promise.all([
         supabase.from('crm_status_groups').select('*').order('ordering').order('name'),
         supabase.from('crm_statuses').select('*').order('ordering').order('name'),
         supabase.from('crm_status_transitions').select('from_status_id, to_status_id'),
+        supabase.from('status_settings').select('code, is_working, is_transcribable, is_ai_target, is_manager_load'),
     ]);
+
+    // Галочки ИИ-агентов и ОКК живут в status_settings по коду статуса:
+    // нет строки — все галочки сняты.
+    const agentByCode = new Map(((agentRows || []) as any[]).map((r) => [String(r.code), r]));
 
     return NextResponse.json({
         ok: true,
         groups: groups || [],
-        statuses: statuses || [],
+        statuses: ((statuses || []) as any[]).map((s) => {
+            const a = agentByCode.get(String(s.code));
+            return {
+                ...s,
+                okk_watch: !!a?.is_working,
+                is_transcribable: !!a?.is_transcribable,
+                is_ai_target: !!a?.is_ai_target,
+                is_manager_load: !!a?.is_manager_load,
+            };
+        }),
         transitions: ((transitions || []) as any[]).map((t) => `${t.from_status_id}>${t.to_status_id}`),
     });
 }
@@ -57,6 +71,15 @@ const StatusSchema = z.object({
     /** Код шаблона письма клиенту при входе в статус; пусто — письма нет. */
     clientEmailTemplate: z.string().trim().max(60).nullable().optional(),
     active: z.boolean().optional(),
+    /** Галочки ИИ-агентов и ОКК (таблица status_settings). */
+    agent: z.object({
+        okkWatch: z.boolean(),
+        transcribable: z.boolean(),
+        aiTarget: z.boolean(),
+        managerLoad: z.boolean(),
+    }).optional(),
+    /** Подсказка ИИ, когда выбирать этот статус. */
+    aiDescription: z.string().max(2000).nullable().optional(),
 });
 
 const TransitionsSchema = z.object({
@@ -128,23 +151,45 @@ export async function PUT(req: Request) {
         if (body.requiresReason !== undefined) row.requires_reason = body.requiresReason;
         if (body.clientEmailTemplate !== undefined) row.client_email_template = body.clientEmailTemplate || null;
         if (body.active !== undefined) row.active = body.active;
+        if (body.aiDescription !== undefined) row.ai_description = body.aiDescription?.trim() || null;
 
-        if (body.id) {
-            const { error } = await supabase.from('crm_statuses').update(row).eq('id', body.id);
+        let id = body.id;
+        let code: string;
+        if (id) {
+            const { data, error } = await supabase.from('crm_statuses').update(row).eq('id', id).select('code').single();
             if (error) return NextResponse.json({ error: 'update_failed', details: error.message }, { status: 500 });
-            return NextResponse.json({ ok: true, id: body.id });
+            code = String(data.code);
+        } else {
+            row.code = body.code || slug(body.name);
+            const { data, error } = await supabase.from('crm_statuses').insert(row).select('id, code').single();
+            if (error) {
+                const duplicate = error.code === '23505';
+                return NextResponse.json(
+                    { error: duplicate ? 'code_taken' : 'insert_failed', details: error.message },
+                    { status: duplicate ? 409 : 500 }
+                );
+            }
+            id = data.id;
+            code = String(data.code);
         }
 
-        row.code = body.code || slug(body.name);
-        const { data, error } = await supabase.from('crm_statuses').insert(row).select('id').single();
-        if (error) {
-            const duplicate = error.code === '23505';
-            return NextResponse.json(
-                { error: duplicate ? 'code_taken' : 'insert_failed', details: error.message },
-                { status: duplicate ? 409 : 500 }
-            );
+        if (body.agent) {
+            const a = body.agent;
+            // Все галочки сняты — строку убираем: так эту таблицу читают агенты.
+            const result = a.okkWatch || a.transcribable || a.aiTarget || a.managerLoad
+                ? await supabase.from('status_settings').upsert({
+                    code,
+                    is_working: a.okkWatch,
+                    is_transcribable: a.transcribable,
+                    is_ai_target: a.aiTarget,
+                    is_manager_load: a.managerLoad,
+                    updated_at: new Date().toISOString(),
+                }, { onConflict: 'code' })
+                : await supabase.from('status_settings').delete().eq('code', code);
+            if (result.error) return NextResponse.json({ error: 'agent_settings_failed', details: result.error.message }, { status: 500 });
         }
-        return NextResponse.json({ ok: true, id: data.id });
+
+        return NextResponse.json({ ok: true, id });
     }
 
     // Матрицу переходов пишем целиком — так она всегда согласована с экраном.

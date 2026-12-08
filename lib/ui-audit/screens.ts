@@ -142,7 +142,6 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
     { key: 'settings-access', title: 'Доступы и права', section: 'Система', path: '/settings/access', route: '/settings/access' },
     { key: 'settings-legal-entities', title: 'Наши юрлица', section: 'Система', path: '/settings/legal-entities', route: '/settings/legal-entities' },
     { key: 'settings-managers', title: 'Менеджеры', section: 'Система', path: '/settings/managers', route: '/settings/managers' },
-    { key: 'settings-statuses', title: 'Статусы заказов', section: 'Система', path: '/settings/statuses', route: '/settings/statuses' },
     { key: 'settings-notifications', title: 'Уведомления', section: 'Система', path: '/settings/notifications', route: '/settings/notifications' },
     { key: 'settings-sales-rop', title: 'Бот-РОП', section: 'Система', path: '/settings/sales-rop', route: '/settings/sales-rop' },
     { key: 'settings-rules', title: 'Правила', section: 'Система', path: '/settings/rules', route: '/settings/rules' },
@@ -166,6 +165,7 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
     { key: 'lead-invoice', title: 'Счёт для клиента (ловец лидов)', section: 'Публичные', path: '/lead-catcher/invoice/test', route: '/lead-catcher/invoice/[token]', public: true },
 
     // ── Служебные (не проверяем) ──────────────────────────────────────────
+    { key: 'settings-statuses', title: 'Статусы заказов (старый адрес)', section: 'Служебные', path: '/settings/statuses', route: '/settings/statuses', skip: 'только переадресует в «Статусы и переходы»' },
     { key: 'debug-action', title: 'Отладка действий', section: 'Служебные', path: '/debug-action', route: '/debug-action', skip: 'отладочная страница разработчика' },
     { key: 'debug-db', title: 'Отладка БД', section: 'Служебные', path: '/debug-db', route: '/debug-db', skip: 'отладочная страница разработчика' },
 ];
