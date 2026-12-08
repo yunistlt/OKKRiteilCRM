@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { STATUS_ICONS } from '@/components/orders/StatusIcon';
 import { mutedOnColor, textOnColor } from '@/lib/status-color';
+import GoldTable, { Dash, GoldSearch, type GoldColumn } from '@/components/ui/GoldTable';
+
+type Tab = 'transitions' | 'statuses' | 'groups';
+const TABS: Array<[Tab, string]> = [['transitions', 'Переходы'], ['statuses', 'Статусы'], ['groups', 'Группы']];
 
 interface CrmStatus {
     id: string;
@@ -53,6 +57,7 @@ export default function StatusBoardClient() {
 
     const [editStatus, setEditStatus] = useState<Partial<CrmStatus> | null>(null);
     const [editGroup, setEditGroup] = useState<Partial<CrmGroup> | null>(null);
+    const [tab, setTab] = useState<Tab>('transitions');
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -143,10 +148,28 @@ export default function StatusBoardClient() {
             <div className="px-6 pt-5">
                 {/* Название раздела — в шапке приложения, здесь только пояснение. */}
                 <p className="max-w-3xl text-sm text-gray-500">
-                    Это статусы нашей будущей CRM — отдельные от RetailCRM. Строка: из какого статуса
-                    переходим, колонка: в какой. Галочка разрешает переход. Клик по статусу открывает его
-                    настройку, клик по группе — состав группы.
+                    Это статусы нашей будущей CRM — отдельные от RetailCRM. Клик по статусу открывает его
+                    настройку, клик по группе — её настройку и состав.
                 </p>
+
+                {/* Три вкладки: матрица переходов и два списка — всех статусов и всех групп. */}
+                <div className="mt-4 flex items-center gap-1 border-b border-gray-200">
+                    {TABS.map(([code, label]) => (
+                        <button
+                            key={code}
+                            type="button"
+                            onClick={() => setTab(code)}
+                            className={`border-b-2 px-4 py-2 text-sm font-black ${
+                                tab === code ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-500 hover:text-gray-800'
+                            }`}
+                        >
+                            {label}
+                            <span className="ml-1.5 font-normal text-gray-400">
+                                {code === 'statuses' ? statuses.length : code === 'groups' ? groups.length : ''}
+                            </span>
+                        </button>
+                    ))}
+                </div>
 
                 <div className="mt-4 flex flex-wrap items-center gap-3">
                     <button
@@ -162,7 +185,7 @@ export default function StatusBoardClient() {
                         + Группа
                     </button>
 
-                    {ordered.length > 1 && (
+                    {tab === 'transitions' && ordered.length > 1 && (
                         <>
                             <button
                                 onClick={() => {
@@ -193,7 +216,15 @@ export default function StatusBoardClient() {
                 </div>
             </div>
 
-            {groups.length > 0 && (
+            {tab === 'statuses' && (
+                <StatusesList statuses={statuses} groups={groups} onOpen={setEditStatus} />
+            )}
+
+            {tab === 'groups' && (
+                <GroupsList statuses={statuses} groups={groups} onOpen={setEditGroup} />
+            )}
+
+            {tab === 'transitions' && groups.length > 0 && (
                 <div className="mt-4 px-6">
                     <p className="mb-2 text-sm text-gray-500">Группы статусов — клик открывает настройку и состав</p>
                     <div className="flex flex-wrap gap-2">
@@ -211,6 +242,7 @@ export default function StatusBoardClient() {
                 </div>
             )}
 
+            {tab === 'transitions' && (
             <div className="mt-4 overflow-x-auto px-6 pb-6">
                 {ordered.length === 0 ? (
                     <p className="rounded-md border border-gray-200 bg-gray-50 px-4 py-6 text-sm text-gray-600">
@@ -337,6 +369,7 @@ export default function StatusBoardClient() {
                 )}
 
             </div>
+            )}
 
             {editStatus && (
                 <StatusModal
@@ -355,6 +388,128 @@ export default function StatusBoardClient() {
                     onSaved={() => { setEditGroup(null); load(); }}
                 />
             )}
+        </div>
+    );
+}
+
+const yes = (v: boolean | null | undefined) => (v ? <span className="font-semibold text-green-700">✓</span> : <Dash />);
+const flag = (v: boolean | null | undefined) => (v ? 1 : 0);
+
+function GroupChip({ group }: { group: CrmGroup | undefined }) {
+    if (!group) return <span className="text-gray-500">Без группы</span>;
+    const bg = group.color || '#f1f5f9';
+    return <span className="px-2 py-0.5" style={{ backgroundColor: bg, color: textOnColor(bg) }}>{group.name}</span>;
+}
+
+/** Все статусы списком — и используемые, и выключенные (в матрице выключенных нет). */
+function StatusesList({ statuses, groups, onOpen }: {
+    statuses: CrmStatus[];
+    groups: CrmGroup[];
+    onOpen: (s: CrmStatus) => void;
+}) {
+    const [filter, setFilter] = useState<'all' | 'active' | 'off'>('active');
+    const [query, setQuery] = useState('');
+    const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+
+    const rows = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        return statuses
+            .filter((s) => filter === 'all' || (filter === 'active' ? s.active : !s.active))
+            .filter((s) => !q || s.name.toLowerCase().includes(q) || (groupById.get(s.group_id ?? '')?.name ?? '').toLowerCase().includes(q));
+    }, [statuses, filter, query, groupById]);
+
+    const groupOrder = (s: CrmStatus) => (s.group_id ? groupById.get(s.group_id)?.ordering ?? 999 : 999);
+
+    const columns: GoldColumn<CrmStatus>[] = [
+        { key: 'name', title: 'Статус', locked: true, render: (s) => <span className="font-medium text-gray-900">{s.name}</span>, sortValue: (s) => s.name },
+        { key: 'group', title: 'Группа', render: (s) => <GroupChip group={groupById.get(s.group_id ?? '')} />, sortValue: (s) => groupOrder(s) * 10000 + s.ordering },
+        { key: 'ordering', title: 'Порядок', align: 'right', render: (s) => s.ordering, sortValue: (s) => s.ordering },
+        { key: 'norm', title: 'Норматив, дн.', align: 'right', render: (s) => s.norm_days ?? <Dash />, sortValue: (s) => s.norm_days },
+        { key: 'active', title: 'Используется', align: 'center', render: (s) => yes(s.active), sortValue: (s) => flag(s.active) },
+        { key: 'working', title: 'Рабочий', group: 'Работа', align: 'center', render: (s) => yes(s.is_working), sortValue: (s) => flag(s.is_working) },
+        { key: 'reason', title: 'Причина словами', group: 'Работа', align: 'center', render: (s) => yes(s.requires_reason), sortValue: (s) => flag(s.requires_reason) },
+        { key: 'letter', title: 'Письмо клиенту', group: 'Работа', align: 'center', render: (s) => yes(!!s.client_email_template), sortValue: (s) => flag(!!s.client_email_template) },
+        { key: 'okk', title: 'Контроль зависания', group: 'ИИ и ОКК', align: 'center', render: (s) => yes(s.okk_watch), sortValue: (s) => flag(s.okk_watch) },
+        { key: 'transcribe', title: 'Звонки в текст', group: 'ИИ и ОКК', align: 'center', render: (s) => yes(s.is_transcribable), sortValue: (s) => flag(s.is_transcribable) },
+        { key: 'ai', title: 'ИИ может перевести', group: 'ИИ и ОКК', align: 'center', render: (s) => yes(s.is_ai_target), sortValue: (s) => flag(s.is_ai_target) },
+        { key: 'load', title: 'Нагрузка менеджера', group: 'ИИ и ОКК', align: 'center', render: (s) => yes(s.is_manager_load), sortValue: (s) => flag(s.is_manager_load) },
+        { key: 'ai_description', title: 'Описание для ИИ', group: 'ИИ и ОКК', hiddenByDefault: true, render: (s) => s.ai_description || <Dash /> },
+    ];
+
+    const btn = (code: typeof filter, label: string, count: number) => (
+        <button
+            onClick={() => setFilter(code)}
+            className={`px-3 py-1 text-xs font-semibold ${filter === code ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+        >
+            {label} <span className="font-normal opacity-70">{count}</span>
+        </button>
+    );
+
+    return (
+        <div className="mt-4 flex h-[calc(100vh-260px)] min-h-[420px] flex-col px-6 pb-4">
+            <GoldTable
+                viewKey="settings.statuses.list"
+                columns={columns}
+                rows={rows}
+                rowKey={(s) => s.id}
+                onRowClick={onOpen}
+                defaultSort={{ key: 'group', dir: 'asc' }}
+                emptyText="Статусов не нашлось"
+                toolbar={(
+                    <>
+                        {btn('active', 'Используются', statuses.filter((s) => s.active).length)}
+                        {btn('off', 'Выключены', statuses.filter((s) => !s.active).length)}
+                        {btn('all', 'Все', statuses.length)}
+                        <span className="ml-2"><GoldSearch value={query} onChange={setQuery} placeholder="Поиск: статус или группа" /></span>
+                    </>
+                )}
+            />
+        </div>
+    );
+}
+
+/** Все группы списком: порядок, сколько статусов, используется ли. */
+function GroupsList({ statuses, groups, onOpen }: {
+    statuses: CrmStatus[];
+    groups: CrmGroup[];
+    onOpen: (g: CrmGroup) => void;
+}) {
+    const members = (g: CrmGroup) => statuses.filter((s) => s.group_id === g.id);
+    const columns: GoldColumn<CrmGroup>[] = [
+        { key: 'name', title: 'Группа', locked: true, render: (g) => <GroupChip group={g} />, sortValue: (g) => g.name },
+        { key: 'ordering', title: 'Порядок', align: 'right', render: (g) => g.ordering, sortValue: (g) => g.ordering },
+        { key: 'count', title: 'Используются', align: 'right', render: (g) => members(g).filter((s) => s.active).length, sortValue: (g) => members(g).filter((s) => s.active).length },
+        { key: 'total', title: 'Всего статусов', align: 'right', render: (g) => members(g).length, sortValue: (g) => members(g).length },
+        {
+            key: 'statuses',
+            title: 'Состав',
+            // Выключенные статусы — серым: в работе их нет, но в группе они числятся.
+            render: (g) => {
+                const list = members(g).sort((a, b) => Number(b.active) - Number(a.active) || a.ordering - b.ordering);
+                if (!list.length) return <Dash />;
+                return list.map((s, i) => (
+                    <span key={s.id} className={s.active ? 'text-gray-900' : 'text-gray-400'}>
+                        {s.name}{i < list.length - 1 ? ', ' : ''}
+                    </span>
+                ));
+            },
+        },
+        { key: 'active', title: 'Группа включена', align: 'center', render: (g) => yes(g.active), sortValue: (g) => flag(g.active) },
+    ];
+    const noGroup = statuses.filter((s) => !s.group_id).length;
+
+    return (
+        <div className="mt-4 flex h-[calc(100vh-260px)] min-h-[420px] flex-col px-6 pb-4">
+            <GoldTable
+                viewKey="settings.status-groups.list"
+                columns={columns}
+                rows={groups}
+                rowKey={(g) => g.id}
+                onRowClick={onOpen}
+                defaultSort={{ key: 'ordering', dir: 'asc' }}
+                emptyText="Групп пока нет. Первая заводится кнопкой «+ Группа»."
+                toolbar={noGroup > 0 ? <span className="text-xs text-amber-700">Без группы: {noGroup} стат.</span> : undefined}
+            />
         </div>
     );
 }
