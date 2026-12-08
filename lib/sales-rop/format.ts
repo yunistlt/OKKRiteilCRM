@@ -25,6 +25,17 @@ export function orderLink(base: CrmLinkBase, _orderId: number, number: string): 
     return `<a href="${base}/orders?order=${encodeURIComponent(number)}">№${number}</a>`;
 }
 
+/**
+ * Ссылка на карточку клиента. Для задач «Развитие клиента»: разговор там с
+ * клиентом, а не по заказу, и открываться должна карточка клиента (решение
+ * владельца 08.12.2026). Нет карточки или адреса — просто название.
+ */
+export function clientLink(base: CrmLinkBase, clientCardId: number | null | undefined, name: string): string {
+    const safe = name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    if (!base || !clientCardId) return safe;
+    return `<a href="${base}/clients/${clientCardId}">${safe}</a>`;
+}
+
 function tag(username: string, name: string): string {
     return username ? `@${username.replace(/^@/, '')}` : name;
 }
@@ -174,9 +185,18 @@ export function formatMorning(
          * (Лена Парфёнова 16.10.2026). Тогда строка идёт с клиента, а не с
          * пустого «№».
          */
-        const title = t.number
-            ? `${orderLink(base, t.orderId, t.number)} — ${head}${t.client || 'клиент не указан'}`
-            : `${head}${t.client || 'клиент не указан'}`;
+        //
+        // Развитие клиента — разговор с клиентом, а не работа по заказу: строка
+        // открывает карточку клиента, номер заказа не показываем. Заказ со
+        // ссылкой — только там, где действие нужно совершить по заказу
+        // (решение владельца 08.12.2026).
+        const clientName = t.client || 'клиент не указан';
+        const title =
+            block === 'development'
+                ? `${clientLink(base, t.clientCardId, clientName)}${t.amount > 0 ? ` — ${money(t.amount)} ₽` : ''}`
+                : t.number
+                  ? `${orderLink(base, t.orderId, t.number)} — ${head}${clientName}`
+                  : `${head}${clientName}`;
         lines.push(title, `   ${t.reasonText}`);
 
         // Совет идёт под строкой заказа, а не вместо неё: причина — это факт из

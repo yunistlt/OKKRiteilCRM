@@ -21,6 +21,7 @@ import { GradeRaceCard } from '@/components/salary/GradeBoard';
 import { openTaskNote } from '@/lib/sales-rop/touch-rules';
 import Link from 'next/link';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import { taskHref } from '@/components/sales-rop/TaskTargetLink';
 import { Phone, Mail, ArrowRight, Flame, Clock, Lightbulb } from 'lucide-react';
 import { formatRub } from '@/lib/format';
 
@@ -28,6 +29,8 @@ type Action = {
     orderId: number;
     orderNumber: string;
     client: string;
+    /** Карточка клиента: куда ведёт задача развития клиента. */
+    clientCardId?: number | null;
     amount: number;
     statusName: string;
     action: string;
@@ -41,6 +44,15 @@ type Action = {
     /** Чем задача закрыта сегодня: звонок, письмо, смена статуса… */
     doneBy?: string | null;
 };
+
+/**
+ * Куда ведёт задача: развитие клиента — в карточку клиента, остальное — в
+ * заказ (решение владельца 08.12.2026). Карточки у клиента нет — в заказ,
+ * чтобы кнопка не была пустой.
+ */
+function hrefOf(action: Action): string {
+    return taskHref(action) ?? `/orders?order=${action.orderId}&from=my-day`;
+}
 
 type MyDay = {
     date: string;
@@ -254,31 +266,45 @@ function NowCard({ action }: { action: Action | null }) {
                 </div>
 
                 <div>
-                    <p className="text-[11px] uppercase tracking-wide text-gray-500">Сделка</p>
-                    <p className="text-2xl font-bold tabular-nums text-gray-900">{formatRub(action.amount)}</p>
-                    <p className="mt-1 text-xs text-gray-600">
-                        Заказ №<OrderNumberLink number={action.orderNumber} from="my-day" />
+                    <p className="text-[11px] uppercase tracking-wide text-gray-500">
+                        {action.block === 'development' ? 'Клиент купил на' : 'Сделка'}
                     </p>
+                    <p className="text-2xl font-bold tabular-nums text-gray-900">{formatRub(action.amount)}</p>
+                    {/* Развитие клиента — разговор с клиентом, а не по заказу:
+                        номер заказа не показываем, ведём в карточку клиента. */}
+                    {action.block === 'development' ? (
+                        action.clientCardId ? (
+                            <p className="mt-1 text-xs text-gray-600">
+                                <Link href={hrefOf(action)} className="font-semibold text-blue-700 hover:underline">
+                                    Карточка клиента
+                                </Link>
+                            </p>
+                        ) : null
+                    ) : (
+                        <p className="mt-1 text-xs text-gray-600">
+                            Заказ №<OrderNumberLink number={action.orderNumber} from="my-day" />
+                        </p>
+                    )}
                 </div>
 
                 <div className="space-y-2">
                     <Link
-                        href={`/orders?order=${action.orderId}&from=my-day`}
+                        href={hrefOf(action)}
                         className="flex items-center justify-center gap-2 bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
                     >
                         <Phone size={14} /> Позвонить
                     </Link>
                     <Link
-                        href={`/orders?order=${action.orderId}&from=my-day`}
+                        href={hrefOf(action)}
                         className="flex items-center justify-center gap-2 border border-gray-300 bg-white px-4 py-2 text-sm font-bold text-gray-800 hover:bg-gray-900 hover:text-white"
                     >
                         <Mail size={14} /> Написать
                     </Link>
                     <Link
-                        href={`/orders?order=${action.orderId}&from=my-day`}
+                        href={hrefOf(action)}
                         className="flex items-center justify-center gap-2 border border-gray-300 bg-white px-4 py-2 text-sm font-bold text-gray-800 hover:bg-gray-900 hover:text-white"
                     >
-                        Открыть сделку <ArrowRight size={14} />
+                        {action.block === 'development' ? 'Открыть клиента' : 'Открыть сделку'} <ArrowRight size={14} />
                     </Link>
                 </div>
             </div>
@@ -325,7 +351,7 @@ function NextQueue({ actions }: { actions: Action[] }) {
                         </p>
 
                         <Link
-                            href={`/orders?order=${action.orderId}&from=my-day`}
+                            href={hrefOf(action)}
                             className="mt-2 border border-gray-300 px-2 py-1.5 text-center text-xs font-bold text-gray-800 hover:bg-gray-900 hover:text-white"
                         >
                             {action.action}
@@ -455,7 +481,15 @@ function TaskTable({
                                                 {KIND_LABEL[action.kind]}
                                             </span>
                                         </td>
-                                        <td className="px-3 py-2 text-gray-900">{action.client}</td>
+                                        <td className="px-3 py-2 text-gray-900">
+                                            {action.block === 'development' && action.clientCardId ? (
+                                                <Link href={hrefOf(action)} className="font-semibold text-blue-700 hover:underline">
+                                                    {action.client}
+                                                </Link>
+                                            ) : (
+                                                action.client
+                                            )}
+                                        </td>
                                         <td className="whitespace-nowrap px-3 py-2 tabular-nums text-gray-900">{formatRub(action.amount)}</td>
                                         <td className="px-3 py-2 font-semibold text-gray-900">{action.action}</td>
                                         <td className="px-3 py-2 text-gray-600">
@@ -468,12 +502,15 @@ function TaskTable({
                                             )}
                                         </td>
                                         <td className="px-3 py-2 text-right">
-                                            <Link
-                                                href={`/orders?order=${action.orderId}&from=my-day`}
-                                                className="text-xs font-bold text-blue-700 hover:underline"
-                                            >
-                                                №{action.orderNumber}
-                                            </Link>
+                                            {/* Номер заказа — только там, где работа по заказу. */}
+                                            {action.block !== 'development' && action.orderNumber && (
+                                                <Link
+                                                    href={hrefOf(action)}
+                                                    className="text-xs font-bold text-blue-700 hover:underline"
+                                                >
+                                                    №{action.orderNumber}
+                                                </Link>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -693,7 +730,7 @@ function UpcomingCard({ actions }: { actions: Action[] }) {
                     <li key={action.orderNumber} className="flex items-baseline justify-between gap-2">
                         <div className="min-w-0">
                             <Link
-                                href={`/orders?order=${action.orderId}&from=my-day`}
+                                href={hrefOf(action)}
                                 className="block truncate text-xs font-semibold text-gray-900 hover:text-blue-700"
                             >
                                 {action.client}

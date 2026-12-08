@@ -11,7 +11,9 @@
 export type LetterSegment =
     | { kind: 'text'; text: string }
     /** Номер заказа ссылкой на нашу карточку. */
-    | { kind: 'order'; label: string; order: string };
+    | { kind: 'order'; label: string; order: string }
+    /** Название клиента ссылкой на его карточку (задачи развития клиента). */
+    | { kind: 'client'; label: string; clientId: string };
 
 const ENTITIES: Record<string, string> = {
     '&amp;': '&',
@@ -58,6 +60,12 @@ export function renderLetterLine(line: string): LetterSegment[] {
         }
 
         const label = stripTags(match[2]).trim() || 'заказ';
+        const client = /\/clients\/(\d+)/i.exec(match[1]);
+        if (client) {
+            segments.push({ kind: 'client', label, clientId: client[1] });
+            cursor = match.index + match[0].length;
+            continue;
+        }
         const order = orderFromHref(match[1], label);
         if (order) segments.push({ kind: 'order', label, order });
         else segments.push({ kind: 'text', text: label });

@@ -185,6 +185,33 @@ describe('как это читается', () => {
         expect(text).toContain('<a href="https://okk.zmksoft.com/orders?order=54132">№54132</a>');
     });
 
+    it('развитие клиента: кликается клиент и ведёт в его карточку, номера заказа нет', () => {
+        const dev = {
+            ...tasks[0],
+            reasonCode: 'development' as const,
+            client: 'ТОО «КазТЭЦ»',
+            number: '49104',
+            orderId: 49104,
+            clientCardId: 51986,
+        };
+        const text = formatMorning(
+            { managerId: 249, managerName: 'Г', telegramUsername: 'x', tasks: [...tasks, dev] },
+            'https://okk.zmksoft.com',
+        );
+        expect(text).toContain('<a href="https://okk.zmksoft.com/clients/51986">ТОО «КазТЭЦ»</a>');
+        expect(text).not.toContain('№49104');
+        // Работа по заказу — по-прежнему номером заказа.
+        expect(text).toContain('<a href="https://okk.zmksoft.com/orders?order=54132">№54132</a>');
+    });
+
+    it('развитие клиента без карточки — название текстом, без чужого номера', () => {
+        const dev = { ...tasks[0], reasonCode: 'client_touch' as const, client: 'ООО "РАД"', number: '23281', clientCardId: null };
+        const text = formatMorning({ managerId: 249, managerName: 'Г', telegramUsername: 'x', tasks: [dev] }, 'https://okk.zmksoft.com');
+        expect(text).toContain('ООО "РАД"');
+        expect(text).not.toContain('№23281');
+        expect(text).not.toContain('/clients/');
+    });
+
     it('вечер: сделал всё — одна строка без разбора', () => {
         const text = formatEvening(
             { managerName: 'Гордеева Ирина', telegramUsername: 'x', rows: tasks.map((t) => ({ ...t, touched: true, touchKind: 'звонок' })) },
