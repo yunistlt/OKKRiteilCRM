@@ -19,6 +19,13 @@ interface CrmStatus {
     client_email_template: string | null;
     active: boolean;
     external_code: string | null;
+    /** Галочки ИИ-агентов и ОКК (status_settings). */
+    okk_watch: boolean;
+    is_transcribable: boolean;
+    is_ai_target: boolean;
+    is_manager_load: boolean;
+    /** Подсказка ИИ, когда выбирать этот статус. */
+    ai_description: string | null;
 }
 
 interface CrmGroup {
@@ -398,6 +405,13 @@ function StatusModal({ status, groups, onClose, onSaved }: {
                     requiresReason: draft.requires_reason ?? false,
                     clientEmailTemplate: draft.client_email_template || null,
                     active: draft.active ?? true,
+                    agent: {
+                        okkWatch: draft.okk_watch ?? false,
+                        transcribable: draft.is_transcribable ?? false,
+                        aiTarget: draft.is_ai_target ?? false,
+                        managerLoad: draft.is_manager_load ?? false,
+                    },
+                    aiDescription: draft.ai_description ?? null,
                 }),
             });
             const data = await res.json();
@@ -479,6 +493,28 @@ function StatusModal({ status, groups, onClose, onSaved }: {
                     галочка, а не зашитый в код список статусов. */}
                 <Check label="Спрашивать причину словами — без неё в статус не пустим" checked={draft.requires_reason ?? false} onChange={(v) => setDraft({ ...draft, requires_reason: v })} />
                 <Check label="Используется" checked={draft.active ?? true} onChange={(v) => setDraft({ ...draft, active: v })} />
+            </div>
+
+            {/* Перенесено с экрана «Статусы заказов»: настройка статуса — в одном окне. */}
+            <div className="mt-5 border-t border-gray-200 pt-4">
+                <div className="mb-2 text-sm font-semibold text-gray-900">ИИ-агенты и контроль качества</div>
+                <div className="space-y-2">
+                    <Check label="Контроль зависания — подсвечиваем заказ, если он застрял в статусе" checked={draft.okk_watch ?? false} onChange={(v) => setDraft({ ...draft, okk_watch: v })} />
+                    <Check label="Переводить звонки в текст по заказам в этом статусе" checked={draft.is_transcribable ?? false} onChange={(v) => setDraft({ ...draft, is_transcribable: v })} />
+                    <Check label="ИИ может перевести заказ в этот статус" checked={draft.is_ai_target ?? false} onChange={(v) => setDraft({ ...draft, is_ai_target: v })} />
+                    <Check label="Считать в нагрузке менеджера при раздаче заявок" checked={draft.is_manager_load ?? false} onChange={(v) => setDraft({ ...draft, is_manager_load: v })} />
+                </div>
+                <div className="mt-3">
+                    <Labeled label="Описание для ИИ — когда выбирать этот статус">
+                        <textarea
+                            rows={3}
+                            value={draft.ai_description ?? ''}
+                            onChange={(e) => setDraft({ ...draft, ai_description: e.target.value })}
+                            placeholder="Например: клиент отказался из-за высокой цены"
+                            className="w-full border border-gray-300 px-3 py-2 text-sm"
+                        />
+                    </Labeled>
+                </div>
             </div>
 
             {/* Доработка №94 (Лена Парфёнова): в RetailCRM письмо «оплата
