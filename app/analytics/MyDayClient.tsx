@@ -47,11 +47,14 @@ type Action = {
 
 /**
  * Куда ведёт задача: развитие клиента — в карточку клиента, остальное — в
- * заказ (решение владельца 08.12.2026). Карточки у клиента нет — в заказ,
- * чтобы кнопка не была пустой.
+ * заказ (решение владельца 08.12.2026). Карточка не нашлась — в заказ, если
+ * он есть, иначе в реестр клиентов: «заказ №0» никуда не ведёт.
  */
 function hrefOf(action: Action): string {
-    return taskHref(action) ?? `/orders?order=${action.orderId}&from=my-day`;
+    const href = taskHref(action);
+    if (href) return href;
+    if (action.orderNumber) return `/orders?order=${encodeURIComponent(action.orderNumber)}&from=my-day`;
+    return '/clients';
 }
 
 type MyDay = {
