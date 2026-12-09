@@ -41,6 +41,7 @@ import { PhonePanel } from "@/components/softphone/PhonePanel";
 import IncomingMailAlerts from "@/components/orders/IncomingMailAlerts";
 import RingingCallAlert from "@/components/calls/RingingCallAlert";
 import QaOverlay from "@/components/qa/QaOverlay";
+import UiEventsTracker from "@/components/UiEventsTracker";
 
 export default async function RootLayout({
     children,
@@ -103,6 +104,9 @@ export default async function RootLayout({
                     {/* Звонок, который идёт прямо сейчас: событие от Телфина, а не запись. */}
                     {session ? <RingingCallAlert /> : null}
                     {session ? <Suspense fallback={null}><QaOverlay /></Suspense> : null}
+                    {/* Журнал действий: где люди спотыкаются и какие клики лишние
+                        (решение владельца 09.12.2026). Отчёт — /settings/ui-events. */}
+                    {session ? <UiEventsTracker /> : null}
                 </AuthProvider>
             </body>
         </html>
