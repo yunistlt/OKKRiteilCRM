@@ -109,6 +109,10 @@ export const DEFAULT_ROUTE_RULES: RouteRule[] = [
     { prefix: '/api/dictionaries', label: 'API справочников RetailCRM', description: 'Чтение русских названий кодов (типы заказа, магазины, значения полей) для интерфейса.', category: 'Система', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view', 'jurist', 'demo'] },
     { prefix: '/api/statuses', label: 'API статусов заказов', description: 'Каталог статусов: по нему интерфейс показывает русские названия вместо кодов.', category: 'Система', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view', 'demo', 'jurist'] },
     { prefix: '/api/dict/statuses', label: 'API словаря статусов', description: 'Служебные методы словаря статусов.', category: 'Система', allowed: ['admin'] },
+    { prefix: '/settings/ui-events', label: 'Где спотыкаются', description: 'Журнал действий в интерфейсе: злые и мёртвые клики, брошенные формы, ошибки, время на экранах.', category: 'Система', allowed: ['admin'] },
+    { prefix: '/api/settings/ui-events', label: 'API отчёта «Где спотыкаются»', description: 'Сводки журнала действий в интерфейсе.', category: 'Система', allowed: ['admin'] },
+    // Запись журнала шлёт браузер любого вошедшего: пишем всех (решение владельца 09.12.2026).
+    { prefix: '/api/ui-events', label: 'API журнала действий', description: 'Приём событий интерфейса от браузера: переходы, клики, ошибки. Данных не отдаёт.', category: 'Система', allowed: ['admin', 'okk', 'rop', 'manager', 'jurist', 'logistics', 'logistics_view', 'buhgalter', 'demo'] },
     { prefix: '/settings/qa', label: 'Режим тестировщика', description: 'Проверка вёрстки по голдам: список экранов, панель проверок.', category: 'Система', allowed: ['admin'] },
     { prefix: '/settings/status', label: 'Статус систем', description: 'Мониторинг сервисов и интеграций.', category: 'Система', allowed: ['admin'] },
     { prefix: '/api/settings/system-status', label: 'API статуса систем', description: 'Серверные методы экрана статуса систем.', category: 'Система', allowed: ['admin'] },
@@ -213,6 +217,17 @@ export function hasAnyRole(session: AppSession | null | undefined, allowed: AppR
  * поэтому запрет стоит один раз в middleware.
  */
 export const READ_ONLY_ROLES: AppRole[] = ['logistics_view', 'demo'];
+
+/**
+ * Запись, которая не меняет данных: журнал действий в интерфейсе. Роли «только
+ * просмотр» её слать можно — иначе их действия выпадут из отчёта
+ * «Где спотыкаются» (решение владельца 09.12.2026: пишем всех).
+ */
+export const READ_ONLY_WRITE_ALLOWED = ['/api/ui-events'];
+
+export function isReadOnlyWriteAllowed(pathname: string): boolean {
+    return READ_ONLY_WRITE_ALLOWED.some((route) => pathname === route || pathname.startsWith(`${route}/`));
+}
 
 export function isReadOnlyRole(role: AppRole | null | undefined): boolean {
     return Boolean(role && READ_ONLY_ROLES.includes(role));

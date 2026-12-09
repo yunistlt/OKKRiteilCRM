@@ -149,6 +149,7 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
     { key: 'settings-widget', title: 'Виджет на сайт', section: 'Система', path: '/settings/widget', route: '/settings/widget' },
     { key: 'settings-profile', title: 'Личный профиль', section: 'Система', path: '/settings/profile', route: '/settings/profile' },
     { key: 'settings-qa', title: 'Режим тестировщика', section: 'Система', path: '/settings/qa', route: '/settings/qa' },
+    { key: 'settings-ui-events', title: 'Где спотыкаются', section: 'Система', path: '/settings/ui-events', route: '/settings/ui-events' },
 
     // ── AI Центр ──────────────────────────────────────────────────────────
     { key: 'settings-ai', title: 'Настройка промпта', section: 'AI Центр', path: '/settings/ai', route: '/settings/ai' },

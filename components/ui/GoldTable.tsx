@@ -415,6 +415,8 @@ export function GoldSearch({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Escape') onChange(''); }}
+        // Поиск — не форма: журнал действий не считает его «брошенным» (lib/ui-events/tracker.ts).
+        data-ui-events="ignore"
         placeholder={placeholder}
         className={`${width} border border-gray-300 bg-white py-1 pl-2 pr-6 text-xs`}
       />

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { getDefaultPathForRole, isReadOnlyRole } from '@/lib/rbac';
+import { getDefaultPathForRole, isReadOnlyRole, isReadOnlyWriteAllowed } from '@/lib/rbac';
 import { canAccessPathServer } from '@/lib/rbac-server';
 import { gateRedirectTarget } from '@/lib/read-gate/guard';
 
@@ -93,7 +93,7 @@ export async function middleware(request: NextRequest) {
          * ничего. Проверяем здесь, а не в обработчиках: иначе первый же новый
          * маршрут окажется незакрытым (решение владельца 05.10.2026).
          */
-        if (isReadOnlyRole(session.user.role) && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+        if (isReadOnlyRole(session.user.role) && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !isReadOnlyWriteAllowed(pathname)) {
             return applyNoStoreHeaders(NextResponse.json(
                 { error: 'У вашей роли доступ только на просмотр — изменения закрыты' },
                 { status: 403 },
