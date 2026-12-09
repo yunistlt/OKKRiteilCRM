@@ -217,6 +217,23 @@ export function itemNamePattern(text: string): string {
         .replace(/[^a-zа-яё0-9\\%]+/gi, '%');
 }
 
+/**
+ * Что сказать человеку о выдаче поиска по товару.
+ *
+ * Ранги — из `orders_search_ranked`: 1100 — запрос нашёлся целиком подряд
+ * (знаки и пробелы между кусками не важны), 1000 — все слова, но вразброс,
+ * меньше — только часть слов. Подряд не нашлось — пишем, по чему показан
+ * список (правило владельца 09.12.2026, golds/GOLD_SEARCH.md).
+ */
+export function itemSearchNote(query: string, ranks: number[]): string | null {
+    const words = String(query ?? '').toLowerCase().split(/[^a-zа-яё0-9]+/i).filter(Boolean);
+    if (words.length < 2 || !ranks.length || ranks.some((rank) => rank >= 1100)) return null;
+    const text = String(query).trim();
+    return ranks.some((rank) => rank >= 1000)
+        ? `«${text}» подряд нигде не встречается — показаны заказы, где эти слова стоят по отдельности`
+        : `«${text}» подряд нигде не встречается — показаны заказы, где нашлась часть слов`;
+}
+
 /** Навешивает условия фильтра на запрос к orders. */
 export function applyOrdersFilter(query: any, filter: OrdersFilter) {
     let q = query;

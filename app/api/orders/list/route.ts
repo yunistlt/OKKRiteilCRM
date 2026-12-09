@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { byStatusCode, statusCodeOf, statusKeysOf } from '@/lib/own-crm/status-code';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
-import { parseOrdersFilter, applyOrdersFilter, applyOverdueFilter, filterToCountParams } from '@/lib/orders-filter';
+import { parseOrdersFilter, applyOrdersFilter, applyOverdueFilter, filterToCountParams, itemSearchNote } from '@/lib/orders-filter';
 import { clientIdsByText } from '@/lib/orders-customer-search';
 import { textFilterFields } from '@/lib/orders-text-fields';
 
@@ -67,6 +67,12 @@ export async function GET(req: Request) {
     let searchRank: Map<number, number> | null = null;
     /** Упёрлись в потолок отбора по количеству — скажем об этом в интерфейсе. */
     let qtyCapped = false;
+    /**
+     * Запрос целиком подряд не нашёлся — показаны заказы, где слова стоят
+     * вразброс. Говорим об этом вслух (golds/GOLD_SEARCH.md, «молчать, когда
+     * запрос ослаблен, нельзя»): иначе человек примет выдачу за ответ.
+     */
+    let searchNote: string | null = null;
     if (filter.itemName.trim()) {
         const { data: ranked, error: rankError } = await supabase.rpc('orders_search_ranked', {
             q: filter.itemName.trim(),
@@ -78,6 +84,7 @@ export async function GET(req: Request) {
             const rows = (ranked || []) as Array<{ order_id: number; rank: number }>;
             searchRank = new Map(rows.map((row) => [Number(row.order_id), Number(row.rank)]));
             filter.searchIds = rows.map((row) => Number(row.order_id));
+            searchNote = itemSearchNote(filter.itemName, rows.map((row) => Number(row.rank)));
         }
     }
 
@@ -446,6 +453,7 @@ export async function GET(req: Request) {
          * прямо, иначе человек решит, что других таких заказов нет.
          */
         itemQtyCapped: qtyCapped ? ITEM_QTY_LIMIT : null,
+        searchNote,
         // Итого по всему фильтру, а не по странице.
         totals: {
             count: Number((totalsResult.data as any)?.[0]?.orders_count ?? listResult.count ?? 0),

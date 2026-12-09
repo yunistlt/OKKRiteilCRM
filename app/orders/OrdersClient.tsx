@@ -109,6 +109,8 @@ export default function OrdersClient() {
      * больше, чем показано. Молчать нельзя — человек решит, что других нет.
      */
     const [itemQtyCapped, setItemQtyCapped] = useState<number | null>(null);
+    // Поиск по товару не нашёл запрос подряд — говорим, по чему показан список.
+    const [searchNote, setSearchNote] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     // В адресе держим НОМЕР заказа (закон: номер — всегда ссылка), в карточку
     // отдаём идентификатор. У заказов из RetailCRM они совпадают, у своих нет:
@@ -339,6 +341,7 @@ export default function OrdersClient() {
                 totalPages: data.pagination?.totalPages ?? 1,
             });
             setItemQtyCapped(data.itemQtyCapped ?? null);
+            setSearchNote(data.searchNote ?? null);
             setTotals({
                 count: Number(data.totals?.count ?? data.pagination?.totalCount ?? 0),
                 sum: data.totals?.sum === undefined || data.totals?.sum === null ? null : Number(data.totals.sum),
@@ -719,6 +722,12 @@ export default function OrdersClient() {
                             снять выделение
                         </button>
                     </div>
+                )}
+
+                {searchNote && (
+                    <span className="border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-800">
+                        {searchNote}
+                    </span>
                 )}
 
                 {itemQtyCapped && (
