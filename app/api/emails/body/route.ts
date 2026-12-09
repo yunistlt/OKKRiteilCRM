@@ -9,23 +9,11 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
+// Разбор вёрстки — общий: своя копия не знала числовых сущностей, и письма
+// с кириллицей кодами (`&#1047;`) читались кашей (доработка 91, заказ 900475).
+import { htmlToPlainText } from '@/lib/email/html-text';
 
 export const dynamic = 'force-dynamic';
-
-/** Текст из вёрстки: часть писем приходит вообще без текстовой части. */
-function textFromHtml(html: unknown): string {
-    return String(html ?? '')
-        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
-        .replace(/<[^>]+>/g, '')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-}
 
 export async function GET(req: Request) {
     const session = await getSession();
@@ -45,5 +33,5 @@ export async function GET(req: Request) {
     if (!row) return NextResponse.json({ body: null });
 
     const plain = String(row.body_text ?? '').trim();
-    return NextResponse.json({ body: plain || textFromHtml(row.body_html) || null });
+    return NextResponse.json({ body: plain || htmlToPlainText(row.body_html) || null });
 }

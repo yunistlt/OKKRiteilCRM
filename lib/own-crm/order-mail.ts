@@ -20,6 +20,9 @@
  * Комментарии остаются там, где им место: в своём поле карточки и в истории.
  */
 import { supabase } from '@/utils/supabase';
+// Разбор вёрстки — общий: своя копия не знала числовых сущностей, и письма
+// с кириллицей кодами (`&#1047;`) читались кашей (доработка 91, заказ 900475).
+import { htmlToPlainText } from '@/lib/email/html-text';
 
 export type OrderMailEntry = {
     id: string;
@@ -55,30 +58,11 @@ export type OrderMailEntry = {
     emailId: string | null;
 };
 
-/**
- * Текст письма из HTML. Часть писем приходит вообще без текстовой части —
- * у них заполнен только `body_html`, и лента показывала пустоту.
- */
-const textFromHtml = (html: unknown): string =>
-    String(html ?? '')
-        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
-        .replace(/<[^>]+>/g, '')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-
 /** Текст письма: берём текстовую часть, а если её нет — вытаскиваем из HTML. */
 const mailBody = (row: { body_text?: unknown; body_html?: unknown }): string | null => {
     const plain = String(row.body_text ?? '').trim();
     if (plain) return plain.replace(/ /g, ' ');
-    const fromHtml = textFromHtml(row.body_html);
+    const fromHtml = htmlToPlainText(row.body_html);
     return fromHtml ? fromHtml.replace(/ /g, ' ') : null;
 };
 

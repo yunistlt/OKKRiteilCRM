@@ -16,6 +16,8 @@ export const maxDuration = 60;
 const BUCKET = 'okk-assets';
 /** Больше 25 МБ в заказ не кладём: такие файлы отправляют ссылкой. */
 import { safeStorageSegment } from '@/lib/storage-path';
+import { logOrderFileHistory } from '@/lib/own-crm/order-file-history';
+import { historyActor, type HistoryActor } from '@/lib/own-crm/history-actor';
 
 const MAX_BYTES = 25 * 1024 * 1024;
 
@@ -66,7 +68,7 @@ async function signUpload(orderNumber: string, body: any) {
 }
 
 /** Файл уже в хранилище — записываем его в заказ. */
-async function registerUploaded(orderNumber: string, body: any, actor: string | null) {
+async function registerUploaded(orderNumber: string, body: any, actor: string | null, historyBy: HistoryActor) {
     const path = String(body?.path ?? '').trim();
     const fileName = String(body?.fileName ?? '').trim();
 
@@ -130,6 +132,9 @@ async function registerUploaded(orderNumber: string, body: any, actor: string | 
         return NextResponse.json({ error: `Файл сохранён, но не записан в заказ: ${error.message}` }, { status: 500 });
     }
 
+    // Кто приложил файл — видно в истории заказа (доработка 106).
+    await logOrderFileHistory(orderNumber, [{ field: 'order_file', newValue: fileName }], historyBy);
+
     return NextResponse.json({ ok: true, file: data });
 }
 
@@ -140,13 +145,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { id } = await params;
     const orderNumber = decodeURIComponent(String(id));
     const actor = session.user.email || session.user.username || null;
+    const historyBy = historyActor(session.user);
 
     // Прямая загрузка в хранилище: два шага, оба — лёгкий JSON.
     if ((request.headers.get('content-type') || '').includes('application/json')) {
         const body = await request.json().catch(() => null);
         if (!body) return NextResponse.json({ error: 'Файл не получен' }, { status: 400 });
         return body.register
-            ? registerUploaded(orderNumber, body.register, actor)
+            ? registerUploaded(orderNumber, body.register, actor, historyBy)
             : signUpload(orderNumber, body);
     }
 
@@ -190,7 +196,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         size: file.size,
         contentType: file.type || null,
         note: String(form.get('note') ?? '').trim() || null,
-    }, actor);
+    }, actor, historyBy);
 }
 
 /** Убрать файл из списка заказа: приложили не то. Файл уходит в архив. */
@@ -206,7 +212,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 
     const { data: row } = await supabase
         .from('order_files')
-        .select('id, order_number, storage_bucket, storage_path')
+        .select('id, order_number, file_name, storage_bucket, storage_path')
         .eq('id', fileId)
         .maybeSingle();
 
@@ -230,6 +236,12 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
         .eq('id', fileId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+    await logOrderFileHistory(
+        String((row as any).order_number),
+        [{ field: 'order_file', oldValue: (row as any).file_name, newValue: 'убран в архив' }],
+        historyActor(session.user),
+    );
+
     return NextResponse.json({ ok: true, archived: true });
 }
 
@@ -251,7 +263,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const { data: row } = await supabase
         .from('order_files')
-        .select('id, order_number, deleted_at')
+        .select('id, order_number, file_name, deleted_at')
         .eq('id', fileId)
         .maybeSingle();
 
@@ -269,6 +281,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         .update({ archived_at: null, archived_by: null })
         .eq('id', fileId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    await logOrderFileHistory(
+        String((row as any).order_number),
+        [{ field: 'order_file', oldValue: 'в архиве', newValue: (row as any).file_name }],
+        historyActor(session.user),
+    );
 
     return NextResponse.json({ ok: true, restored: true });
 }

@@ -11,6 +11,8 @@
  * Эти функции зовёт вкладка в карточке заказа, чтобы не знать про схему и не ходить в базу сама.
  */
 import { supabase } from '@/utils/supabase';
+import { logOrderFileHistory } from '@/lib/own-crm/order-file-history';
+import type { HistoryActor } from '@/lib/own-crm/history-actor';
 
 export type ProductionFile = {
     id: number;
@@ -65,12 +67,32 @@ export async function loadProductionNote(orderNumber: string): Promise<Productio
 }
 
 /** Сохраняет комментарий для цеха. Пустой текст — это тоже решение менеджера, строку оставляем. */
-export async function saveProductionComment(orderNumber: string, comment: string, author: string | null): Promise<void> {
+export async function saveProductionComment(
+    orderNumber: string,
+    comment: string,
+    author: string | null,
+    actor: HistoryActor = { actorId: null, actorName: null },
+): Promise<void> {
+    const { data: before } = await supabase
+        .from('tseh_production_notes')
+        .select('comment')
+        .eq('order_number', orderNumber)
+        .maybeSingle();
+    const was = String((before as any)?.comment ?? '');
+
     const { error } = await supabase.from('tseh_production_notes').upsert(
         { order_number: orderNumber, comment, updated_by: author, updated_at: new Date().toISOString() },
         { onConflict: 'order_number' },
     );
     if (error) throw new Error(error.message);
+
+    if (was.trim() !== String(comment ?? '').trim()) {
+        await logOrderFileHistory(
+            orderNumber,
+            [{ field: 'production_comment', oldValue: was.trim() || null, newValue: String(comment ?? '').trim() || null }],
+            actor,
+        );
+    }
 }
 
 /**
@@ -82,15 +104,33 @@ export async function saveProductionComment(orderNumber: string, comment: string
  * галочка в интерфейсе осталась бы стоять, хотя в базе ничего не изменилось. Поэтому ответ
  * явный (нашла соседняя сессия на своей вкладке, 04.10.2026).
  */
-export async function setFileForProduction(fileId: number, orderNumber: string, on: boolean): Promise<boolean> {
+export async function setFileForProduction(
+    fileId: number,
+    orderNumber: string,
+    on: boolean,
+    actor: HistoryActor = { actorId: null, actorName: null },
+): Promise<boolean> {
     const { data, error } = await supabase
         .from('order_files')
         .update({ for_production: on })
         .eq('id', fileId)
         .eq('order_number', orderNumber)
-        .select('id');
+        .select('id, file_name');
     if (error) throw new Error(error.message);
-    return ((data as any[]) || []).length > 0;
+    const row = ((data as any[]) || [])[0];
+    if (!row) return false;
+
+    // Отметка для цеха — в историю заказа с автором (доработка 106).
+    await logOrderFileHistory(
+        orderNumber,
+        [{
+            field: 'order_file_for_production',
+            oldValue: on ? null : String(row.file_name ?? ''),
+            newValue: on ? String(row.file_name ?? '') : 'отметка снята',
+        }],
+        actor,
+    );
+    return true;
 }
 
 /** Файлы, отмеченные для производства. По ним ЦехУспех забирает вложения заказа. */

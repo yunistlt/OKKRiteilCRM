@@ -21,6 +21,7 @@ import { supabase } from '@/utils/supabase';
 import { resolveOrderRef } from '@/lib/own-crm/order-ref';
 import { calculationsForOrder } from '@/lib/own-crm/calc-link';
 import { editOrder, type EditableItem } from '@/lib/own-crm/edit-order';
+import { historyActor } from '@/lib/own-crm/history-actor';
 
 export const dynamic = 'force-dynamic';
 
@@ -129,6 +130,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     }
 
     const result = await editOrder(Number(order.id), {
+        ...historyActor(session.user),
         items: [
             ...currentItems(order),
             {

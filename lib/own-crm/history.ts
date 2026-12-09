@@ -30,6 +30,9 @@ const STANDARD_LABELS: Record<string, string> = {
     shipment_date: 'Дата отгрузки',
     number: 'Номер заказа',
     site: 'Магазин',
+    order_file: 'Файл заказа',
+    order_file_for_production: 'Файл для производства',
+    production_comment: 'Комментарий для производства',
 };
 
 export type OrderEvent = {

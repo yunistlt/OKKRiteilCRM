@@ -29,6 +29,9 @@ export async function transferOrderManager(params: {
     toManagerId: number;
     reason: string;
     actor: string | null;
+    /** id менеджера, который переводит, — автор строки истории. */
+    actorId?: number | null;
+    actorName?: string | null;
 }): Promise<TransferResult> {
     const reason = String(params.reason ?? '').trim();
     if (reason.length < MIN_REASON) {
@@ -57,7 +60,11 @@ export async function transferOrderManager(params: {
         return { ok: false, reason: 'Заказ и так на этом менеджере' };
     }
 
-    const result = await editOrder(params.orderKey, { managerId: params.toManagerId });
+    const result = await editOrder(params.orderKey, {
+        managerId: params.toManagerId,
+        actorId: params.actorId ?? null,
+        actorName: params.actorName ?? null,
+    });
     if (!result.ok) return { ok: false, reason: result.reason };
 
     // Запись журнала — после самого перевода: журнал без перевода хуже, чем

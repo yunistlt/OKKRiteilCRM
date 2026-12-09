@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { transferOrderManager } from '@/lib/own-crm/manager-transfer';
+import { historyActor } from '@/lib/own-crm/history-actor';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +34,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
         toManagerId: parsed.data.toManagerId,
         reason: parsed.data.reason,
         actor: session.user.email || session.user.username || null,
+        ...historyActor(session.user),
     });
 
     if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 409 });
