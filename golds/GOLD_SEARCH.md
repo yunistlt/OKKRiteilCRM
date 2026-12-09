@@ -45,7 +45,7 @@
 | Где ищут | Чем | Файл |
 | :--- | :--- | :--- |
 | Товар в каталоге сайта (состав заказа) | разбор запроса на модели, слова и числа; сужение «И», затем ослабление | `lib/shtab/lvz.ts` — `catalogQueryParts`, `rankCatalogRows`, `catalogSearch` |
-| Заказы (список и счётчики) | ранжированный поиск по покупателю и составу | `orders_search_ranked` (migrations/20261020_orders_search_ranked.sql), `lib/orders-filter.ts`, `app/api/orders/list/route.ts` |
+| Заказы (список и счётчики) | ранжированный поиск по покупателю и составу | `orders_search_ranked` (последняя версия — migrations/20261210_orders_search_spaces_as_dashes.sql), `lib/orders-filter.ts`, `app/api/orders/list/route.ts` |
 | Звонки | по клиенту, телефону, заказу, менеджеру | `lib/calls/search-filter.ts` |
 
 **Ранг** в поиске заказов: вся фраза подряд (знаки и пробелы между кусками не
