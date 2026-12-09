@@ -34,6 +34,14 @@ export type OrderEdit = {
      * читаться как работа менеджера (жалобы Ирины Гордеевой 10.11.2026).
      */
     actorBot?: string | null;
+    /**
+     * Кто из людей правит (id менеджера из сессии). Без него история писала
+     * автором менеджера ЗАКАЗА: Ирина правила чужой заказ 54665, а в истории
+     * стояла Парфенова (доработка 105, 08.12.2026). Нет автора — «Система».
+     */
+    actorId?: number | null;
+    /** Имя автора, если номера менеджера у него нет (владелец, ОКК). */
+    actorName?: string | null;
     items?: EditableItem[];
     /** Разовая скидка на заказ: рублями и процентом, как в RetailCRM. */
     discountAmount?: number | null;
@@ -201,5 +209,8 @@ export async function appendOrderNote(orderKey: number, note: string, author: st
     const { data } = await supabase.from('orders').select('raw_payload').eq('id', (order as any).id).maybeSingle();
     const was = String(((data as any)?.raw_payload?.managerComment) ?? '');
 
-    await editOrder(Number((order as any).id), { managerComment: prependComment(was, text, author) });
+    await editOrder(Number((order as any).id), {
+        managerComment: prependComment(was, text, author),
+        actorBot: author,
+    });
 }

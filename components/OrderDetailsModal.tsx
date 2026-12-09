@@ -2675,20 +2675,29 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                 </section>
 
                 <section id="order-payment" className="space-y-3">
-                    <div className="bg-white border border-gray-200 p-4">
-                        <h3 className="text-base font-semibold text-gray-900 mb-2">Оплата</h3>
-                        <div className="grid md:grid-cols-3 gap-2">
-                            <InfoField label="Предоплата" value={formatCurrency(toNumber(order.prepaySum))} />
-                            <InfoField label="Ожидается" value={formatCurrency(toNumber(order.purchaseSumm))} />
+                    {/*
+                      * «Предоплата» и «Ожидается» — снимок из RetailCRM, наш журнал оплат их
+                      * не обновляет. У своего заказа там стоял 0 при оплате 100 % (доработка 108),
+                      * поэтому свой заказ показывает только журнал оплат ниже.
+                      */}
+                    {!order.is_own && (
+                        <div className="bg-white border border-gray-200 p-4">
+                            <h3 className="text-base font-semibold text-gray-900 mb-2">Оплата</h3>
+                            <div className="grid md:grid-cols-3 gap-2">
+                                <InfoField label="Предоплата" value={formatCurrency(toNumber(order.prepaySum))} />
+                                <InfoField label="Ожидается" value={formatCurrency(toNumber(order.purchaseSumm))} />
+                            </div>
                         </div>
-                    </div>
+                    )}
 
                     {/* Свой заказ: оплаты ведём у себя — в RetailCRM этого заказа нет. */}
                     {order.is_own && <OwnOrderPayments orderId={Number(order.id)} />}
 
                     {paymentsSummary.length > 0 && (
                         <div className="bg-white border border-gray-200 p-4">
-                            <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wide mb-4">Оплаты в CRM</h4>
+                            <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wide mb-4">
+                                {order.is_own ? 'Счета из RetailCRM (архив)' : 'Оплаты в CRM'}
+                            </h4>
                             <div className="space-y-3">
                                 {paymentsSummary.map((payment: any) => (
                                     <div key={payment.id || payment.type} className="border border-gray-100 p-4 flex flex-col gap-1 bg-gray-50">

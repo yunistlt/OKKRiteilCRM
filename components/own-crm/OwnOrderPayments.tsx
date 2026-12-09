@@ -87,6 +87,18 @@ export default function OwnOrderPayments({ orderId }: { orderId: number }) {
                     <span>Сумма заказа: <b className="text-gray-900 tabular-nums">{formatRub(state.total)}</b></span>
                     <span>Оплачено: <b className="text-gray-900 tabular-nums">{formatRub(state.paid)}</b></span>
                     <span>Осталось: <b className="text-gray-900 tabular-nums">{formatRub(state.left)}</b></span>
+                    {/* Доля оплаты словами — «оплачен на 100 %» не было видно нигде (доработка 108). */}
+                    {state.total > 0 && (
+                        state.left <= 0 && state.paid > 0 ? (
+                            <span className="px-2 py-0.5 text-xs font-semibold uppercase tracking-wide bg-green-50 text-green-700 border border-green-200">
+                                Оплачен полностью
+                            </span>
+                        ) : (
+                            <span>
+                                Оплачено на <b className="text-gray-900 tabular-nums">{Math.floor((state.paid / state.total) * 100)} %</b>
+                            </span>
+                        )
+                    )}
                 </div>
             </div>
 

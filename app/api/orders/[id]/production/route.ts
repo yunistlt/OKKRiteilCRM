@@ -7,6 +7,7 @@ import {
     setFileForProduction,
 } from '@/lib/own-crm/tseh-production-notes';
 import { productionFilesMissing } from '@/lib/own-crm/production-files-reminder';
+import { historyActor } from '@/lib/own-crm/history-actor';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,7 +65,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         || session.user.role;
 
     try {
-        await saveProductionComment(decodeURIComponent(String(id)), parsed.data.comment, author);
+        await saveProductionComment(
+            decodeURIComponent(String(id)),
+            parsed.data.comment,
+            author,
+            historyActor(session.user),
+        );
         return NextResponse.json({ ok: true });
     } catch (e: any) {
         console.error('[production] не сохранилось:', e?.message || e);
@@ -96,7 +102,12 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
          * запроса. Хранение отвечает, попала ли отметка; если файл чужой, говорим
          * человеку прямо, иначе галочка осталась бы стоять впустую.
          */
-        const applied = await setFileForProduction(parsed.data.fileId, orderNumber, parsed.data.forProduction);
+        const applied = await setFileForProduction(
+            parsed.data.fileId,
+            orderNumber,
+            parsed.data.forProduction,
+            historyActor(session.user),
+        );
         if (!applied) {
             return NextResponse.json({ error: 'Этот файл относится к другому заказу' }, { status: 409 });
         }

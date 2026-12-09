@@ -191,6 +191,9 @@ export async function editOwnOrder(
         managerId?: number | null;
         /** Имя робота, если правит он: история пишет отметку, а не фамилию. */
         actorBot?: string | null;
+        /** Кто из людей правит — автор строки истории. */
+        actorId?: number | null;
+        actorName?: string | null;
         customFields?: Record<string, unknown>;
         contact?: Record<string, unknown>;
         delivery?: Record<string, unknown>;
@@ -447,8 +450,10 @@ export async function editOwnOrder(
     await writeOwnHistory(
         rowId,
         history,
-        Number(edit.managerId ?? before.managerId) || null,
+        // Автор — тот, кто правил, а не менеджер заказа (доработка 105).
+        Number(edit.actorId) || null,
         edit.actorBot ?? null,
+        edit.actorName ?? null,
     );
 
     // Взял менеджер заказ ничейного клиента — клиент закрепляется за ним.

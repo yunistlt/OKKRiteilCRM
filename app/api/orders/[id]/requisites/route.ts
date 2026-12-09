@@ -51,7 +51,8 @@ export async function GET(_request: Request, { params }: { params: { id: string 
         const stale = Object.entries(contragent).some(([key, value]) => String((current as any)[key] ?? '') !== String(value ?? ''));
 
         if (stale && Object.keys(contragent).length) {
-            const result = await editOrder(Number(order.id), { contragent } as any);
+            // Перенос делает система при открытии карточки, а не человек.
+            const result = await editOrder(Number(order.id), { contragent, actorBot: 'Система' } as any);
             if (result.ok) order.raw_payload = { ...(order.raw_payload ?? {}), contragent: { ...current, ...contragent } };
             else console.warn('[requisites] не перенёс реквизиты в заказ:', result.reason);
         }

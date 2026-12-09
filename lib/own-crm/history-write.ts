@@ -42,6 +42,8 @@ export async function writeOwnHistory(
     entries: HistoryEntry[],
     actorId?: number | null,
     actorBot?: string | null,
+    /** Имя человека без номера менеджера (владелец, ОКК) — иначе строка «Система». */
+    actorName?: string | null,
 ): Promise<void> {
     const list = entries.filter((entry) => entry.field);
     if (!Number.isFinite(orderId) || !list.length) return;
@@ -68,7 +70,8 @@ export async function writeOwnHistory(
             new_value: text(entry.newValue),
             user_data: actorBot
                 ? { ...(actorId ? { id: Number(actorId) } : {}), bot: String(actorBot) }
-                : actorId ? { id: Number(actorId) } : null,
+                : actorId ? { id: Number(actorId) }
+                : actorName ? { name: String(actorName) } : null,
             occurred_at: occurredAt,
         }));
 

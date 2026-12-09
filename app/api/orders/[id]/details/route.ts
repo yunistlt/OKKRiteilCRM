@@ -204,6 +204,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
             new_status_code: h.field === 'status' ? formatEventValue(h.new_value) || null : null,
             user_data: h.user_data?.id != null
                 ? userNames.get(Number(h.user_data.id)) ?? { firstName: 'RetailCRM', lastName: '' }
+                // Человек без номера менеджера (владелец, ОКК) — по имени (доработка 105).
+                : h.user_data?.name ? { firstName: String(h.user_data.name), lastName: '' }
                 : { firstName: 'Система', lastName: '' },
             occurred_at: h.occurred_at,
         }));
