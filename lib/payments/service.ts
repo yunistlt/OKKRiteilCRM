@@ -7,6 +7,7 @@ import { classifyProject, type ProjectKey } from './projects';
 import { registerPushFailure, clearPushFailure, explainPushError } from './push-retry';
 import { moveOrderToProductionAfterPayment } from './production';
 import { addOwnPayment } from '@/lib/own-crm/payments';
+import { createPaymentTask } from './manager-task';
 
 /**
  * Оплата из банка разносится в заказ ОКК — в RetailCRM ничего не уходит
@@ -200,6 +201,14 @@ async function postPaymentToOrder(row: PointPaymentRow): Promise<PostPaymentResu
    * Не критично: сбой перевода не отменяет факт разнесённой оплаты.
    */
   const moved = await moveOrderToProductionAfterPayment(row.matched_order_id);
+
+  // Менеджеру — задача в CRM: оплата пришла, что проверить для цеха (доработка 107).
+  await createPaymentTask({
+    orderNumber: String((order as any).number ?? row.matched_order_number ?? ''),
+    amountRub,
+    movedToProduction: moved.moved,
+  });
+
   return {
     posted: true,
     movedToProduction: moved.moved,

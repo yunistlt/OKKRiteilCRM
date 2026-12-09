@@ -3,6 +3,7 @@
  * отправки: не дать задвоить одно и то же письмо даже после перезагрузки страницы.
  */
 import { supabase } from '@/utils/supabase';
+import { resolveOrderRef } from '@/lib/own-crm/order-ref';
 
 export interface OrderEmailSend {
     created_at: string;
@@ -63,11 +64,15 @@ export async function recordOrderEmailSend(rec: {
     bcc?: string[] | null;
 }): Promise<void> {
     try {
+        // Номер заказа есть всегда, а id карточка не передаёт. Без id письмо
+        // не засчитывалось касанием в «Моём дне»: у 2 265 из 2 297 отправок
+        // order_id был пуст (доработки 104 и 109, 08.12.2026).
+        const orderId = rec.orderId ?? (await resolveOrderRef(rec.orderNumber))?.orderId ?? null;
         await supabase.from('order_email_sends').insert({
             body_html: rec.bodyHtml ?? null,
             body_text: rec.bodyText ?? null,
             order_number: rec.orderNumber,
-            order_id: rec.orderId ?? null,
+            order_id: orderId,
             to_email: rec.toEmail,
             subject: rec.subject,
             message_id: rec.messageId ?? null,

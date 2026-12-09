@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { fieldProblems, problemsText } from '@/lib/own-crm/edit-problems';
 import { editOrder } from '@/lib/own-crm/edit-order';
+import { historyActor } from '@/lib/own-crm/history-actor';
 
 export const dynamic = 'force-dynamic';
 
@@ -87,7 +88,10 @@ export async function POST(request: Request, { params }: { params: { id: string 
         );
     }
 
-    const result = await editOrder(orderRowId, parsed.data as any);
+    const result = await editOrder(orderRowId, {
+        ...(parsed.data as any),
+        ...historyActor(session.user),
+    });
     if (!result.ok) {
         return NextResponse.json({ error: result.reason }, { status: 409 });
     }

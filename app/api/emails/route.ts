@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { orderFromSubject } from '@/lib/email/order-tag';
 import { supabase } from '@/utils/supabase';
+// Разбор вёрстки — общий (lib/email/html-text): своя копия не знала числовых
+// сущностей, кириллица кодами (`&#1047;`) шла кашей (доработка 91).
+import { htmlToPlainText } from '@/lib/email/html-text';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,18 +44,7 @@ const SERVICE_TYPES = new Set(['spam', 'noreply', 'blocked', 'not_request']);
  */
 const NOT_FOR_TRIAGE = new Set(['spam', 'noreply', 'blocked', 'not_request', 'procurement']);
 
-const textFromHtml = (html: unknown): string =>
-    String(html ?? '')
-        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
-        .replace(/<[^>]+>/g, '')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
+const textFromHtml = htmlToPlainText;
 
 /**
  * Текст письма для СПИСКА — коротким куском.

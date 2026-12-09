@@ -91,6 +91,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 { name: 'Уведомления', href: '/settings/notifications', icon: '🔔', allowed: ['admin'] },
                 { name: 'Правила (Rules)', href: '/settings/rules', icon: '⚖️', allowed: ['admin'] },
                 { name: 'Режим тестировщика', href: '/settings/qa', icon: '🧪', allowed: ['admin'] },
+                { name: 'Где спотыкаются', href: '/settings/ui-events', icon: '🧭', allowed: ['admin'] },
             ]
         },
         {

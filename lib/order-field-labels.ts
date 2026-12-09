@@ -57,6 +57,10 @@ const SYSTEM_FIELD_LABELS: Record<string, string> = {
     expired: 'Просрочен',
     shipment_date: 'Дата отгрузки',
     call_back: 'Перезвонить',
+    // Наши события — файлы и вкладка «Для производства» (доработка 106).
+    order_file: 'Файл заказа',
+    order_file_for_production: 'Файл для производства',
+    production_comment: 'Комментарий для производства',
 };
 
 /**

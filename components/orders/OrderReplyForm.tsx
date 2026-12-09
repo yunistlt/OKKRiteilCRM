@@ -7,6 +7,7 @@ import { Loader, Send } from 'lucide-react';
 import { stripOrderThreadTag } from '@/lib/email-subject';
 import { isNoReplyAddress, splitAddresses } from '@/lib/order-mail/recipients';
 import { fetchJsonRetry } from '@/lib/fetch-json';
+import { decodeHtmlEntities } from '@/lib/email/html-text';
 
 interface OrderReplyFormProps {
     orderNumber: string;
@@ -935,10 +936,8 @@ function htmlToPlainText(html: string): string {
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<\/p>/gi, '\n\n')
         .replace(/<[^>]+>/g, '')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
+        // Сущности — общим разбором: кириллица кодами (`&#1047;`) иначе шла кашей (доработка 91).
+        .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole) => decodeHtmlEntities(whole).replace(/\u00a0/g, ' '))
         .replace(/\n{3,}/g, '\n\n')
         .trim();
 }

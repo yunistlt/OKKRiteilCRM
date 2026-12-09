@@ -12,6 +12,7 @@ import { getResolvedConfig } from '@/lib/salary/config';
 import { writeOwnHistory } from '@/lib/own-crm/history-write';
 import { findStatus, statusCodeOf, statusMatches } from '@/lib/own-crm/status-code';
 import { queueStatusClientLetter } from '@/lib/own-crm/status-client-letter';
+import { historyActor } from '@/lib/own-crm/history-actor';
 
 export const dynamic = 'force-dynamic';
 
@@ -221,7 +222,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // Пишем у себя — через editOrder, а не прямым update: он же пишет историю
     // заказа («Статус заказа: Новый → В просчёте») и, если рубильник исходящих
     // записей включён, зеркалит статус в RetailCRM.
-    const result = await editOrder(Number((order as any).id), { statusCode: body.status });
+    const result = await editOrder(Number((order as any).id), {
+        statusCode: body.status,
+        ...historyActor(session.user),
+    });
     if (!result.ok) return NextResponse.json({ error: 'update_failed', details: result.reason }, { status: 409 });
 
     await saveStatusReason(

@@ -13,6 +13,7 @@ import { recordOrderEmailSend } from '@/lib/order-email-log';
 import { buildOrderDocumentPdf, loadOrderDocumentData } from '@/lib/own-crm/order-document-pdf';
 import { safeStorageSegment } from '@/lib/storage-path';
 import { isNoReplyAddress, splitAddresses } from '@/lib/order-mail/recipients';
+import { decodeHtmlEntities } from '@/lib/email/html-text';
 
 /** Письмо отправить нельзя, и человеку надо сказать почему. */
 export class LetterProblem extends Error {
@@ -230,10 +231,8 @@ export async function deliverOrderLetter(body: LetterToDeliver, actor: string | 
             .replace(/<br\s*\/?>/gi, '\n')
             .replace(/<\/p>/gi, '\n\n')
             .replace(/<[^>]+>/g, '')
-            .replace(/&nbsp;/g, ' ')
-            .replace(/&amp;/g, '&')
-            .replace(/&lt;/g, '<')
-            .replace(/&gt;/g, '>')
+            // Сущности — общим разбором: кириллица кодами (`&#1047;`) иначе шла кашей (доработка 91).
+            .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole) => decodeHtmlEntities(whole).replace(/\u00a0/g, ' '))
             .replace(/\n{3,}/g, '\n\n')
             .trim(),
     });
