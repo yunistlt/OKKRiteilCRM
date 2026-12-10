@@ -155,7 +155,7 @@ export async function loadNow(params: {
     /**
      * Состав дня (владелец 10.12.2026): три источника, больше ничего.
      *   1. Заказы, где дата следующего контакта — сегодня (живая, включая
-     *      поставленную днём).
+     *      поставленную днём) или уже прошла: просроченный — обязательно.
      *   2. Задачи в карточках заказов со сроком на сегодня.
      *   3. То, что решил добавить ИИ-РОП (`sales_rop_task`).
      */
@@ -179,8 +179,10 @@ export async function loadNow(params: {
                 .select(ORDER_COLUMNS)
                 .eq('manager_id', params.managerId)
                 .is('crm_deleted_at', null)
-                .eq('data_kontakta', date)
-                .limit(200),
+                // Сегодня и просроченные: прошедшая дата — обязательно в план
+                // (владелец 10.12.2026).
+                .lte('data_kontakta', date)
+                .limit(1000),
             supabase.from('crm_statuses').select('code, external_code, name'),
             supabase
                 .from('order_tasks')
@@ -189,6 +191,17 @@ export async function loadNow(params: {
                 .eq('done', false)
                 .limit(500),
         ]);
+
+    // Просроченные — только живая работа менеджера. Заказы не для менеджера
+    // (отгружен, производство, отмена) с забытой датой и просроченные тендеры
+    // (у Гордеевой 260 с июня — вопрос владельцу) в выборку дальше не идут:
+    // иначе каждый пересчёт тащил бы по ним историю и звонки.
+    const datedRows = ((dated ?? []) as any[]).filter((o) => {
+        const contact = String(o.contact_date ?? '').slice(0, 10);
+        if (contact === date) return true;
+        const b = blockFor({ statusCode: o.status, map: blocks });
+        return b !== 'off' && b !== 'tender';
+    });
 
     // Задачи в карточках — только по заказам этого менеджера.
     const dueByNumber = new Map<string, string[]>();
@@ -217,7 +230,7 @@ export async function loadNow(params: {
         : { data: [] as any[] };
 
     const orderById = new Map<number, OrderRow>();
-    for (const row of [...((taskOrders ?? []) as any[]), ...((dated ?? []) as any[]), ...((taskedOrders ?? []) as any[])]) {
+    for (const row of [...((taskOrders ?? []) as any[]), ...datedRows, ...((taskedOrders ?? []) as any[])]) {
         orderById.set(Number(row.order_id), row as OrderRow);
     }
     const allIds = Array.from(orderById.keys());
@@ -385,12 +398,14 @@ export async function loadNow(params: {
         });
     }
 
-    for (const o of [...((dated ?? []) as any[]), ...((taskedOrders ?? []) as any[])] as OrderRow[]) {
+    for (const o of [...datedRows, ...((taskedOrders ?? []) as any[])] as OrderRow[]) {
         const orderId = Number(o.order_id);
         if (seen.has(orderId)) continue;
         seen.add(orderId);
         const due = dueByNumber.get(String(o.number)) ?? [];
-        const isDated = String(o.contact_date ?? '').slice(0, 10) === date;
+        const contact = String(o.contact_date ?? '').slice(0, 10);
+        const isDated = contact === date;
+        const overdue = Boolean(contact) && contact < date;
         callCard({
             orderId,
             o,
@@ -401,6 +416,7 @@ export async function loadNow(params: {
             reasonCode: null,
             reason: [
                 isDated ? 'Дата следующего контакта — сегодня' : null,
+                overdue ? `Дата следующего контакта прошла: ${contact.split('-').reverse().join('.')} — не связались` : null,
                 due.length ? `Задача на сегодня: ${due.join('; ')}` : null,
             ].filter(Boolean).join('. '),
             fallbackStatusName: '',
