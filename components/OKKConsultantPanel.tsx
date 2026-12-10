@@ -5,6 +5,8 @@ import { usePathname } from 'next/navigation';
 import PendingActions from '@/components/assistant/PendingActions';
 import { getConsultantSectionByPath } from '@/lib/okk-consultant';
 import { useConsultantScreen } from '@/components/consultant/ConsultantScreenContext';
+import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import { splitOrderRefs } from '@/lib/order-refs';
 
 const DESKTOP_WIDTH_STORAGE_KEY = 'okk_consultant_desktop_width';
 const DEFAULT_DESKTOP_WIDTH_RATIO = 0.15;
@@ -472,7 +474,7 @@ export default function OKKConsultantPanel({
                                                 : 'rounded-tl-[0] bg-[#111b21] text-slate-100'
                                     }`}
                                 >
-                                    <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                                    <div className="whitespace-pre-wrap break-words">{isUser ? message.text : withOrderLinks(message.text)}</div>
                                     <div className={`mt-1 text-right text-[11px] ${isUser ? 'text-emerald-100/70' : 'text-slate-400'}`}>
                                         {formatTime(message.createdAt)}
                                     </div>
@@ -557,18 +559,16 @@ export default function OKKConsultantPanel({
                 {panelContent}
             </aside>
 
-            {!pathname.startsWith('/messenger') && (
-                <button
-                    type="button"
-                    data-ui-audit-zone="consultant"
-                    data-ui-exception="whatsapp"
-                    onClick={() => setMobileOpen(true)}
-                    className="fixed bottom-4 left-4 z-[140] flex items-center gap-2 border border-emerald-400/30 bg-[#111b21] px-3 py-2 text-xs font-black text-white shadow-[0_12px_32px_rgba(2,6,23,0.45)] md:hidden"
-                >
-                    <span className="inline-flex h-2 w-2 rounded-[50%] bg-emerald-400" />
-                    Семён
-                </button>
-            )}
+            <button
+                type="button"
+                data-ui-audit-zone="consultant"
+                data-ui-exception="whatsapp"
+                onClick={() => setMobileOpen(true)}
+                className="fixed bottom-4 left-4 z-[140] flex items-center gap-2 border border-emerald-400/30 bg-[#111b21] px-3 py-2 text-xs font-black text-white shadow-[0_12px_32px_rgba(2,6,23,0.45)] md:hidden"
+            >
+                <span className="inline-flex h-2 w-2 rounded-[50%] bg-emerald-400" />
+                Семён
+            </button>
 
             {mobileOpen && (
                 <div className="fixed inset-0 z-[150] md:hidden" data-ui-audit-zone="consultant" data-ui-exception="whatsapp">
@@ -579,5 +579,14 @@ export default function OKKConsultantPanel({
                 </div>
             )}
         </>
+    );
+}
+
+/** «№21244» в ответе Семёна — ссылка в карточку заказа (закон 02.10.2026). */
+function withOrderLinks(text: string) {
+    return splitOrderRefs(text).map((piece, i) =>
+        piece.order
+            ? <OrderNumberLink key={i} number={piece.order} className="font-semibold text-sky-300 hover:underline" />
+            : <span key={i}>{piece.text}</span>,
     );
 }

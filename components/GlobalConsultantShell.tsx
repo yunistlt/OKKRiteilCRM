@@ -28,7 +28,6 @@ function hideConsultantPath(pathname: string): boolean {
     if (pathname.startsWith('/analytics/now')) return false;
     return (
         pathname === '/login' ||
-        pathname.startsWith('/messenger') ||
         pathname.startsWith('/analytics') ||
         pathname.startsWith('/shtab')
     );

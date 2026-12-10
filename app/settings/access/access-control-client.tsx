@@ -159,7 +159,6 @@ export default function AccessControlClient({ initialAccounts, initialManagers, 
         if (prefix === '/okk') return ['/api/okk', '/api/okk/consultant/logs'];
         if (prefix === '/okk/lead-catcher') return ['/api/lead-catcher'];
         if (prefix === '/analytics') return ['/api/analysis'];
-        if (prefix === '/messenger') return ['/api/messenger'];
         if (prefix === '/legal') return ['/api/legal'];
         if (prefix === '/settings/managers') return ['/api/managers', '/api/sync/managers'];
         if (prefix === '/settings/statuses') return ['/api/statuses', '/api/dict/statuses'];

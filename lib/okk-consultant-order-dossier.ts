@@ -1,6 +1,7 @@
 import { supabase } from '@/utils/supabase';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
 import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
+import { phoneKey } from '@/lib/call-binding';
 
 // Досье по одному заказу: всё, что о нём известно.
 //
@@ -31,8 +32,76 @@ export type OrderDossier = {
     history: Array<{ date: string; kind: string; detail: string }>;
     /** Звонки по клиенту, а не только по этому заказу. */
     calls: Array<{ date: string; orderNumber: string | null; transcript: string }>;
+    /**
+     * Все звонки на телефон клиента — и те, что к заказу не привязаны.
+     *
+     * Зачем. 28.10.2026 менеджер звонила клиенту по заказу 49373 (51 с, есть
+     * в «Звонках»), но звонок не привязался к заказу, и Семён уверял, что
+     * «звонков по заказу нет» (вопросы 65–67 в журнале). Звонок без привязки —
+     * тоже звонок; Семён должен его видеть и говорить, что он не привязан.
+     */
+    phoneCalls: PhoneCall[];
     lastTouchAt: string | null;
 };
+
+export type PhoneCall = {
+    at: string;
+    direction: 'входящий' | 'исходящий' | null;
+    durationSec: number;
+    /** Номер заказа, к которому звонок привязан; null — не привязан ни к одному. */
+    boundOrderNumber: string | null;
+    hasRecording: boolean;
+    transcript: string | null;
+};
+
+/**
+ * Звонки на номер клиента из телефонии: последние 10, привязанные и нет.
+ * Два запроса по индексированным нормализованным номерам + один на привязки.
+ */
+/** Время звонка по Москве: в базе UTC, а менеджер помнит «звонила в 10:40». */
+function moscowTime(value: unknown): string {
+    const date = new Date(String(value));
+    if (Number.isNaN(date.getTime())) return String(value ?? '');
+    return date.toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' МСК';
+}
+
+export async function callsByClientPhone(phone: string | null): Promise<PhoneCall[]> {
+    // В базе номер лежит по-разному: «9149304939» (так пишет нынешний приём
+    // звонков) и «+79149304939» у старых строк — ищем все записи одного номера.
+    const key = phoneKey(phone);
+    if (!key) return [];
+    const variants = [key, `+7${key}`, `7${key}`, `8${key}`];
+    const columns = 'telphin_call_id, started_at, direction, duration_sec, recording_url, transcript';
+    const [{ data: incoming }, { data: outgoing }] = await Promise.all([
+        supabase.from('raw_telphin_calls').select(columns).in('from_number_normalized', variants).order('started_at', { ascending: false }).limit(10),
+        supabase.from('raw_telphin_calls').select(columns).in('to_number_normalized', variants).order('started_at', { ascending: false }).limit(10),
+    ]);
+    const calls = [...((incoming ?? []) as any[]), ...((outgoing ?? []) as any[])]
+        .sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))
+        .slice(0, 10);
+    if (!calls.length) return [];
+
+    const { data: matches } = await supabase
+        .from('call_order_matches')
+        .select('telphin_call_id, retailcrm_order_id, match_type')
+        .in('telphin_call_id', calls.map((c) => String(c.telphin_call_id)))
+        .neq('match_type', 'ai_suggested');
+    const orderIds = Array.from(new Set(((matches ?? []) as any[]).map((m) => Number(m.retailcrm_order_id))));
+    const { data: orderRows } = orderIds.length
+        ? await supabase.from('orders').select('order_id, number').in('order_id', orderIds)
+        : { data: [] as any[] };
+    const numberById = new Map(((orderRows ?? []) as any[]).map((o) => [Number(o.order_id), String(o.number)]));
+    const boundByCall = new Map(((matches ?? []) as any[]).map((m) => [String(m.telphin_call_id), numberById.get(Number(m.retailcrm_order_id)) ?? String(m.retailcrm_order_id)]));
+
+    return calls.map((c) => ({
+        at: moscowTime(c.started_at),
+        direction: c.direction === 'incoming' ? 'входящий' : c.direction === 'outgoing' ? 'исходящий' : null,
+        durationSec: Number(c.duration_sec) || 0,
+        boundOrderNumber: boundByCall.get(String(c.telphin_call_id)) ?? null,
+        hasRecording: Boolean(c.recording_url),
+        transcript: c.transcript ? String(c.transcript).slice(0, 1500) : null,
+    }));
+}
 
 export async function orderDossier(orderNumber: string): Promise<OrderDossier | null> {
     // Заказ берём из нашей базы. До 02.11.2026 досье ходило в RetailCRM, и
@@ -89,6 +158,7 @@ export async function orderDossier(orderNumber: string): Promise<OrderDossier | 
             orderNumber: r.order_number ?? null,
             transcript: String(r.transcript ?? ''),
         })),
+        phoneCalls: await callsByClientPhone(phone),
         lastTouchAt: history[0]?.date ?? null,
     };
 }
@@ -98,7 +168,9 @@ export const ORDER_DOSSIER_TOOL = {
     function: {
         name: 'order_dossier',
         description:
-            'Всё, что известно про заказ: комментарий менеджера с хроникой переговоров, ПОЛНАЯ история (смены статусов, правки суммы и состава, отправленные письма) и расшифровки звонков — по этому заказу и по другим заказам того же клиента. Вызывай ПЕРЕД любым советом по заказу и прочитай целиком: суть обычно лежит не в статусе, а в записи двухнедельной давности.',
+            'Всё, что известно про заказ: комментарий менеджера с хроникой переговоров, ПОЛНАЯ история (смены статусов, правки суммы и состава, отправленные письма) и расшифровки звонков — по этому заказу и по другим заказам того же клиента. '
+            + 'phoneCalls — все звонки на телефон клиента из телефонии, включая НЕ привязанные к заказу (boundOrderNumber пусто): если звонок там есть, не говори «звонков нет», а скажи, что он был и не привязан к заказу. '
+            + 'Вызывай ПЕРЕД любым советом по заказу и прочитай целиком: суть обычно лежит не в статусе, а в записи двухнедельной давности.',
         parameters: {
             type: 'object',
             properties: {

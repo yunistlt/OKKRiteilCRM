@@ -78,7 +78,6 @@ npm run okk:consultant-quality-gate    # MANDATORY before changing OKK consultan
 npm run okk:consultant-regression      # deterministic benchmark + golden checks
 npm run okk:consultant-real-cases:refresh   # rebuild anonymized golden fixture from live DB (POSTGRES_URL/DATABASE_URL)
 npm run legal:regression               # legal agents regression
-npm run messenger:api-smoke            # smoke test against deployed messenger API
 ```
 
 Migrations are raw SQL in `migrations/` (123+ files, date-prefixed). There is no migration runner framework — `scripts/migrate.js` / `scripts/apply-migration.js` execute a hardcoded file via `postgres`-js against `DATABASE_URL` from `.env.local`. To apply a new migration, point one of those scripts at it or run the SQL directly. Migrations must be additive/backwards-compatible (new columns with defaults, no breaking changes).
@@ -112,7 +111,7 @@ Major subsystems (each is a cluster of `lib/*.ts` + `app/api/*` + `app/<feature>
 - **Telphin calls & transcription** — `lib/telphin*.ts`, `lib/call-matching.ts`, `lib/transcribe.ts` / `lib/transcription.ts`.
 - **Legal AI** — `lib/legal-*.ts` (consultant, contract analysis, OCR, antivirus, counterparty check).
 - **Lead Catcher ("Елена")** — `app/api/lead-catcher/*`, `app/lead-catcher`, embeddable widget (`/api/widget`).
-- **Corporate Messenger** — `lib/messenger/`, `app/messenger`. Has web-push and a separate release runbook.
+- **Corporate Messenger — removed 10.12.2026.** Internal communication moved to ЦехУспех; the only chat left in ОКК is the consultant Семён. Tables `chats`, `messages`, `chat_participants`, `messenger_push_*` are left in the DB as a read-only archive. User avatars moved to `lib/profile/avatar.ts` + `/api/auth/avatar`.
 - **Salary ОП ("Зарплата")** — `lib/salary/`, `app/salary`, `app/api/salary/*`. Composable bonus-block engine (per-manager schemes/roles), effective-dated, zero-hardcode. **Read `docs/salary/OVERVIEW.md` (as-built canonical guide) before changing anything.** UI follows `golds/`.
 
 ### Conventions

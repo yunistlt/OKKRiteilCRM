@@ -68,7 +68,6 @@ export const NAV_GROUPS: NavGroup[] = [
             title: 'Связь',
             items: [
                 { name: 'Ловец Лидов', href: '/okk/lead-catcher', icon: '🎯', agent: 'elena' },
-                { name: 'Мессенджер', href: '/messenger', icon: '💬' },
             ]
         },
         {

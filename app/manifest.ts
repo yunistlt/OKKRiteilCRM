@@ -4,8 +4,8 @@ export default function manifest(): MetadataRoute.Manifest {
     return {
         name: 'OKKRiteilCRM',
         short_name: 'OKK CRM',
-        description: 'Корпоративная CRM-платформа с мессенджером, аналитикой и внутренними AI-инструментами.',
-        start_url: '/messenger',
+        description: 'Корпоративная CRM-платформа с аналитикой и внутренними AI-инструментами.',
+        start_url: '/',
         display: 'standalone',
         background_color: '#f8fafc',
         theme_color: '#0f172a',

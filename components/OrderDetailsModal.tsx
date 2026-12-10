@@ -34,6 +34,7 @@ import OrderReplyForm from '@/components/orders/OrderReplyForm';
 import { NumberInput } from '@/components/ui/NumberInput';
 import OrderSidePanel, { PanelKind } from '@/components/orders/OrderSidePanel';
 import { itemNameWithVariant } from '@/lib/own-crm/item-name';
+import { tsehItemIdOf, tsehItemXmlId } from '@/lib/tseh-item-ref';
 import OrderStatusSwitcher from '@/components/orders/OrderStatusSwitcher';
 import ProductionFilesReminder from '@/components/orders/ProductionFilesReminder';
 import OwnOrderPayments from '@/components/own-crm/OwnOrderPayments';
@@ -510,6 +511,21 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
         /** Размеры одного товара: «на 24 пары», «на 30 пар» — у каждого своя цена. */
         variants?: Array<{ id: string; name: string; article: string | null; price: number }>;
     }>>([]);
+    /**
+     * Где ищем позицию: товар на сайте или запчасть в номенклатуре ЦехУспеха.
+     * Запчастей на сайте нет — раньше их заводили туда руками, чтобы выставить
+     * счёт (Лена Парфёнова, 10.12.2026).
+     */
+    const [catalogSource, setCatalogSource] = useState<'site' | 'tseh'>('site');
+    const [tsehFound, setTsehFound] = useState<Array<{
+        id: number;
+        name: string;
+        unit: string | null;
+        category: string | null;
+        /** Цена продажи: закупка ЦУ × наценка. null — подставить нельзя. */
+        price: number | null;
+        priceNote: string | null;
+    }>>([]);
     /** У какого найденного товара раскрыт список размеров. */
     const [openVariants, setOpenVariants] = useState<string | null>(null);
     /**
@@ -951,6 +967,15 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
         setDirty(true);
         setCatalogQuery('');
         setCatalogFound([]);
+    };
+
+    /** Запчасть из ЦУ: цены нет — ставим 0, менеджер впишет; подсказка уже была в списке. */
+    const addTsehPart = (part: { id: number; name: string; price: number | null }) => {
+        setDraftItems((prev) => [...prev, { id: null, name: part.name, quantity: 1, price: part.price ?? 0, discount: 0, discountPercent: 0, article: null, siteId: null, xmlId: tsehItemXmlId(part.id) }]);
+        setDirty(true);
+        setCatalogQuery('');
+        setTsehFound([]);
+        setCatalogNote(null);
     };
 
     /** Сохранить правку заказа в CRM. Пока обе системы живые, заказ меняется там. */
@@ -1528,7 +1553,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                             <h3 className="text-lg font-semibold text-gray-900">Состав заказа</h3>
                             {/* Руками позиции не вводим: товары берутся из каталога
                                 сайта (решение владельца 02.10.2026) — поиск ниже. */}
-                            <span className="text-xs text-gray-500">Товары добавляются из каталога сайта — поиск ниже</span>
+                            <span className="text-xs text-gray-500">Товары — из каталога сайта, запчасти — из номенклатуры ЦУ: поиск ниже</span>
                         </div>
 
                         {/* Расчёты из калькулятора «Бот-Инженер». Находим по номеру
@@ -1624,13 +1649,47 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                         )}
 
                         <div className="px-6 pt-4">
+                            <div className="mb-2 inline-flex border border-gray-300 text-xs">
+                                {([['site', 'Товары сайта'], ['tseh', 'Запчасти ЦУ']] as const).map(([key, label]) => (
+                                    <button
+                                        key={key}
+                                        type="button"
+                                        onClick={() => {
+                                            setCatalogSource(key);
+                                            setCatalogQuery('');
+                                            setCatalogFound([]);
+                                            setTsehFound([]);
+                                            setCatalogNote(null);
+                                        }}
+                                        className={`px-3 py-1 ${catalogSource === key ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
                             <input
                                 value={catalogQuery}
                                 onChange={(e) => {
                                     const text = e.target.value;
                                     setCatalogQuery(text);
                                     if (catalogTimer.current) clearTimeout(catalogTimer.current);
-                                    if (text.trim().length < 3) { setCatalogFound([]); setCatalogNote(null); return; }
+                                    if (text.trim().length < 3) { setCatalogFound([]); setTsehFound([]); setCatalogNote(null); return; }
+                                    if (catalogSource === 'tseh') {
+                                        // Номенклатура завода — живой запрос в базу ЦУ,
+                                        // тоже с задержкой, а не на каждую букву.
+                                        catalogTimer.current = setTimeout(async () => {
+                                            try {
+                                                const res = await fetch(`/api/catalog/tseh-parts?q=${encodeURIComponent(text.trim())}`);
+                                                const payload = await res.json();
+                                                setTsehFound(payload.items || []);
+                                                setCatalogNote(payload.unavailable ? `ЦехУспех недоступен: ${payload.note || 'нет связи'}` : payload.note || null);
+                                            } catch {
+                                                setTsehFound([]);
+                                                setCatalogNote('ЦехУспех не ответил. Попробуйте ещё раз.');
+                                            }
+                                        }, 300);
+                                        return;
+                                    }
                                     // Запрос не на каждую букву: каталог живёт в соседнем
                                     // проекте, а цену уточняет сайт.
                                     catalogTimer.current = setTimeout(async () => {
@@ -1651,9 +1710,29 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                                         }
                                     }, 300);
                                 }}
-                                placeholder="Найти товар на сайте и добавить в заказ"
+                                placeholder={catalogSource === 'tseh'
+                                    ? 'Найти запчасть в номенклатуре ЦУ: «вентилятор 360», «нагреватель 1500»'
+                                    : 'Найти товар на сайте и добавить в заказ'}
                                 className="w-full border border-gray-300 px-3 py-2 text-sm"
                             />
+                            {catalogSource === 'tseh' && tsehFound.length > 0 && (
+                                <div className="mt-1 max-h-64 overflow-auto border border-gray-200">
+                                    {tsehFound.map((part) => (
+                                        <button
+                                            key={part.id}
+                                            type="button"
+                                            onClick={() => addTsehPart(part)}
+                                            className="block w-full border-b border-gray-100 px-3 py-2 text-left text-sm hover:bg-amber-50"
+                                        >
+                                            <div className="text-gray-900">{part.name}</div>
+                                            <div className="text-xs text-gray-500">
+                                                {part.price != null ? formatCurrency(part.price) : <span className="text-amber-800">{part.priceNote || 'Цены нет'}</span>}
+                                                {part.category && <span className="text-gray-400"> · {part.category}</span>}
+                                            </div>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                             {catalogNote && (
                                 <p className="mt-1 text-xs text-amber-800">{catalogNote}</p>
                             )}
@@ -1804,6 +1883,17 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                                                             {row.name}
                                                         </a>
                                                     ) : (
+                                                        tsehItemIdOf(row.xmlId) ? (
+                                                            <div className="break-words leading-snug text-gray-900">
+                                                                {row.name}
+                                                                <span
+                                                                    className="ml-2 whitespace-nowrap text-[11px] text-gray-500"
+                                                                    title="Позиция взята из номенклатуры ЦехУспеха"
+                                                                >
+                                                                    запчасть из ЦУ
+                                                                </span>
+                                                            </div>
+                                                        ) : (
                                                         <div className="break-words leading-snug text-gray-900">
                                                             {row.name}
                                                             <a
@@ -1816,6 +1906,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                                                                 найти на сайте
                                                             </a>
                                                         </div>
+                                                        )
                                                     );
                                                 })()}
                                                 {(() => {

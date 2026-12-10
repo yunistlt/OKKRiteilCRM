@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { canAccessPathWithRules } from '@/lib/rbac';
 import { ROLE_LABELS } from '@/lib/access-control';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { resolveMessengerAvatarSrc } from '@/lib/messenger/avatar';
+import { resolveAvatarSrc } from '@/lib/profile/avatar';
 import { NAV_GROUPS, type NavGroup } from '@/lib/nav';
 
 const BUILD_SHA = process.env.NEXT_PUBLIC_BUILD_SHA || '';
@@ -54,8 +54,7 @@ export default function Sidebar() {
     // Пункт, по которому только что кликнули: подсвечиваем сразу, не дожидаясь
     // серверного рендера следующей страницы (иначе кажется, что кнопка не работает).
     const [pendingHref, setPendingHref] = useState<string | null>(null);
-    const isMessengerRoute = pathname.startsWith('/messenger');
-    const avatarSrc = resolveMessengerAvatarSrc(user?.avatar_url);
+    const avatarSrc = resolveAvatarSrc(user?.avatar_url);
     const displayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim() || user?.username || 'User';
     const initials = `${user?.first_name?.[0] || ''}${user?.last_name?.[0] || ''}`.toUpperCase() || user?.username?.[0]?.toUpperCase() || 'U';
 
@@ -155,16 +154,14 @@ export default function Sidebar() {
     return (
         <>
             {/* Mobile Toggle Button (Floating) */}
-            {!isMessengerRoute && (
-                <button
-                    onClick={() => setIsMobileOpen(!isMobileOpen)}
-                    data-ui-audit-zone="sidebar"
-                    className="md:hidden fixed bottom-6 right-6 z-[110] flex h-12 w-12 items-center justify-center bg-blue-600 text-white text-2xl active:bg-blue-800"
-                    aria-label={isMobileOpen ? 'Закрыть меню' : 'Открыть меню'}
-                >
-                    {isMobileOpen ? '✕' : '☰'}
-                </button>
-            )}
+            <button
+                onClick={() => setIsMobileOpen(!isMobileOpen)}
+                data-ui-audit-zone="sidebar"
+                className="md:hidden fixed bottom-6 right-6 z-[110] flex h-12 w-12 items-center justify-center bg-blue-600 text-white text-2xl active:bg-blue-800"
+                aria-label={isMobileOpen ? 'Закрыть меню' : 'Открыть меню'}
+            >
+                {isMobileOpen ? '✕' : '☰'}
+            </button>
 
             {/* Mobile Overlay */}
             {isMobileOpen && (
