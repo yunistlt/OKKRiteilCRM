@@ -357,7 +357,11 @@ async function buildGlobalKnowledgeAnswer(
     // и документация проекта. Раньше спрашивали только вторую.
     const [docHits, instructionHits] = await Promise.all([
         searchProjectKnowledge(searchQuery, audiencesForRole(userRole), MAX_GLOBAL_KNOWLEDGE_HITS, GLOBAL_KNOWLEDGE_THRESHOLD),
-        searchConsultantKnowledge(searchQuery, null, MAX_GLOBAL_INSTRUCTION_HITS),
+        // Инструкции — та же проза, что и документация, поэтому и порог тот же.
+        // С порогом каталога (0,5) короткие вопросы не находили ничего: «что
+        // такое скоринг?» — 0,42, «что такое грейд?» — 0,49, и Семён отвечал
+        // «в знаниях нет» при готовой статье (журнал, 05.11 и 10.12.2026).
+        searchConsultantKnowledge(searchQuery, null, MAX_GLOBAL_INSTRUCTION_HITS, GLOBAL_KNOWLEDGE_THRESHOLD),
     ]);
     const hits = [
         ...instructionHits.map((hit) => ({ slug: hit.slug, subsystem: 'инструкция', similarity: hit.similarity })),
