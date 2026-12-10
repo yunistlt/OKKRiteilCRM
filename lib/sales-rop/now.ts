@@ -311,6 +311,50 @@ export async function loadNow(params: {
             : Promise.resolve({ data: [] as any[] }),
     ]);
 
+    /**
+     * Итог по развитию клиента (владелец 10.12.2026) — одно из трёх, сегодня:
+     *   • создана задача с датой следующего контакта;
+     *   • создан новый заказ;
+     *   • в старом заказе поставлена дата следующего контакта.
+     * Плюс разговор — по любому заказу этого клиента.
+     */
+    const devCards = Array.from(new Set(taskRows
+        .filter((t) => ['development', 'reactivation', 'client_touch'].includes(String(t.reason_code)) && t.client_card_id)
+        .map((t) => String(t.client_card_id))));
+    const devDone = new Set<number>();
+    const devTalked = new Set<number>();
+    if (devCards.length) {
+        const { data: clientOrders } = await supabase
+            .from('orders')
+            .select('order_id, number, created_at, data_kontakta, card:customer->>id')
+            .in('customer->>id', devCards)
+            .is('crm_deleted_at', null);
+        const rows = (clientOrders ?? []) as any[];
+        const ids = rows.map((o) => Number(o.order_id));
+        const [{ data: dateEdits }, { data: newTasks }] = await Promise.all([
+            ids.length
+                ? supabase.from('order_history_log').select('retailcrm_order_id').in('retailcrm_order_id', ids)
+                    .eq('field', 'custom_data_kontakta').gte('occurred_at', from).lte('occurred_at', to).is('user_data->>bot', null)
+                : Promise.resolve({ data: [] as any[] }),
+            rows.length
+                ? supabase.from('order_tasks').select('order_number, due_date').in('order_number', rows.map((o) => String(o.number)))
+                    .gte('created_at', from).lte('created_at', to).gt('due_date', date)
+                : Promise.resolve({ data: [] as any[] }),
+        ]);
+        // Звонки дня уже получены выше — тот же список, без второго запроса.
+        const devCalls = calls;
+        const edited = new Set(((dateEdits ?? []) as any[]).map((h) => Number(h.retailcrm_order_id)));
+        const tasked = new Set(((newTasks ?? []) as any[]).map((t) => String(t.order_number)));
+        const spoke = new Set(((devCalls ?? []) as any[]).filter((c) => c.answered).map((c) => Number(c.order_id)));
+        for (const o of rows) {
+            const card = Number(o.card);
+            const createdToday = String(o.created_at ?? '') >= from;
+            const dateSet = edited.has(Number(o.order_id)) && String(o.data_kontakta ?? '') > date;
+            if (createdToday || dateSet || tasked.has(String(o.number))) devDone.add(card);
+            if (spoke.has(Number(o.order_id))) devTalked.add(card);
+        }
+    }
+
     const noted = new Set<number>();
     const stepped = new Set<number>();
     for (const h of ((history ?? []) as any[])) {
@@ -385,9 +429,13 @@ export async function loadNow(params: {
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
         };
         // Недозвон: звонок без ответа; в режиме проверки — имитация.
-        // Развитие: итог и следующий шаг по клиенту ставит РОП вечером по
-        // расшифровке (решение владельца) — от менеджера нужен разговор.
-        if (block === 'development') { parts.note = true; parts.step = true; }
+        // Развитие — по клиенту, а не по одному заказу (см. devDone выше).
+        if (block === 'development' && p.clientCardId) {
+            const done = devDone.has(p.clientCardId) || evBy('sim_step', p.orderId).length > 0;
+            parts.action = parts.action || devTalked.has(p.clientCardId);
+            parts.note = done || evBy('sim_note', p.orderId).length > 0;
+            parts.step = done;
+        }
         const noAns = countNoAnswers(
             [...(unanswered.get(p.orderId) ?? []), ...evBy('no_answer', p.orderId).map((e) => String(e.created_at))],
             s,
