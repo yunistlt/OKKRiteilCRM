@@ -80,6 +80,7 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
 
     // ── Аналитика ─────────────────────────────────────────────────────────
     { key: 'analytics', title: 'Хаб аналитики', section: 'Аналитика', path: '/analytics', route: '/analytics' },
+    { key: 'analytics-now', title: 'Что делать сейчас', section: 'Аналитика', path: '/analytics/now', route: '/analytics/now' },
     { key: 'analytics-quality', title: 'Аналитика → качество', section: 'Аналитика', path: '/analytics/quality', route: '/analytics/quality' },
     { key: 'analytics-violations', title: 'Аналитика → нарушения', section: 'Аналитика', path: '/analytics/violations', route: '/analytics/violations' },
     { key: 'analytics-manager', title: 'Аналитика → менеджер', section: 'Аналитика', path: '/analytics/managers/1', route: '/analytics/managers/[id]' },
