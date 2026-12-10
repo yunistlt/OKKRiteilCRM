@@ -21,7 +21,12 @@ export const TSEH_TOOLS = [
                 'Что стояло в заказе по данным ЦехУспеха (производство завода): изделия заказа и покупные комплектующие, ушедшие на него (вентиляторы, ТЭНы, нагреватели, контроллеры). '
                 + 'Используй, когда нужна запчасть или замена к уже проданному изделию: «какой вентилятор стоял», «что за ТЭН в шкафу 2020 года». '
                 + 'Ищет по нашему номеру заказа, покупателю (название или ИНН) или изделию («Ranger 8.1»); part сужает состав до нужной позиции. '
-                + 'Покупатель не назван — ищи по изделию и году и скажи, совпадает ли позиция во всех найденных заказах.',
+                + 'Покупатель не назван — ищи по изделию и году (date_from/date_to) и отвечай по полю summary: '
+                + 'это раскладка по всем подходящим заказам «модель → позиция → штук на изделие → сколько заказов и за какие даты». '
+                + 'Разные позиции у разных модификаций (RANGER 8 и 8.1) или в разные годы — так и скажи: в одном изделии стоит одна, а не обе. '
+                + 'per_unit пусто — в заказе было несколько изделий, на шкаф не делится; part пусто — состав в ЦУ не расписан. '
+                + 'searched_as задано — модель была с опечаткой, назови, как она записана в ЦУ. '
+                + 'К каждому выводу давай номера заказов в виде «№21244» (поле example_orders, order_ref) — в чате они становятся ссылками на заказ.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -59,7 +64,7 @@ export const TSEH_TOOL_NAMES = new Set(TSEH_TOOLS.map((t) => t.function.name));
 export async function executeTsehConsultantTool(name: string, args: any): Promise<any> {
     try {
         if (name === 'tseh_order_parts') {
-            return await findTsehOrderParts({
+            const found = await findTsehOrderParts({
                 orderNumber: args?.order_number ?? null,
                 customer: args?.customer ?? null,
                 product: args?.product ?? null,
@@ -68,6 +73,23 @@ export async function executeTsehConsultantTool(name: string, args: any): Promis
                 dateTo: args?.date_to ?? null,
                 limit: args?.limit,
             });
+            if (!found.available) return found;
+            return {
+                available: true,
+                searched_as: found.searchedAs ?? null,
+                total_orders: found.totalOrders ?? found.orders.length,
+                summary: found.summary?.map((r) => ({
+                    model: r.model,
+                    part: r.part,
+                    per_unit: r.perUnit,
+                    orders: r.orders,
+                    first_date: r.firstDate,
+                    last_date: r.lastDate,
+                    example_orders: r.exampleOrders.map((n) => `№${n}`),
+                })),
+                orders: found.orders.map((o) => ({ ...o, order_ref: o.ourNumber ? `№${o.ourNumber}` : null })),
+                note: found.note,
+            };
         }
         if (name === 'tseh_parts_search') {
             const found = await searchTsehParts(String(args?.query ?? ''), 15);

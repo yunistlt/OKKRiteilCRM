@@ -5,6 +5,8 @@ import { usePathname } from 'next/navigation';
 import PendingActions from '@/components/assistant/PendingActions';
 import { getConsultantSectionByPath } from '@/lib/okk-consultant';
 import { useConsultantScreen } from '@/components/consultant/ConsultantScreenContext';
+import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import { splitOrderRefs } from '@/lib/order-refs';
 
 const DESKTOP_WIDTH_STORAGE_KEY = 'okk_consultant_desktop_width';
 const DEFAULT_DESKTOP_WIDTH_RATIO = 0.15;
@@ -472,7 +474,7 @@ export default function OKKConsultantPanel({
                                                 : 'rounded-tl-[0] bg-[#111b21] text-slate-100'
                                     }`}
                                 >
-                                    <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                                    <div className="whitespace-pre-wrap break-words">{isUser ? message.text : withOrderLinks(message.text)}</div>
                                     <div className={`mt-1 text-right text-[11px] ${isUser ? 'text-emerald-100/70' : 'text-slate-400'}`}>
                                         {formatTime(message.createdAt)}
                                     </div>
@@ -579,5 +581,14 @@ export default function OKKConsultantPanel({
                 </div>
             )}
         </>
+    );
+}
+
+/** «№21244» в ответе Семёна — ссылка в карточку заказа (закон 02.10.2026). */
+function withOrderLinks(text: string) {
+    return splitOrderRefs(text).map((piece, i) =>
+        piece.order
+            ? <span key={i}>№<OrderNumberLink number={piece.order} className="font-semibold text-sky-300 hover:underline" /></span>
+            : <span key={i}>{piece.text}</span>,
     );
 }
