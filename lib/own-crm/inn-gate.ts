@@ -114,7 +114,15 @@ export async function ensureInnTask(orderNumber: string): Promise<boolean> {
  * хозяин — карточка. Отдельной задачи «заполнить карточку» не ставим:
  * карточки заполняются по ходу обычной работы (владелец 10.12.2026).
  */
-export const INN_SAVE_FREE_STATUSES = ['novyi-1'] as const;
+export const INN_SAVE_FREE_STATUSES = [
+    'novyi-1',
+    // Спам и дубль заявки — закрываем без ИНН: у спама его нет, а дубль живёт
+    // в основной заявке. Отмена — только с ИНН (владелец 10.12.2026).
+    'spam-zayavka',
+    'dubl-zayavki',
+    'dubliu-zaiavki',
+    'dubl-na-priamuiu-zakupku',
+] as const;
 
 export const INN_CARD_MESSAGE =
     'Сохранить нельзя: карточка клиента не заполнена — в ней нет ИНН. Мы работаем только с юрлицами. '

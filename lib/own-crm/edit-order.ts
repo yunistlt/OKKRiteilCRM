@@ -153,20 +153,6 @@ async function findOrder(orderKey: number | string) {
     return (data as any) ?? null;
 }
 
-/** Статус из группы «Отменен» (спам, дубль, отказ). Справочник — из базы. */
-async function isCancelStatus(code: string): Promise<boolean> {
-    if (!code) return false;
-    const [{ data: statuses }, { data: groups }] = await Promise.all([
-        supabase.from('crm_statuses').select('code, external_code, group_id'),
-        supabase.from('crm_status_groups').select('id, name'),
-    ]);
-    const cancelGroups = new Set(
-        ((groups ?? []) as any[]).filter((g) => String(g.name ?? '').trim().toLowerCase() === 'отменен').map((g) => String(g.id)),
-    );
-    const row = ((statuses ?? []) as any[]).find((s) => s.code === code || s.external_code === code);
-    return Boolean(row && cancelGroups.has(String(row.group_id)));
-}
-
 export async function editOrder(orderKey: number, edit: OrderEdit): Promise<EditResult> {
     if (edit.items) {
         const problems = validateItems(edit.items);
@@ -186,13 +172,13 @@ export async function editOrder(orderKey: number, edit: OrderEdit): Promise<Edit
      * автор (`historyActor`). Робот (план дня, оплаты, очередь, ловец лидов)
      * двигает заказ по своим правилам.
      *
-     * Исключение — отмена (группа «Отменен»: спам, дубль, отказ): новую заявку,
-     * оказавшуюся спамом, надо закрыть, а ИНН у спама нет.
+     * Без ИНН сохраняются «Новый», спам и дубль заявки (`INN_SAVE_FREE_STATUSES`).
+     * Отмена — только с ИНН (владелец 10.12.2026).
      */
     const byHuman = !edit.actorBot && (edit.actorId != null || Boolean(edit.actorName));
     if (byHuman) {
         const nextStatus = String(edit.statusCode ?? (order as any).status ?? '');
-        if (!(INN_SAVE_FREE_STATUSES as readonly string[]).includes(nextStatus) && !(await isCancelStatus(nextStatus))) {
+        if (!(INN_SAVE_FREE_STATUSES as readonly string[]).includes(nextStatus)) {
             const inn = await cardInn(edit.customerId ?? (order as any).card_id);
             if (!inn) return { ok: false, reason: INN_CARD_MESSAGE };
         }
