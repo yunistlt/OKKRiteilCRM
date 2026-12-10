@@ -2,6 +2,7 @@ import { supabase } from '@/utils/supabase';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { parseRefusals, type Refusal } from '@/lib/sales-rop/refusal';
+import { parseNoContact, renderNoContactBlock, type NoContact, type NoContactDecision } from '@/lib/sales-rop/no-contact';
 
 // Разбор дня по расшифровкам звонков.
 //
@@ -147,6 +148,8 @@ export type CallReview = {
     text: string;
     /** Клиенты, сказавшие в разговоре, что потребности нет. Решение — за РОПом. */
     refusals: Refusal[];
+    /** Клиенты, не выходящие на связь: что решил РОП. */
+    noContact?: NoContactDecision[];
     totalCalls: number;
     realTalks: number;
     emptyCalls: number;
@@ -159,9 +162,11 @@ export async function reviewCallDay(
     date: string,
     managerRcId: string,
     managerName = '',
+    /** Не выходят на связь — решение за РОПом в этом же ответе. */
+    noContact: NoContact[] = [],
 ): Promise<CallReview | null> {
     const calls = await loadDayCalls(date, managerRcId);
-    if (calls.length === 0) return null;
+    if (calls.length === 0 && noContact.length === 0) return null;
 
     const verdicts = calls.map((c) => classifyCall(c));
     const real = calls.filter((_, i) => verdicts[i] === 'talk');
@@ -175,7 +180,7 @@ export async function reviewCallDay(
     };
 
     // Разбирать нечего: считать это ошибкой не надо, но и звать модель незачем.
-    if (real.length === 0) {
+    if (real.length === 0 && noContact.length === 0) {
         return { ...stats, refusals: [], text: `За день ${calls.length} звонков, и ни один не дошёл до разговора.` };
     }
     if (!isOpenAIConfigured()) return { ...stats, refusals: [], text: '' };
@@ -196,7 +201,7 @@ export async function reviewCallDay(
             max_tokens: Number(prompt.max_tokens ?? 600),
             messages: [
                 { role: 'system', content: prompt.system_prompt },
-                { role: 'user', content: renderDayCalls(calls, managerName) },
+                { role: 'user', content: renderDayCalls(calls, managerName) + renderNoContactBlock(noContact) },
             ],
         });
 
@@ -209,8 +214,9 @@ export async function reviewCallDay(
 
         // Разбор для человека и решения для кода приезжают одним ответом:
         // машинная строка отрезается и в отчёт не попадает.
-        const { text, refusals } = parseRefusals(completion.choices[0]?.message?.content || '');
-        return { ...stats, text, refusals };
+        const cut = parseNoContact(completion.choices[0]?.message?.content || '');
+        const { text, refusals } = parseRefusals(cut.text);
+        return { ...stats, text, refusals, noContact: cut.decisions };
     } catch {
         // Разбор — добавка к цифрам, а не замена им: сбой модели не должен
         // отменять вечерний отчёт.

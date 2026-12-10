@@ -40,6 +40,7 @@ import { analyzeClient } from '@/lib/sales-rop/analyst';
 import { appendRopNote } from '@/lib/sales-rop/crm-note';
 import { reviewCallDay } from '@/lib/sales-rop/call-review';
 import { applyRefusals, formatRefusals } from '@/lib/sales-rop/refusal';
+import { applyNoContact, findNoContact } from '@/lib/sales-rop/no-contact';
 import { generateGreeting } from '@/lib/sales-rop/greeting';
 import type { EveningRow } from '@/lib/sales-rop/format';
 
@@ -2152,6 +2153,14 @@ export async function runEvening(today: string, opts: { dryRun?: boolean } = {})
     );
 
     const workdaysLeft = workdaysLeftInMonth(today);
+    // Не выходят на связь (три дня недозвона) — решает ИИ-РОП в вечернем
+    // разборе (владелец 10.12.2026). Один проход звонков на весь отдел.
+    const noContactBy = await findNoContact(
+        today,
+        Array.from(byManager.keys()).filter((m): m is number => m !== null),
+    ).catch(() => new Map());
+    const { data: workingRows } = await supabase.from('status_settings').select('code').eq('is_working', true);
+    const workingStatuses = new Set(((workingRows ?? []) as any[]).map((r) => String(r.code)));
     for (const [managerId, rows] of Array.from(byManager.entries())) {
         const w = who.get(managerId) ?? { name: 'без менеджера', tg: '' };
         const plan = managerId === null ? null : (personalPlans.get(managerId) ?? null);
@@ -2169,8 +2178,12 @@ export async function runEvening(today: string, opts: { dryRun?: boolean } = {})
         // обманывает — сорок звонков выглядят работой, а половина из них гудки.
         // Разговоры считаются по расшифровкам, а не по длительности: минуту
         // слушать автоответчик — не работа, и в норму это попадать не должно.
+        const noContactList = managerId === null ? [] : (noContactBy.get(managerId) ?? []);
         const review =
-            managerId === null ? null : await reviewCallDay(today, String(managerId), w.name).catch(() => null);
+            managerId === null ? null : await reviewCallDay(today, String(managerId), w.name, noContactList).catch(() => null);
+        const noContactLines = review?.noContact?.length
+            ? await applyNoContact({ decisions: review.noContact, list: noContactList, today, workingStatuses, dryRun: opts.dryRun }).catch(() => [])
+            : [];
 
         // Клиент сказал, что потребности нет: РОП сам ставит дату следующего
         // контакта, иначе задача по нему вернётся завтра утром (доработка №77).
@@ -2222,8 +2235,8 @@ export async function runEvening(today: string, opts: { dryRun?: boolean } = {})
                       avgMinutes: base ? Number(base.avg_minutes) : null,
                       targetMinutes: settings.talkMinutesTarget,
                       targetTalks: settings.talksTarget,
-                  })}${review?.text ? `\n\n${review.text}` : ''}${refusalText ? `\n\n${refusalText}` : ''}${contactsText ? `\n\n${contactsText}` : ''}`
-                : `${own}${refusalText ? `\n\n${refusalText}` : ''}${contactsText ? `\n\n${contactsText}` : ''}`,
+                  })}${review?.text ? `\n\n${review.text}` : ''}${refusalText ? `\n\n${refusalText}` : ''}${noContactLines.length ? `\n\n📵 Не выходят на связь — решил РОП:\n${noContactLines.join('\n')}` : ''}${contactsText ? `\n\n${contactsText}` : ''}`
+                : `${own}${refusalText ? `\n\n${refusalText}` : ''}${noContactLines.length ? `\n\n📵 Не выходят на связь — решил РОП:\n${noContactLines.join('\n')}` : ''}${contactsText ? `\n\n${contactsText}` : ''}`,
             ),
         );
     }

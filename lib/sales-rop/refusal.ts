@@ -101,14 +101,14 @@ function daysFor(horizon: RefusalHorizon, seasonDays: number, yearDays: number):
     return yearDays;
 }
 
-function plusDays(today: string, days: number): string {
+export function plusDays(today: string, days: number): string {
     const d = new Date(`${today}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() + days);
     return d.toISOString().slice(0, 10);
 }
 
 /** Ключ клиента — тот же, что в снимке отношений: ИНН, иначе номер карточки. */
-async function clientKeysFor(orderNumbers: string[]): Promise<Map<string, string>> {
+export async function clientKeysFor(orderNumbers: string[]): Promise<Map<string, string>> {
     const byOrder = new Map<string, string>();
     if (orderNumbers.length === 0) return byOrder;
 
