@@ -588,7 +588,7 @@ export default function OKKConsultantPanel({
 function withOrderLinks(text: string) {
     return splitOrderRefs(text).map((piece, i) =>
         piece.order
-            ? <span key={i}>№<OrderNumberLink number={piece.order} className="font-semibold text-sky-300 hover:underline" /></span>
+            ? <OrderNumberLink key={i} number={piece.order} className="font-semibold text-sky-300 hover:underline" />
             : <span key={i}>{piece.text}</span>,
     );
 }

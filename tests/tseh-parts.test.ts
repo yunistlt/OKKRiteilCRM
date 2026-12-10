@@ -120,13 +120,22 @@ describe('Семён видит ЦУ', () => {
 
 describe('номер заказа в ответе Семёна — ссылка', async () => {
     const { splitOrderRefs } = await import('@/lib/order-refs');
-    it('«№» + номер становится ссылкой, голое число — нет', () => {
-        expect(splitOrderRefs('в №21244 и № 1038А, вентилятор 60*300')).toEqual([
-            { text: 'в ', order: null },
-            { text: '№21244', order: '21244' },
-            { text: ' и ', order: null },
-            { text: '№ 1038А', order: '1038А' },
-            { text: ', вентилятор 60*300', order: null },
-        ]);
+    const links = (text: string) => splitOrderRefs(text).filter((p) => p.order).map((p) => p.order);
+    const joined = (text: string) => splitOrderRefs(text).map((p) => p.text).join('');
+
+    it('«№» и «заказ N» в любом падеже — ссылки', () => {
+        expect(links('в №21244 и № 1038А')).toEqual(['21244', '1038А']);
+        expect(links('Заказ 41989 сейчас; по заказу 52754 дубль')).toEqual(['41989', '52754']);
+        expect(links('заказы 900725, 900696 и 54907 — RANGER')).toEqual(['900725', '900696', '54907']);
+    });
+
+    it('голые числа не трогаем: размеры, суммы, ИНН, «приказ»', () => {
+        expect(links('вентилятор 60*300, сумма 589 900 ₽, ИНН 9706058182')).toEqual([]);
+        expect(links('приказ 123 и заказов 15')).toEqual([]);
+    });
+
+    it('текст не теряется', () => {
+        const text = 'По заказу №49373 и заказам 900725 и 54907.';
+        expect(joined(text)).toBe(text);
     });
 });

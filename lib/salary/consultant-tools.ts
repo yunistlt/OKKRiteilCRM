@@ -99,9 +99,14 @@ function buildComposition(breakdown: any) {
             explain: c.explain,
         }));
     const lost = blocks.filter((b) => b.accrued !== 0 && b.inTotal !== b.accrued);
+    // Шкала множителя из схемы роли («75% скоринга → ×1,1»): на вопрос «какой
+    // коэффициент даёт мой скоринг 74%» Семён отвечал «шкалы в знаниях нет»
+    // (журнал, 05.11.2026), хотя она лежит в настройках. Отдаём живую шкалу.
+    const tariffByCode = new Map(contributions.map((c) => [c.code, c.tariff]));
     return {
         multipliers: [...s.premiaMultipliers, ...s.bracketMultipliers].map((m) => ({
             code: m.code, name: m.name, multiplier: m.multiplier, explain: m.explain,
+            scale: (tariffByCode.get(m.code) ?? []).map((t: any) => `${t.label}: ${t.value}${t.active ? ' ← сейчас' : ''}`),
         })),
         mPremia: s.mPremia,
         mBracket: s.mBracket,
