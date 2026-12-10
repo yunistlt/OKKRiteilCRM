@@ -25,7 +25,6 @@ import { useDayPlan } from '@/components/sales-rop/DayPlanContext';
 function hideConsultantPath(pathname: string): boolean {
     return (
         pathname === '/login' ||
-        pathname.startsWith('/messenger') ||
         pathname.startsWith('/analytics') ||
         pathname.startsWith('/shtab')
     );

@@ -148,7 +148,6 @@ export type ConsultantSectionKey =
     | 'audit'
     | 'system-status'
     | 'salary'
-    | 'messenger'
     | 'lead-catcher'
     | 'legal'
     | 'settings';
@@ -1523,16 +1522,6 @@ const CONSULTANT_SECTION_CONFIGS: ConsultantSectionConfig[] = [
         // Материализуем в KB, чтобы Семён отвечал про тип клиента и из глобального чата
         // (семантический поиск по эмбеддингам), а не только на странице зарплаты.
         materializeToKb: true,
-    },
-    {
-        key: 'messenger',
-        title: 'Мессенджер',
-        shortTitle: 'Мессенджер',
-        aliases: ['мессенджер', 'чат', 'переписка', 'сообщения', 'push', 'уведомления'],
-        summary: 'Корпоративный мессенджер: каналы, сообщения, web-push уведомления.',
-        pathPrefixes: ['/messenger'],
-        topics: [],
-        materializeToKb: false,
     },
     {
         key: 'lead-catcher',

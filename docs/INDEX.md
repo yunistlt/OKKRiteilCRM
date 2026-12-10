@@ -32,7 +32,7 @@
 | **ОКК (контроль качества)** | 🟢 Production | [docs/okk/OVERVIEW.md](okk/OVERVIEW.md) | Team ОКК |
 | **ОКК Консультант (Семён)** | 🟢 Production | [docs/okk-consultant/OVERVIEW.md](okk-consultant/OVERVIEW.md) | Team ОКК |
 | **Юридические ИИ (Лев, Дарья, Борис, Григорий)** | 🟡 4 спринта | [docs/legal-ai/](legal-ai/) | Team Legal |
-| **Корпоративный мессенджер** | 🟡 92% ready | [docs/messenger/](messenger/) | Team Messenger |
+| ~~Корпоративный мессенджер~~ | ⛔ Удалён 10.12.2026 — общение в ЦехУспехе; из чатов остался только Семён | — | — |
 | **Lead Catcher (Елена)** | 🟢 Реализован | [docs/lead-catcher/](lead-catcher/) | Team Sales |
 | **Штаб владельца («Альянс Стратег»)** | 🟢 Реализован | [docs/shtab/](shtab/OVERVIEW.md) | Владелец |
 | **Тамара — консультант Штаба** | 🟢 Реализован | [docs/shtab/TAMARA.md](shtab/TAMARA.md) | Владелец |
@@ -53,7 +53,6 @@
 ### 🎯 Планы реализации и дорожные карты
 - [okk-consultant/PLAN.md](okk-consultant/PLAN.md) — Полный план консультанта ОКК
 - [legal-ai/IMPLEMENTATION_PLAN.md](legal-ai/IMPLEMENTATION_PLAN.md) — План legal-агентов
-- [messenger/READINESS_PLAN.md](messenger/READINESS_PLAN.md) — Готовность мессенджера
 - [knowledge-base/PLAN.md](knowledge-base/PLAN.md) — План Voice of Customer KB
 - [realtime-pipeline/ACTUALIZATION_PLAN.md](realtime-pipeline/ACTUALIZATION_PLAN.md) — Real-time синхронизация
 
@@ -62,13 +61,11 @@
 - [lead-catcher/SPECS.md](lead-catcher/SPECS.md) — Спецификации Lead Catcher
 - [lead-catcher/QUALIFICATION.md](lead-catcher/QUALIFICATION.md) — Интеграция квалификации РОП-бот + Елена
 - [legal-ai/CHECKLIST.md](legal-ai/CHECKLIST.md) — Чек-лист реализации legal
-- [messenger/SMOKE_CHECK.md](messenger/SMOKE_CHECK.md) — Дымовое тестирование
 - [transcription/CHECKLIST.md](transcription/CHECKLIST.md) — Транскрибация (✅ готово)
 
 ### 📖 Документация и справочники
 - [sales-rop/OVERVIEW.md](sales-rop/OVERVIEW.md) — Бот-РОП Роман: как собирается день (as-built)
 - [knowledge-base/DOCS.md](knowledge-base/DOCS.md) — Документация VoC KB
-- [messenger/ACCESS_MODEL.md](messenger/ACCESS_MODEL.md) — Модель доступа
 - [ai-team/STAFF_ROLES.md](ai-team/STAFF_ROLES.md) — Штатное расписание ИИ-команды
 
 ### 🚀 Эволюция и развитие
@@ -77,7 +74,6 @@
 - [okk-consultant/TRAINING.md](okk-consultant/TRAINING.md) — Обучение Семёна по ОКК
 
 ### 📋 Запуск и операции
-- [messenger/RELEASE_RUNBOOK.md](messenger/RELEASE_RUNBOOK.md) — Runbook релиза мессенджера
 - [realtime-pipeline/AS_IS_PIPELINE.md](realtime-pipeline/AS_IS_PIPELINE.md) — Текущее состояние pipeline
 
 ---
@@ -93,7 +89,6 @@
 ## 🟡 В активной разработке
 
 - **Юридические ИИ** — 4 спринта (Дарья, Лев, Борис, Григорий)
-- **Корпоративный мессенджер** — 92% готов, финализация
 - **Voice of Customer KB** — план + документация
 - **Real-time pipeline** — перевод на event-driven архитектуру
 
@@ -109,7 +104,6 @@
 |-----------|---------|---|
 | Консультант ОКК | 21 раздел | ✅ 100% |
 | Legal-агенты | 9 этапов | 🟡 ~70% |
-| Мессенджер | 7 секций | 🟡 ~95% |
 | Lead Catcher | 4 части | ✅ 100% |
 | Real-time pipeline | 22 этапа | 🟡 ~85% |
 | AI-команда | 6 ролей | ✅ 100% |
@@ -140,7 +134,6 @@
 
 - **Начать с ОКК?** → [okk-consultant/](okk-consultant/)
 - **Работать с Legal?** → [legal-ai/](legal-ai/)
-- **Развивать Мессенджер?** → [messenger/](messenger/)
 - **Понять real-time?** → [realtime-pipeline/](realtime-pipeline/)
 - **Изучить роли?** → [ai-team/STAFF_ROLES.md](ai-team/STAFF_ROLES.md)
 

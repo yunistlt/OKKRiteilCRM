@@ -92,7 +92,6 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
     // ── Связь ─────────────────────────────────────────────────────────────
     { key: 'lead-catcher', title: 'Ловец лидов', section: 'Связь', path: '/okk/lead-catcher', route: '/okk/lead-catcher' },
     { key: 'lead-catcher-analytics', title: 'Ловец лидов → аналитика', section: 'Связь', path: '/lead-catcher/admin/analytics', route: '/lead-catcher/admin/analytics' },
-    { key: 'messenger', title: 'Мессенджер', section: 'Связь', path: '/messenger', route: '/messenger' },
 
     // ── Юридический отдел ─────────────────────────────────────────────────
     { key: 'order-new', title: 'Новый заказ', section: 'ОКК', path: '/orders/new', route: '/orders/new' },

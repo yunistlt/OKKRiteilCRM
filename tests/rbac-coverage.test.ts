@@ -45,7 +45,6 @@ describe('rbac: дрейф страница ↔ API', () => {
     ['/okk', '/api/okk'],
     ['/okk/lead-catcher', '/api/lead-catcher'],
     ['/legal', '/api/legal'],
-    ['/messenger', '/api/messenger'],
     ['/salary/my', '/api/salary/my'],
     ['/salary', '/api/salary'],
     ['/payments', '/api/payments'],
