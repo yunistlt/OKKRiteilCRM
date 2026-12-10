@@ -385,6 +385,9 @@ export async function loadNow(params: {
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
         };
         // Недозвон: звонок без ответа; в режиме проверки — имитация.
+        // Развитие: итог и следующий шаг по клиенту ставит РОП вечером по
+        // расшифровке (решение владельца) — от менеджера нужен разговор.
+        if (block === 'development') { parts.note = true; parts.step = true; }
         const noAns = countNoAnswers(
             [...(unanswered.get(p.orderId) ?? []), ...evBy('no_answer', p.orderId).map((e) => String(e.created_at))],
             s,

@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import OrderDetailsModal from '@/components/OrderDetailsModal';
+import ClientCard from '@/app/components/ClientCard';
 import { setNowLock } from '@/lib/sales-rop/now-lock';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { Suspense } from 'react';
@@ -269,7 +270,14 @@ function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean
                     </button>
                 </div>
             )}
-            <div ref={frameRef} data-now-order-frame className="relative" style={{ height }}>
+            <div ref={frameRef} data-now-order-frame className="relative overflow-auto" style={{ height }}>
+                {/* Развитие — разговор с клиентом, а не работа по заказу: открываем
+                    карточку клиента. Задача привязана к его последнему заказу, а это
+                    бывает и отменённый — отменённые в «Мой день» не попадают
+                    (владелец 10.12.2026). */}
+                {card.block === 'development' && card.clientCardId ? (
+                    <ClientCard key={card.clientCardId} clientId={String(card.clientCardId)} />
+                ) : (
                 <OrderDetailsModal
                     key={card.orderId}
                     orderId={card.orderId}
@@ -277,6 +285,7 @@ function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean
                     frameSelector="[data-now-order-frame]"
                     onClose={onRefresh}
                 />
+                )}
             </div>
         </div>
     );
