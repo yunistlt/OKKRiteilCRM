@@ -25,6 +25,7 @@ import {
     moscowMinutes,
     orderQueue,
     parseClock,
+    pickOverdueTenders,
     pickCurrent,
     waitingAfterNoAnswer,
     whyHere,
@@ -112,6 +113,7 @@ async function loadNowSettings(): Promise<{ s: NowSettings; blocks: Record<strin
             clientTo: num('now_client_to', DEFAULT_NOW_SETTINGS.clientTo),
             noAnswerReturnMinutes: num('now_no_answer_return_minutes', DEFAULT_NOW_SETTINGS.noAnswerReturnMinutes),
             noAnswerLimit: num('now_no_answer_limit', DEFAULT_NOW_SETTINGS.noAnswerLimit),
+            overdueTendersPerDay: num('now_overdue_tenders_per_day', DEFAULT_NOW_SETTINGS.overdueTendersPerDay),
         },
     };
 }
@@ -193,15 +195,18 @@ export async function loadNow(params: {
         ]);
 
     // Просроченные — только живая работа менеджера. Заказы не для менеджера
-    // (отгружен, производство, отмена) с забытой датой и просроченные тендеры
-    // (у Гордеевой 260 с июня — вопрос владельцу) в выборку дальше не идут:
-    // иначе каждый пересчёт тащил бы по ним историю и звонки.
+    // (отгружен, производство, отмена) с забытой датой в выборку дальше не идут:
+    // иначе каждый пересчёт тащил бы по ним историю и звонки. Просроченные
+    // тендеры — порцией в день, самые старые первыми.
+    const overdueTenders: any[] = [];
     const datedRows = ((dated ?? []) as any[]).filter((o) => {
         const contact = String(o.contact_date ?? '').slice(0, 10);
         if (contact === date) return true;
         const b = blockFor({ statusCode: o.status, map: blocks });
-        return b !== 'off' && b !== 'tender';
+        if (b === 'tender') { overdueTenders.push(o); return false; }
+        return b !== 'off';
     });
+    datedRows.push(...pickOverdueTenders(overdueTenders, s.overdueTendersPerDay));
 
     // Задачи в карточках — только по заказам этого менеджера.
     const dueByNumber = new Map<string, string[]>();

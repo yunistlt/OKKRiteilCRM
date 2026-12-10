@@ -52,9 +52,9 @@ export const DEFAULT_STATUS_BLOCKS: Record<string, NowBlock> = {
     tender: 'tender',
     'ozhidanie-vykhoda-tendera': 'tender',
     'dubl-na-tender': 'tender',
-    'tender-s-dubliruyuschimi-zayavkami': 'tender',
-    'gos-tender': 'tender',
     'tender-razmeshen': 'tender',
+    // «Отмена: Дубль на тендер» (tender-s-dubliruyuschimi-zayavkami) — это
+    // отмена, а не тендер: в план не идёт.
 };
 
 const LONG_PLAY = new Set(['development', 'reactivation', 'client_touch']);
@@ -80,6 +80,8 @@ export type NowSettings = {
     noAnswerReturnMinutes: number;
     /** Сколько недозвонов закрывают заказ на сегодня. */
     noAnswerLimit: number;
+    /** Сколько просроченных тендеров добавлять в день: долг раскладывается на несколько дней. */
+    overdueTendersPerDay: number;
 };
 
 export const DEFAULT_NOW_SETTINGS: NowSettings = {
@@ -88,6 +90,7 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
     clientTo: 18,
     noAnswerReturnMinutes: 120,
     noAnswerLimit: 2,
+    overdueTendersPerDay: 20,
 };
 
 /** Минуты от полуночи по московским часам. */
@@ -276,3 +279,15 @@ export const NOW_DONE_RULE =
     'Заказ отработан, когда есть разговор с клиентом, итог записан в заказ и стоит следующий шаг: '
     + 'дата следующего контакта, смена статуса или отказ с причиной. '
     + 'Два недозвона за день тоже закрывают заказ.';
+
+/**
+ * Просроченные тендеры — долгом по частям (владелец 10.12.2026): у Гордеевой
+ * их 260 с июня, и все разом в один день превратили бы план в список на
+ * неделю. Берём самые старые; отработанные (дата сдвинута вперёд) уходят,
+ * на их место завтра встают следующие.
+ */
+export function pickOverdueTenders<T extends { contact_date?: string | null; totalsumm?: number | null }>(rows: T[], perDay: number): T[] {
+    return [...rows]
+        .sort((a, b) => String(a.contact_date ?? '').localeCompare(String(b.contact_date ?? '')) || Number(b.totalsumm ?? 0) - Number(a.totalsumm ?? 0))
+        .slice(0, Math.max(0, perDay));
+}

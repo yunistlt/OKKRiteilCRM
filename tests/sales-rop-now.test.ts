@@ -4,6 +4,7 @@ import {
     blockFor,
     clientClock,
     countNoAnswers,
+    pickOverdueTenders,
     isDone,
     orderQueue,
     pickCurrent,
@@ -163,5 +164,16 @@ describe('недозвон по звонкам без ответа', () => {
     });
     it('второй — только после возврата заказа', () => {
         expect(countNoAnswers([at('10:00').toISOString(), at('12:05').toISOString()], S).count).toBe(2);
+    });
+});
+
+describe('просроченные тендеры — порцией', () => {
+    it('самые старые первыми, не больше порции', () => {
+        const rows = [
+            { n: 'c', contact_date: '2026-09-01', totalsumm: 1 },
+            { n: 'a', contact_date: '2026-06-22', totalsumm: 1 },
+            { n: 'b', contact_date: '2026-06-22', totalsumm: 5 },
+        ];
+        expect(pickOverdueTenders(rows, 2).map((r) => r.n)).toEqual(['b', 'a']);
     });
 });
