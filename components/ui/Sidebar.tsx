@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { useOrdersLocked } from '@/components/sales-rop/useWorkMode';
 import { canAccessPathWithRules } from '@/lib/rbac';
 import { ROLE_LABELS } from '@/lib/access-control';
 import { useAuth } from '@/components/auth/AuthProvider';
@@ -16,6 +17,7 @@ export default function Sidebar() {
     const pathname = usePathname();
     const searchParams = useSearchParams();
     const { user, permissionRules } = useAuth();
+    const ordersLocked = useOrdersLocked(String(user?.role ?? '') === 'manager', pathname);
     /**
      * Свёрнуто ли меню — личная настройка человека, а не состояние страницы:
      * она переживает обновление и переезжает за ним на другой компьютер
@@ -215,6 +217,30 @@ export default function Sidebar() {
                                     const pending = pendingHref === item.href;
                                     // Пока идёт переход — подсветка сразу переезжает на нажатый пункт
                                     const active = pendingHref ? pending : isActive(item.href);
+                                    // «Работа по Моему дню»: «Заказы» закрыты, пока день не отработан.
+                                    if (item.href === '/orders' && ordersLocked) {
+                                        return (
+                                            <div
+                                                key={iIdx}
+                                                aria-disabled="true"
+                                                title="Активизируется после завершения работы по Моему дню"
+                                                className="group relative flex cursor-not-allowed items-center gap-3 px-4 py-3 text-sm font-bold text-gray-600"
+                                            >
+                                                <span className="relative text-xl opacity-30 grayscale">{item.icon}</span>
+                                                {(!isCollapsed || isMobileOpen) && (
+                                                    <span className="min-w-0">
+                                                        <span className="block truncate">{item.name}</span>
+                                                        <span className="mt-0.5 block text-[10px] font-semibold leading-tight text-gray-400">Активизируется после завершения работы по Моему дню</span>
+                                                    </span>
+                                                )}
+                                                {isCollapsed && !isMobileOpen && (
+                                                    <div className="absolute left-full ml-4 px-2 py-1 bg-gray-800 text-white text-[10px] opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50">
+                                                        {item.name}: активизируется после завершения работы по Моему дню
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    }
                                     return (
                                         <Link
                                             key={iIdx}
