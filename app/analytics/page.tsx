@@ -2,7 +2,7 @@
 
 import { Suspense } from 'react';
 import Link from 'next/link';
-import MyDayClient from './MyDayClient';
+import NowScreen from '@/components/sales-rop/NowScreen';
 import TeamDayClient from './TeamDayClient';
 import { useAuth } from '@/components/auth/AuthProvider';
 
@@ -22,7 +22,9 @@ function HubContent() {
 
             {/* Рабочий стол менеджера: очередь действий, план и показатели.
                 Отчёты остаются ниже — они нужны реже, чем следующее действие. */}
-            {isLeader ? <TeamDayClient /> : <MyDayClient />}
+            {/* Менеджер работает по новому правилу (владелец 10.12.2026): план дня,
+                затем одна карточка заказа и «Дальше» после действий. */}
+            {isLeader ? <TeamDayClient /> : <NowScreen />}
 
             {showReports && (
             <h2 className="mb-4 mt-10 text-lg font-black uppercase tracking-tight text-gray-900">Отчёты</h2>

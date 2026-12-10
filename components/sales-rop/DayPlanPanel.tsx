@@ -75,7 +75,7 @@ export default function DayPlanPanel({
         setError(null);
         try {
             // Проверка дня менеджера руководителем: план — того менеджера.
-            const as = window.location.pathname.startsWith('/analytics/now')
+            const as = (window.location.pathname === '/analytics' || window.location.pathname.startsWith('/analytics/now'))
                 ? new URLSearchParams(window.location.search).get('as')
                 : null;
             const response = await fetch(`/api/sales-rop/my-plan${as ? `?as=${encodeURIComponent(as)}` : ''}`);

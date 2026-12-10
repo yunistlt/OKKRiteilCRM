@@ -10,6 +10,7 @@ import MorningPlanModal from '@/components/sales-rop/MorningPlanModal';
 import { useMorningPlan } from '@/components/sales-rop/useMorningPlan';
 import { useColumnWidth } from '@/components/consultant/useColumnWidth';
 import { useDayPlan } from '@/components/sales-rop/DayPlanContext';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 /**
  * Экраны без правой колонки.
@@ -22,10 +23,12 @@ import { useDayPlan } from '@/components/sales-rop/DayPlanContext';
  * чат Семёна — инструменты менеджера, на этом экране они отнимали треть ширины
  * у схемы постов и карт разбора (решение владельца 13.10.2026).
  */
-function hideConsultantPath(pathname: string): boolean {
-    // «Что делать сейчас» — работа в карточке заказа: план дня и Семён справа
-    // нужны, как на любом рабочем экране (владелец 10.12.2026).
+function hideConsultantPath(pathname: string, role?: string | null): boolean {
+    // «Мой день» менеджера теперь — работа в карточке заказа: план дня и Семён
+    // справа нужны, как на любом рабочем экране (владелец 10.12.2026). У
+    // руководителя «Мой день» — день отдела, там колонка по-прежнему не нужна.
     if (pathname.startsWith('/analytics/now')) return false;
+    if (pathname === '/analytics' && role === 'manager') return false;
     return (
         pathname === '/login' ||
         pathname.startsWith('/analytics') ||
@@ -38,10 +41,12 @@ function GlobalConsultantShellContent({ children }: { children: React.ReactNode 
     const { selectedOrder } = useConsultantSelection();
     const { open: planOpen, setOpen: setPlanOpen } = useDayPlan();
     // Утреннее окно: первый вход за день начинается с чтения плана.
-    const { morningPlan, markRead } = useMorningPlan(hideConsultantPath(pathname));
+    const { user } = useAuth();
+    const role = user?.role ? String(user.role) : null;
+    const { morningPlan, markRead } = useMorningPlan(hideConsultantPath(pathname, role));
     // Ширину правой колонки человек тянет сам и она запоминается.
     const { width, startResize } = useColumnWidth();
-    const hideConsultant = hideConsultantPath(pathname);
+    const hideConsultant = hideConsultantPath(pathname, role);
     // Разговор с Семёном ужимает план дня в плашку: в узкой колонке чат и план
     // не помещаются оба (просьба ОП 02.11.2026). Развернул план руками —
     // оставляем развёрнутым, пока сам не свернёт обратно.
