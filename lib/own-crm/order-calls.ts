@@ -72,10 +72,22 @@ export async function loadOrderCalls(params: { orderNumber: string; orderRowId: 
     const usedTelphinIds = new Set<string>();
 
     // 1. Наша привязка — главный источник. Единственный живой с 09.10.2026.
-    const { data: matched } = await supabase
-        .from('call_order_matches')
-        .select('telphin_call_id')
-        .eq('retailcrm_order_id', params.orderRowId);
+    // 2. Хвост: звонки до отвязки, про которые знает только выгрузка RetailCRM.
+    //    Чтение архива осознанное — у старых заказов это единственный способ
+    //    увидеть разговор. Новых строк здесь не появляется.
+    // Обе выборки независимы — берём разом: карточка заказа ждёт их при каждом
+    // открытии (замер 10.12.2026: цепочка запросов по очереди давала ~1 с).
+    const [{ data: matched }, { data: crmCalls }] = await Promise.all([
+        supabase
+            .from('call_order_matches')
+            .select('telphin_call_id')
+            .eq('retailcrm_order_id', params.orderRowId),
+        supabase
+            .from('retailcrm_calls')
+            .select('rc_call_id, external_id, call_date, call_type, duration_sec, ext_code')
+            .eq('order_number', params.orderNumber)
+            .order('call_date', { ascending: false }),
+    ]);
 
     const ourIds = Array.from(
         new Set(((matched ?? []) as any[]).map((m) => m.telphin_call_id).filter(Boolean).map(String)),
@@ -89,15 +101,6 @@ export async function loadOrderCalls(params: { orderNumber: string; orderRowId: 
             calls.push(toCall(row, 'match'));
         }
     }
-
-    // 2. Хвост: звонки до отвязки, про которые знает только выгрузка RetailCRM.
-    //    Чтение архива осознанное — у старых заказов это единственный способ
-    //    увидеть разговор. Новых строк здесь не появляется.
-    const { data: crmCalls } = await supabase
-        .from('retailcrm_calls')
-        .select('rc_call_id, external_id, call_date, call_type, duration_sec, ext_code')
-        .eq('order_number', params.orderNumber)
-        .order('call_date', { ascending: false });
 
     const externalIds = ((crmCalls ?? []) as any[]).map((c) => c.external_id).filter(Boolean);
 
