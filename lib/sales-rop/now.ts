@@ -143,6 +143,8 @@ export async function loadNow(params: {
     preview: boolean;
     now?: Date;
     actor?: string | null;
+    /** Только посмотреть: взятый заказ не запоминать (проверка «день отработан»). */
+    peek?: boolean;
 }): Promise<NowDay> {
     const now = params.now ?? new Date();
     const date = moscowDate(now);
@@ -470,7 +472,7 @@ export async function loadNow(params: {
     }
 
     // Взятый заказ запоминаем: карточка не должна прыгать при обновлении.
-    if (current && takenKey !== current.key) {
+    if (!params.peek && current && takenKey !== current.key) {
         await supabase.from('sales_rop_now_event').insert({
             manager_id: params.managerId,
             plan_date: date,
@@ -536,4 +538,14 @@ export async function resetPreview(managerId: number, now = new Date()) {
         .eq('plan_date', moscowDate(now))
         .eq('preview', true);
     if (error) throw new Error(error.message);
+}
+
+/**
+ * Все задачи дня отработаны? В «Работе по Моему дню» до этого раздел «Заказы»
+ * закрыт (владелец 10.12.2026). Заказ, ждущий возврата после недозвона, —
+ * не отработан.
+ */
+export async function isDayDone(managerId: number, now = new Date()): Promise<boolean> {
+    const day = await loadNow({ managerId, preview: false, now, peek: true });
+    return day.planRead && day.queue.length === 0;
 }

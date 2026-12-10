@@ -92,6 +92,25 @@ export async function saveCallTransferTargets(items: { managerId: number; accept
     }
 }
 
+/** Формат работы менеджера: «по Моему дню» или «по Списку заказов» (владелец 10.12.2026). */
+export async function saveWorkModes(items: { managerId: number; mode: string }[]) {
+    try {
+        for (const { managerId, mode } of items) {
+            const value = mode === 'my_day' ? 'my_day' : 'orders_list';
+            const { error } = await supabase.from('managers').update({ work_mode: value }).eq('id', managerId);
+            if (error) {
+                const missing = error.code === '42703' || (error.message || '').includes('work_mode');
+                if (missing) return { success: false, errorType: 'COLUMN_MISSING' as const };
+                throw error;
+            }
+        }
+        revalidatePath('/settings/managers');
+        return { success: true };
+    } catch (e: any) {
+        return { success: false, error: e.message };
+    }
+}
+
 /**
  * Кто работает в нашей CRM.
  *

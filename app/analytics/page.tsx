@@ -3,6 +3,8 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import NowScreen from '@/components/sales-rop/NowScreen';
+import MyDayClient from './MyDayClient';
+import { useWorkMode } from '@/components/sales-rop/useWorkMode';
 import TeamDayClient from './TeamDayClient';
 import { useAuth } from '@/components/auth/AuthProvider';
 
@@ -14,6 +16,8 @@ function HubContent() {
     // Руководитель смотрит день отдела: задачи, план/факт и фокус каждого
     // менеджера (владелец 08.12.2026). Своей очереди у него нет.
     const isLeader = ['admin', 'rop'].includes(String(user?.role ?? ''));
+    // Формат работы менеджера — пофамильно, в «Настройки → Менеджеры».
+    const workMode = useWorkMode(!isLeader);
 
     return (
         <div className="w-full px-4 py-4 md:px-6">
@@ -22,9 +26,10 @@ function HubContent() {
 
             {/* Рабочий стол менеджера: очередь действий, план и показатели.
                 Отчёты остаются ниже — они нужны реже, чем следующее действие. */}
-            {/* Менеджер работает по новому правилу (владелец 10.12.2026): план дня,
-                затем одна карточка заказа и «Дальше» после действий. */}
-            {isLeader ? <TeamDayClient /> : <NowScreen />}
+            {/* «Работа по Моему дню» — план дня, затем одна карточка заказа и
+                «Дальше» после действий; «по Списку заказов» — как было
+                (владелец 10.12.2026). */}
+            {isLeader ? <TeamDayClient /> : workMode === null ? null : workMode === 'my_day' ? <NowScreen /> : <MyDayClient />}
 
             {showReports && (
             <h2 className="mb-4 mt-10 text-lg font-black uppercase tracking-tight text-gray-900">Отчёты</h2>

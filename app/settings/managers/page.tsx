@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { saveManagerSettings, getSalaryRoster, saveSalaryRoster, saveManagerExtensions, saveCallTransferTargets, saveOwnCrmManagers, previewOwnCrmTakeover, previewStaffTakeover, runStaffTakeover } from './actions';
+import { saveManagerSettings, getSalaryRoster, saveSalaryRoster, saveManagerExtensions, saveCallTransferTargets, saveWorkModes, saveOwnCrmManagers, previewOwnCrmTakeover, previewStaffTakeover, runStaffTakeover } from './actions';
 import Link from 'next/link';
+import { WORK_MODES } from '@/lib/sales-rop/work-mode';
 
 type RosterInfo = { inSalary: boolean; candidates: { code: string; name: string }[]; resolvedName: string | null; needsChoice: boolean };
 
@@ -16,6 +17,8 @@ export default function ManagerSettingsPage() {
     const [origExtensions, setOrigExtensions] = useState<Record<number, string>>({}); // исходные значения для диффа
     const [transferIds, setTransferIds] = useState<Set<number>>(new Set()); // на кого можно переводить входящий звонок
     const [origTransferIds, setOrigTransferIds] = useState<Set<number>>(new Set());
+    const [workModes, setWorkModes] = useState<Record<number, string>>({}); // формат работы менеджера
+    const [origWorkModes, setOrigWorkModes] = useState<Record<number, string>>({});
     const [ownCrmIds, setOwnCrmIds] = useState<Set<number>>(new Set()); // кто работает в нашей CRM
     const [origOwnCrmIds, setOrigOwnCrmIds] = useState<Set<number>>(new Set());
     const [loading, setLoading] = useState(true);
@@ -53,6 +56,12 @@ export default function ManagerSettingsPage() {
                 const transfer = new Set<number>((mData || []).filter((m: any) => m.accepts_call_transfer).map((m: any) => Number(m.id)));
                 setTransferIds(transfer);
                 setOrigTransferIds(new Set(transfer));
+
+                // Формат работы: «по Моему дню» или «по Списку заказов»
+                const modes: Record<number, string> = {};
+                for (const m of (mData || [])) modes[m.id] = m.work_mode === 'my_day' ? 'my_day' : 'orders_list';
+                setWorkModes(modes);
+                setOrigWorkModes(modes);
 
                 // Кто переведён на нашу базу
                 const own = new Set<number>((mData || []).filter((m: any) => m.own_crm).map((m: any) => Number(m.id)));
@@ -200,6 +209,22 @@ export default function ManagerSettingsPage() {
                 }
             }
 
+            // Формат работы — сохраняем только изменившихся
+            const modeChanged = managers
+                .map((m: any) => Number(m.id))
+                .filter((id) => (workModes[id] ?? 'orders_list') !== (origWorkModes[id] ?? 'orders_list'))
+                .map((id) => ({ managerId: id, mode: workModes[id] }));
+            if (modeChanged.length > 0) {
+                const wRes = await saveWorkModes(modeChanged);
+                if (wRes.success) {
+                    setOrigWorkModes({ ...workModes });
+                } else if (wRes.errorType === 'COLUMN_MISSING') {
+                    alert('Поле «Формат работы» не создано в БД. Примените миграцию 20261210_managers_work_mode.sql');
+                } else {
+                    alert('Ошибка сохранения формата работы: ' + (wRes.error || 'неизвестная'));
+                }
+            }
+
             // Наша CRM — сохраняем только изменившихся
             const ownChanged = managers
                 .map((m: any) => Number(m.id))
@@ -295,7 +320,7 @@ export default function ManagerSettingsPage() {
             <div className="flex flex-col gap-4 mb-6">
                 {/* Mobile-first text */}
                 <p className="text-sm text-gray-500 font-medium">
-                    «Контроль» — анализ нарушений. «В ЗП» — участие в расчёте зарплаты (роль приходит из групп RetailCRM; при нескольких ролях выберите нужную). «Доб. Телфин» — внутренний номер для перевода звонка AI-секретарём (пусто = не настроено, перевод на оператора). «Перевод звонка» — входящий звонок от клиента этого человека переводится сразу на его добавочный; выключено — звонок идёт в общую очередь отдела. «Наша CRM» — переезд менеджера: он работает только у нас, и его заказы RetailCRM тоже становятся нашими. По таким заказам данные из RetailCRM не принимаются и наружу не отправляются; новые заявки получают номер с буквой «А».
+                    «Контроль» — анализ нарушений. «В ЗП» — участие в расчёте зарплаты (роль приходит из групп RetailCRM; при нескольких ролях выберите нужную). «Доб. Телфин» — внутренний номер для перевода звонка AI-секретарём (пусто = не настроено, перевод на оператора). «Перевод звонка» — входящий звонок от клиента этого человека переводится сразу на его добавочный; выключено — звонок идёт в общую очередь отдела. «Формат работы» — «Работа по Списку заказов»: менеджер сам выбирает заказ, как было; «Работа по Моему дню»: «Мой день» показывает план дня, затем по одному заказу, следующий — кнопкой «Дальше» после действий. «Наша CRM» — переезд менеджера: он работает только у нас, и его заказы RetailCRM тоже становятся нашими. По таким заказам данные из RetailCRM не принимаются и наружу не отправляются; новые заявки получают номер с буквой «А».
                 </p>
                 <div className="flex flex-col gap-2 md:flex-row md:items-center">
                     <button
@@ -481,6 +506,16 @@ NOTIFY pgrst, 'reload config';`}
                                             <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${transferIds.has(m.id) ? 'translate-x-4' : 'translate-x-0'}`} />
                                         </div>
                                     </button>
+                                    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                                        <span className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Формат</span>
+                                        <select
+                                            value={workModes[m.id] ?? 'orders_list'}
+                                            onChange={(e) => setWorkModes((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                                            className="border border-gray-300 rounded px-1 py-0.5 text-[10px]"
+                                        >
+                                            {WORK_MODES.map((w) => <option key={w.code} value={w.code}>{w.name}</option>)}
+                                        </select>
+                                    </div>
                                     <button type="button" onClick={() => toggleOwnCrm(m.id)} title="Заказы ведутся в нашей базе" className="flex items-center gap-1">
                                         <span className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Наша CRM</span>
                                         <div className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${ownCrmIds.has(m.id) ? 'bg-gray-900' : 'bg-gray-200'}`}>
@@ -505,6 +540,7 @@ NOTIFY pgrst, 'reload config';`}
                                     <th className="p-4 md:p-6">В ЗП / Роль</th>
                                     <th className="p-4 md:p-6">Доб. Телфин</th>
                                     <th className="p-4 md:p-6">Перевод звонка</th>
+                                    <th className="p-4 md:p-6">Формат работы</th>
                                     <th className="p-4 md:p-6">Наша CRM</th>
                                 </tr>
                             </thead>
@@ -588,6 +624,15 @@ NOTIFY pgrst, 'reload config';`}
                                                     <div className={`w-3 h-3 md:w-4 md:h-4 bg-white rounded-full transition-all duration-300 ${transferIds.has(m.id) ? 'translate-x-5 md:translate-x-6' : 'translate-x-0'}`}></div>
                                                 </div>
                                             </button>
+                                        </td>
+                                        <td className="p-4 md:p-6" onClick={(e) => e.stopPropagation()}>
+                                            <select
+                                            value={workModes[m.id] ?? 'orders_list'}
+                                            onChange={(e) => setWorkModes((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                                            className="border border-gray-300 rounded-lg px-2 py-1 text-xs"
+                                        >
+                                            {WORK_MODES.map((w) => <option key={w.code} value={w.code}>{w.name}</option>)}
+                                        </select>
                                         </td>
                                         <td className="p-4 md:p-6" onClick={(e) => e.stopPropagation()}>
                                             <button type="button" onClick={() => toggleOwnCrm(m.id)} title="Заказы этого менеджера ведутся в нашей базе">
