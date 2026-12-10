@@ -69,6 +69,58 @@ export function searchWords(query: string): string[] {
         .slice(0, 6);
 }
 
+const CYR_TO_LAT: Record<string, string> = {
+    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y',
+    к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f',
+    х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+
+/** «рангер» → «ranger»: в ЦУ модели записаны латиницей, менеджер пишет по-русски. */
+export function transliterate(word: string): string {
+    return word.replace(/[а-яё]/g, (ch) => CYR_TO_LAT[ch] ?? ch);
+}
+
+/**
+ * Условие «название подходит под запрос» для SQL ЦУ.
+ *
+ * Две ловушки, на которых Семён не нашёл «Рангер 8» (10.12.2026):
+ * - модели в ЦУ латиницей («RANGER 8.1»), а спрашивают кириллицей — каждое
+ *   слово ищем и как есть, и транслитом;
+ * - номер модели короткий («8») и раньше выбрасывался как слишком короткое
+ *   слово — тогда «Рангер 8» находил RANGER 9.1 и 12. Число ищем целиком и
+ *   вплотную к слову перед ним: «ranger 8» берёт «Ranger8.1», но не «Ranger 18».
+ */
+export function nameMatchSql(column: string, query: string): { sql: string; params: string[] } | null {
+    const tokens = (query.toLowerCase().replace(/[%_\\]/g, ' ').match(/[a-zа-яё]+|\d+(?:[.,]\d+)?/g) ?? []).slice(0, 8);
+    const clauses: string[] = [];
+    const params: string[] = [];
+    const col = `LOWER(${column})`;
+    tokens.forEach((token, i) => {
+        const isNumber = /^\d/.test(token);
+        const next = tokens[i + 1];
+        if (!isNumber) {
+            if (next && /^\d/.test(next)) return; // слово уйдёт в пару «слово+номер»
+            if (token.length < 2) return;
+            const variants = Array.from(new Set([token, transliterate(token)]));
+            clauses.push('(' + variants.map(() => `${col} LIKE ?`).join(' OR ') + ')');
+            params.push(...variants.map((v) => `%${v}%`));
+            return;
+        }
+        const num = token.replace(/[.,]/g, '[.,]');
+        const tail = '([^0-9]|$)';
+        const prev = tokens[i - 1];
+        if (prev && !/^\d/.test(prev)) {
+            const variants = Array.from(new Set([prev, transliterate(prev)]));
+            clauses.push('(' + variants.map(() => `${col} REGEXP ?`).join(' OR ') + ')');
+            params.push(...variants.map((v) => `${v}[- ]?${num}${tail}`));
+        } else {
+            clauses.push(`${col} REGEXP ?`);
+            params.push(`(^|[^0-9.,])${num}${tail}`);
+        }
+    });
+    return clauses.length ? { sql: clauses.join(' AND '), params } : null;
+}
+
 export type TsehPart = {
     id: number;
     name: string;
@@ -91,13 +143,12 @@ function priceNoteFor(purchasePrice: number, markup: number | null): string | nu
 }
 
 export async function searchTsehParts(query: string, limit = 20): Promise<PartsSearch> {
-    const words = searchWords(query);
-    if (!words.length) return { available: true, items: [], markupPercent: null, note: 'Введите хотя бы два символа' };
+    const match = nameMatchSql('d.NameDetail', query);
+    if (!match) return { available: true, items: [], markupPercent: null, note: 'Введите хотя бы два символа' };
     if (!externalDbConfigured('tseh')) {
         return { available: false, reason: 'База ЦехУспеха не подключена' };
     }
 
-    const where = words.map(() => 'LOWER(d.NameDetail) LIKE ?').join(' AND ');
     const rows = await queryExternal<any>(
         'tseh',
         `SELECT d.ID, d.NameDetail, d.LastPurchasePrice, u.NameUnit, c.NameCategory
@@ -106,10 +157,10 @@ export async function searchTsehParts(query: string, limit = 20): Promise<PartsS
            LEFT JOIN categories c ON c.ID = d.IDCategory
           WHERE (d.IsArch IS NULL OR d.IsArch = 0)
             AND d.NameDetail NOT LIKE 'НЕ ИСПОЛЬЗ%'
-            AND ${where}
+            AND ${match.sql}
           ORDER BY (d.LastPurchasePrice > 0) DESC, d.NameDetail
           LIMIT ${Math.max(1, Math.min(50, Math.floor(limit)))}`,
-        words.map((w) => `%${w}%`),
+        match.params,
     );
 
     const markup = await loadPartMarkup();
@@ -203,12 +254,11 @@ export async function findTsehOrderParts(args: {
     }
     const product = String(args.product ?? '').trim();
     if (product) {
-        const words = searchWords(product);
-        if (words.length) {
-            const nameMatch = words.map(() => `LOWER(${ORDER_ITEM_NAME}) LIKE ?`).join(' AND ');
+        const match = nameMatchSql(ORDER_ITEM_NAME, product);
+        if (match) {
             conditions.push(`EXISTS (SELECT 1 FROM itemsorders io ${ORDER_ITEM_JOINS}
-                WHERE io.IDOrder = o.ID AND ${nameMatch})`);
-            params.push(...words.map((w) => `%${w}%`));
+                WHERE io.IDOrder = o.ID AND ${match.sql})`);
+            params.push(...match.params);
         }
     }
     if (args.dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(args.dateFrom)) {
@@ -251,9 +301,8 @@ export async function findTsehOrderParts(args: {
     );
 
     const partWords = searchWords(String(args.part ?? ''));
-    const partFilter = partWords.length
-        ? ' AND ' + partWords.map(() => 'LOWER(d.NameDetail) LIKE ?').join(' AND ')
-        : '';
+    const partMatch = nameMatchSql('d.NameDetail', String(args.part ?? ''));
+    const partFilter = partMatch ? ` AND ${partMatch.sql}` : '';
     const parts = await queryExternal<any>(
         'tseh',
         `SELECT n.IDOrder, d.ID, d.NameDetail, SUM(n.Number) AS Qty, c.NameCategory
@@ -264,7 +313,7 @@ export async function findTsehOrderParts(args: {
           GROUP BY n.IDOrder, d.ID, d.NameDetail, c.NameCategory
           ORDER BY n.IDOrder, d.NameDetail
           LIMIT 400`,
-        [...ids, ...partWords.map((w) => `%${w}%`)],
+        [...ids, ...(partMatch?.params ?? [])],
     );
 
     const result: TsehOrderParts[] = orders.map((o) => {
@@ -294,7 +343,7 @@ export async function findTsehOrderParts(args: {
     return {
         available: true,
         orders: result,
-        note: partWords.length && result.every((o) => !o.parts.length)
+        note: partMatch && result.every((o) => !o.parts.length)
             ? `В составе найденных заказов нет позиций со словами «${partWords.join(' ')}». Возможно, в ЦУ позиция названа иначе.`
             : null,
     };

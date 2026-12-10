@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/utils/supabase', () => ({ supabase: {} }));
 
-import { parseMarkup, partSalePrice, searchWords } from '@/lib/tseh-parts';
+import { nameMatchSql, parseMarkup, partSalePrice, searchWords, transliterate } from '@/lib/tseh-parts';
 import { tsehItemIdOf, tsehItemXmlId } from '@/lib/tseh-item-ref';
 import { TSEH_TOOL_NAMES } from '@/lib/okk-consultant-tseh-tools';
 
@@ -34,6 +34,27 @@ describe('запчасти из ЦУ: поиск', () => {
     it('слова по отдельности, без подстановочных символов LIKE', () => {
         expect(searchWords('Тангенциальный  вентилятор 360')).toEqual(['тангенциальный', 'вентилятор', '360']);
         expect(searchWords('100% _x')).toEqual(['100']);
+    });
+});
+
+describe('запчасти из ЦУ: модель изделия', () => {
+    it('кириллица ищется и транслитом', () => {
+        expect(transliterate('рангер')).toBe('ranger');
+    });
+
+    it('«Рангер 8» — номер вплотную к модели, не теряется', () => {
+        const m = nameMatchSql('n', 'Рангер 8')!;
+        expect(m.sql).toBe('(LOWER(n) REGEXP ? OR LOWER(n) REGEXP ?)');
+        const re = new RegExp(m.params[1]);
+        expect(re.test('шкаф сушильный ranger 8.1 змк')).toBe(true);
+        expect(re.test('блок (ranger8.1-сз)')).toBe(true);
+        expect(re.test('шкаф сушильный ranger 9.1')).toBe(false);
+        expect(re.test('шкаф сушильный ranger 18')).toBe(false);
+    });
+
+    it('обычные слова — каждое через LIKE', () => {
+        const m = nameMatchSql('n', 'вентилятор')!;
+        expect(m.params).toEqual(['%вентилятор%', '%ventilyator%']);
     });
 });
 
