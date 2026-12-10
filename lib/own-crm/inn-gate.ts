@@ -106,3 +106,25 @@ export async function ensureInnTask(orderNumber: string): Promise<boolean> {
     }
     return true;
 }
+
+/**
+ * ЗАКОН владельца 10.12.2026: работаем только с юрлицами, ИНН хранится в
+ * карточке клиента. Заказ, кроме статуса «Новый», нельзя сохранить, пока в
+ * карточке клиента нет ИНН. ИНН из самого заказа здесь не считается: его
+ * хозяин — карточка. Отдельной задачи «заполнить карточку» не ставим:
+ * карточки заполняются по ходу обычной работы (владелец 10.12.2026).
+ */
+export const INN_SAVE_FREE_STATUSES = ['novyi-1'] as const;
+
+export const INN_CARD_MESSAGE =
+    'Сохранить нельзя: карточка клиента не заполнена — в ней нет ИНН. Мы работаем только с юрлицами. '
+    + 'Внесите ИНН в карточку клиента, после этого заказ сохранится. Без ИНН сохраняется только заказ в статусе «Новый».';
+
+/** ИНН из карточки клиента; null — карточки нет или ИНН не заполнен. */
+export async function cardInn(clientId: unknown): Promise<string | null> {
+    const id = String(clientId ?? '').trim();
+    if (!/^\d+$/.test(id)) return null;
+    const { data } = await supabase.from('clients').select('inn').eq('id', id).maybeSingle();
+    const inn = (data as any)?.inn ?? null;
+    return hasValidInn(inn) ? String(inn) : null;
+}

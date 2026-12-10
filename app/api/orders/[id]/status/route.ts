@@ -6,7 +6,7 @@ import { resolveOrderRef } from '@/lib/own-crm/order-ref';
 import { PRODUCTION_STATUS } from '@/lib/payments/production';
 import { queueOrderForProduction } from '@/lib/own-crm/tseh-outbox';
 import { productionFilesMissing } from '@/lib/own-crm/production-files-reminder';
-import { INN_GATE_MESSAGE, INN_PURCHASE_NOTE, INN_REQUIRED_STATUSES, ensureInnTask, orderInn } from '@/lib/own-crm/inn-gate';
+import { INN_GATE_MESSAGE, INN_PURCHASE_NOTE, INN_REQUIRED_STATUSES, ensureInnTask, orderInn, INN_CARD_MESSAGE } from '@/lib/own-crm/inn-gate';
 import { appendOrderNote, editOrder } from '@/lib/own-crm/edit-order';
 import { getResolvedConfig } from '@/lib/salary/config';
 import { writeOwnHistory } from '@/lib/own-crm/history-write';
@@ -226,7 +226,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         statusCode: body.status,
         ...historyActor(session.user),
     });
-    if (!result.ok) return NextResponse.json({ error: 'update_failed', details: result.reason }, { status: 409 });
+    if (!result.ok) {
+        // Карточка клиента без ИНН — объясняем тем же текстом, что и при сохранении.
+        if (result.reason === INN_CARD_MESSAGE) {
+            return NextResponse.json({ error: 'inn_required', message: result.reason }, { status: 409 });
+        }
+        return NextResponse.json({ error: 'update_failed', details: result.reason }, { status: 409 });
+    }
 
     await saveStatusReason(
         Number((order as any).id),
