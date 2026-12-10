@@ -41,7 +41,7 @@ export const TSEH_TOOLS = [
         function: {
             name: 'tseh_parts_search',
             description:
-                'Поиск запчасти в номенклатуре ЦехУспеха: точное название, остаток на складе завода и цена продажи (закупка ЦУ × наценка из настроек). '
+                'Поиск запчасти в номенклатуре ЦехУспеха: точное название и цена продажи (закупка ЦУ × наценка из настроек). Остатков склада нет — складские данные ЦУ сейчас неактуальны, о наличии не говори. '
                 + 'Это та же база, из которой менеджер добавляет запчасть в заказ кнопкой «Запчасти ЦУ». Цены нет — скажи почему (поле price_note).',
             parameters: {
                 type: 'object',
@@ -80,8 +80,6 @@ export async function executeTsehConsultantTool(name: string, args: any): Promis
                     id: item.id,
                     name: item.name,
                     unit: item.unit,
-                    stock: item.stock,
-                    reserve: item.reserve,
                     price: item.price,
                     price_note: item.priceNote,
                 })),

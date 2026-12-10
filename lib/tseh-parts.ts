@@ -15,7 +15,9 @@
  * Схема ЦУ (MySQL, проверено на боевой 10.12.2026):
  *   details            — номенклатура: детали своего изготовления и покупное.
  *                        IsArch=1 — архив; LastPurchasePrice — закупка.
- *   balancebase        — остаток: BWH на складе, BReserve в резерве (TypeItem=1).
+ *
+ * Остатки склада (balancebase) НЕ показываем: складские данные ЦУ сейчас
+ * неактуальны (владелец, 10.12.2026) — «на складе 83 шт.» соврало бы.
  *   itemsneedmaterialsinorder — что ушло в заказ: позиции номенклатуры на заказ
  *                        (вентилятор, ТЭН, кронштейн), TypeItem=1 — details.
  *   itemsorders        — изделия заказа; TypeItem=1 — products, 2 — sets
@@ -76,8 +78,6 @@ export type TsehPart = {
     /** Цена продажи с наценкой; null — подставить нельзя, см. `priceNote`. */
     price: number | null;
     priceNote: string | null;
-    stock: number;
-    reserve: number;
 };
 
 export type PartsSearch =
@@ -100,16 +100,14 @@ export async function searchTsehParts(query: string, limit = 20): Promise<PartsS
     const where = words.map(() => 'LOWER(d.NameDetail) LIKE ?').join(' AND ');
     const rows = await queryExternal<any>(
         'tseh',
-        `SELECT d.ID, d.NameDetail, d.LastPurchasePrice, u.NameUnit, c.NameCategory,
-                COALESCE(b.BWH, 0) AS Stock, COALESCE(b.BReserve, 0) AS Reserve
+        `SELECT d.ID, d.NameDetail, d.LastPurchasePrice, u.NameUnit, c.NameCategory
            FROM details d
            LEFT JOIN unitsofmeasure u ON u.ID = d.IDUnitOfMeasure
            LEFT JOIN categories c ON c.ID = d.IDCategory
-           LEFT JOIN balancebase b ON b.IDItem = d.ID AND b.TypeItem = 1
           WHERE (d.IsArch IS NULL OR d.IsArch = 0)
             AND d.NameDetail NOT LIKE 'НЕ ИСПОЛЬЗ%'
             AND ${where}
-          ORDER BY (COALESCE(b.BWH, 0) > 0) DESC, (d.LastPurchasePrice > 0) DESC, d.NameDetail
+          ORDER BY (d.LastPurchasePrice > 0) DESC, d.NameDetail
           LIMIT ${Math.max(1, Math.min(50, Math.floor(limit)))}`,
         words.map((w) => `%${w}%`),
     );
@@ -125,8 +123,6 @@ export async function searchTsehParts(query: string, limit = 20): Promise<PartsS
             purchasePrice,
             price: partSalePrice(purchasePrice, markup),
             priceNote: priceNoteFor(purchasePrice, markup),
-            stock: Number(row.Stock) || 0,
-            reserve: Number(row.Reserve) || 0,
         };
     });
 
@@ -163,7 +159,7 @@ export type TsehOrderParts = {
     inn: string | null;
     url: string;
     products: Array<{ name: string; quantity: number }>;
-    parts: Array<{ id: number; name: string; quantity: number; category: string | null; stock: number }>;
+    parts: Array<{ id: number; name: string; quantity: number; category: string | null }>;
 };
 
 /**
@@ -260,14 +256,12 @@ export async function findTsehOrderParts(args: {
         : '';
     const parts = await queryExternal<any>(
         'tseh',
-        `SELECT n.IDOrder, d.ID, d.NameDetail, SUM(n.Number) AS Qty, c.NameCategory,
-                COALESCE(b.BWH, 0) AS Stock
+        `SELECT n.IDOrder, d.ID, d.NameDetail, SUM(n.Number) AS Qty, c.NameCategory
            FROM itemsneedmaterialsinorder n
            JOIN details d ON d.ID = n.IDItem
            LEFT JOIN categories c ON c.ID = d.IDCategory
-           LEFT JOIN balancebase b ON b.IDItem = d.ID AND b.TypeItem = 1
           WHERE n.TypeItem = 1 AND n.IDOrder IN (${marks})${partFilter}
-          GROUP BY n.IDOrder, d.ID, d.NameDetail, c.NameCategory, b.BWH
+          GROUP BY n.IDOrder, d.ID, d.NameDetail, c.NameCategory
           ORDER BY n.IDOrder, d.NameDetail
           LIMIT 400`,
         [...ids, ...partWords.map((w) => `%${w}%`)],
@@ -293,7 +287,6 @@ export async function findTsehOrderParts(args: {
                     name: String(p.NameDetail ?? '').trim(),
                     quantity: Number(p.Qty) || 0,
                     category: p.NameCategory ? String(p.NameCategory) : null,
-                    stock: Number(p.Stock) || 0,
                 })),
         };
     });

@@ -519,8 +519,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
         /** Цена продажи: закупка ЦУ × наценка. null — подставить нельзя. */
         price: number | null;
         priceNote: string | null;
-        stock: number;
-        reserve: number;
     }>>([]);
     /** У какого найденного товара раскрыт список размеров. */
     const [openVariants, setOpenVariants] = useState<string | null>(null);
@@ -1723,11 +1721,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                                             <div className="text-gray-900">{part.name}</div>
                                             <div className="text-xs text-gray-500">
                                                 {part.price != null ? formatCurrency(part.price) : <span className="text-amber-800">{part.priceNote || 'Цены нет'}</span>}
-                                                {' · '}
-                                                {part.stock > 0
-                                                    ? `на складе ${part.stock.toLocaleString('ru-RU')} ${part.unit || 'шт.'}`
-                                                    : <span className="text-amber-800">на складе нет</span>}
-                                                {part.reserve > 0 && `, в резерве ${part.reserve.toLocaleString('ru-RU')}`}
                                                 {part.category && <span className="text-gray-400"> · {part.category}</span>}
                                             </div>
                                         </button>

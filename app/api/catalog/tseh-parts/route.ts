@@ -32,8 +32,6 @@ export async function GET(request: Request) {
                 category: item.category,
                 price: item.price,
                 priceNote: item.priceNote,
-                stock: item.stock,
-                reserve: item.reserve,
             })),
             markupPercent: found.markupPercent,
             note: found.note,
