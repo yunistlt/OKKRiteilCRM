@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import {
+    DEFAULT_NOW_SETTINGS as S,
+    blockFor,
+    clientClock,
+    isDone,
+    orderQueue,
+    pickCurrent,
+    type QueueItem,
+} from '@/lib/sales-rop/now-rules';
+import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+
+const at = (hhmm: string) => new Date(`2026-12-10T${hhmm}:00+03:00`);
+const open = clientClock(0, 11 * 60, S);
+
+function item(p: Partial<QueueItem> & { key: string }): QueueItem {
+    return {
+        kind: 'call',
+        block: 'work',
+        amount: 100,
+        parts: { action: false, note: false, step: false },
+        noAnswers: 0,
+        lastNoAnswerAt: null,
+        deferred: false,
+        clock: open,
+        ...p,
+    };
+}
+
+describe('блок по статусу', () => {
+    it('горячие — договор согласован, счёт на оплате, договор на согласовании', () => {
+        expect(blockFor({ statusCode: 'availability' })).toBe('hot');
+        expect(blockFor({ statusCode: 'prepayed' })).toBe('hot');
+        expect(blockFor({ statusCode: 'raschet' })).toBe('hot');
+    });
+    it('рекламация, производство, отменённые — не работа менеджера', () => {
+        expect(blockFor({ statusCode: 'reklamac' })).toBe('off');
+        expect(blockFor({ statusCode: 'otgruzen' })).toBe('off');
+        expect(blockFor({ statusCode: 'soglasovanie-otmeny' })).toBe('off');
+    });
+    it('развитие — по причине задачи, а не по статусу последнего заказа', () => {
+        expect(blockFor({ statusCode: 'otgruzen', reasonCode: 'development' })).toBe('development');
+    });
+});
+
+describe('порядок очереди', () => {
+    it('горячее раньше остального, внутри блока — дороже первым', () => {
+        const q = orderQueue([
+            item({ key: 'a', block: 'work', amount: 9_000_000 }),
+            item({ key: 'b', block: 'hot', amount: 100_000 }),
+            item({ key: 'c', block: 'hot', amount: 500_000 }),
+            item({ key: 'd', block: 'development', amount: 50_000_000 }),
+        ], at('10:00'), S);
+        expect(q.map((x) => x.key)).toEqual(['c', 'b', 'a', 'd']);
+    });
+
+    it('отложенные — после новых, тендеры — последними', () => {
+        const q = orderQueue([
+            item({ key: 't', block: 'tender', amount: 9e9 }),
+            item({ key: 'p', block: 'postponed' }),
+            item({ key: 'n', block: 'new' }),
+        ], at('10:00'), S);
+        expect(q.map((x) => x.key)).toEqual(['n', 'p', 't']);
+    });
+
+    it('до обеда звонки, после обеда документы; типовой счёт — сразу', () => {
+        const list = [
+            item({ key: 'call', block: 'hot' }),
+            item({ key: 'doc', kind: 'doc', block: 'hot' }),
+            item({ key: 'bill', kind: 'doc', block: 'work', urgentDoc: true }),
+        ];
+        expect(orderQueue(list, at('10:00'), S).map((x) => x.key)).toEqual(['bill', 'call', 'doc']);
+        expect(orderQueue(list, at('15:00'), S).map((x) => x.key)).toEqual(['bill', 'doc', 'call']);
+    });
+
+    it('клиенту, у которого ночь, не звоним — он ниже', () => {
+        const vladivostok = clientClock(7, 12 * 60, S); // у клиента 19:00
+        const q = orderQueue([
+            item({ key: 'far', block: 'hot', amount: 9e9, clock: vladivostok }),
+            item({ key: 'near', block: 'work' }),
+        ], at('12:00'), S);
+        expect(vladivostok.open).toBe(false);
+        expect(q.map((x) => x.key)).toEqual(['near', 'far']);
+    });
+
+    it('недозвон уводит заказ на два часа, «не могу сейчас» — в конец', () => {
+        const now = at('11:00');
+        const q = orderQueue([
+            item({ key: 'na', block: 'hot', noAnswers: 1, lastNoAnswerAt: at('10:30').toISOString() }),
+            item({ key: 'cant', block: 'hot', deferred: true }),
+            item({ key: 'ok', block: 'postponed' }),
+        ], now, S);
+        expect(q.map((x) => x.key)).toEqual(['ok', 'cant', 'na']);
+        // Через два часа после недозвона заказ вернулся на своё место.
+        const later = orderQueue([
+            item({ key: 'na', block: 'hot', noAnswers: 1, lastNoAnswerAt: at('10:30').toISOString() }),
+            item({ key: 'ok', block: 'postponed' }),
+        ], at('12:31'), S);
+        expect(later[0].key).toBe('na');
+    });
+});
+
+describe('отработка', () => {
+    it('нужны все три: разговор, итог, шаг', () => {
+        expect(isDone(item({ key: 'x', parts: { action: true, note: true, step: false } }), S)).toBe(false);
+        expect(isDone(item({ key: 'x', parts: { action: true, note: true, step: true } }), S)).toBe(true);
+    });
+    it('перенос даты без разговора не закрывает', () => {
+        expect(isDone(item({ key: 'x', parts: { action: false, note: false, step: true } }), S)).toBe(false);
+    });
+    it('два недозвона закрывают', () => {
+        expect(isDone(item({ key: 'x', noAnswers: 2 }), S)).toBe(true);
+    });
+    it('документ закрывается письмом', () => {
+        expect(isDone(item({ key: 'x', kind: 'doc', parts: { action: true, note: false, step: false } }), S)).toBe(true);
+    });
+});
+
+describe('текущий заказ не прыгает', () => {
+    it('взятый заказ остаётся, даже если появился дороже', () => {
+        const q = orderQueue([
+            item({ key: 'big', block: 'hot', amount: 9e9 }),
+            item({ key: 'mine', block: 'work' }),
+        ], at('10:00'), S);
+        expect(pickCurrent(q, 'mine', at('10:00'), S)?.key).toBe('mine');
+    });
+    it('после «не могу сейчас» берётся следующий', () => {
+        const q = orderQueue([
+            item({ key: 'mine', block: 'hot', deferred: true }),
+            item({ key: 'next', block: 'work' }),
+        ], at('10:00'), S);
+        expect(pickCurrent(q, 'mine', at('10:00'), S)?.key).toBe('next');
+    });
+    it('остались только недозвоны — брать нечего', () => {
+        const q = orderQueue([
+            item({ key: 'na', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }),
+        ], at('10:00'), S);
+        expect(pickCurrent(q, null, at('10:00'), S)).toBeNull();
+    });
+});
+
+describe('часовой пояс клиента', () => {
+    it('Новосибирск +4, Уфа +2', () => {
+        expect(moscowShift('+7 383 222-33-44')).toBe(4);
+        expect(moscowShift('+7 347 222-33-44')).toBe(2);
+    });
+    it('мобильный — по региону', () => {
+        expect(moscowShiftByRegion('Новосибирская область')).toBe(4);
+        expect(moscowShiftByRegion('Томская область')).toBe(4);
+        expect(moscowShiftByRegion('Омская область')).toBe(3);
+        expect(moscowShiftByRegion('Сахалинская область')).toBe(8);
+        expect(moscowShiftByRegion('Республика Саха (Якутия)')).toBe(6);
+        expect(moscowShiftByRegion('Нижегородская область')).toBe(0);
+        expect(moscowShiftByRegion(null)).toBeNull();
+    });
+});

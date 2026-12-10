@@ -1,0 +1,258 @@
+/**
+ * «Мой день → что делать сейчас»: правила без базы.
+ *
+ * Решения владельца 10.12.2026 (docs/sales-rop/MY-DAY-NOW-PLAN.md):
+ *
+ *   1. Порядок блоков: горячие → прочие заявки → новые → отложено → развитие →
+ *      тендеры (тендер — только если на сегодня стоит созвон).
+ *   2. Внутри блока — дороже первым.
+ *   3. Часовой пояс клиента: звонок показываем, только когда у клиента рабочее
+ *      время.
+ *   4. До обеда звонки, после — документы. Счёт на типовой товар без расчёта —
+ *      сразу.
+ *   5. Менеджер только продаёт: рекламации, производство, доставку не видит.
+ *
+ * Отработка = действие + итог записан + следующий шаг. Недозвон — заказ уходит
+ * на 2 часа, второй недозвон закрывает его.
+ *
+ * Здесь только чистые функции: их проверяют тесты, а база и экран берут
+ * решения отсюда.
+ */
+
+export type NowBlock = 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
+
+/** Блоки по порядку. «off» — не работа менеджера, в очередь не попадает. */
+export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['hot', 'work', 'new', 'postponed', 'development', 'tender'];
+
+export const BLOCK_TITLES: Record<NowBlock, string> = {
+    hot: 'Горячие — ближе всего к деньгам',
+    work: 'Заявки в работе',
+    new: 'Новые заявки',
+    postponed: 'Отложенные',
+    development: 'Развитие клиентов',
+    tender: 'Тендеры',
+    off: 'Не работа менеджера',
+};
+
+/**
+ * Статус → блок. Это значение по умолчанию: настоящий справочник лежит в
+ * настройке бота `now_status_blocks` (JSON «код статуса → блок») и правится
+ * без выкатки.
+ */
+export const DEFAULT_STATUS_BLOCKS: Record<string, NowBlock> = {
+    availability: 'hot', // Договор СОГЛАСОВАН
+    prepayed: 'hot', // Счёт на оплате
+    raschet: 'hot', // Договор на согласовании
+    'na-soglasovanii': 'work',
+    'v-proscete': 'work',
+    'ozidanie-tz': 'work',
+    'novyi-1': 'new',
+    'zapros-kontaktov': 'new',
+    otlozeno: 'postponed',
+    tender: 'tender',
+    'ozhidanie-vykhoda-tendera': 'tender',
+    'dubl-na-tender': 'tender',
+    'tender-s-dubliruyuschimi-zayavkami': 'tender',
+    'gos-tender': 'tender',
+    'tender-razmeshen': 'tender',
+};
+
+const LONG_PLAY = new Set(['development', 'reactivation', 'client_touch']);
+
+/** Блок задачи: работа вдолгую — по причине задачи, остальное — по живому статусу заказа. */
+export function blockFor(params: {
+    statusCode: string | null | undefined;
+    reasonCode?: string | null;
+    map?: Record<string, NowBlock>;
+}): NowBlock {
+    if (params.reasonCode && LONG_PLAY.has(params.reasonCode)) return 'development';
+    const map = params.map ?? DEFAULT_STATUS_BLOCKS;
+    return map[String(params.statusCode ?? '')] ?? 'off';
+}
+
+export type NowSettings = {
+    /** Граница «звонки / документы», часы:минуты по Москве. */
+    callsUntil: string;
+    /** Рабочее время клиента по его местным часам. */
+    clientFrom: number;
+    clientTo: number;
+    /** Через сколько минут заказ после недозвона возвращается. */
+    noAnswerReturnMinutes: number;
+    /** Сколько недозвонов закрывают заказ на сегодня. */
+    noAnswerLimit: number;
+};
+
+export const DEFAULT_NOW_SETTINGS: NowSettings = {
+    callsUntil: '13:00',
+    clientFrom: 9,
+    clientTo: 18,
+    noAnswerReturnMinutes: 120,
+    noAnswerLimit: 2,
+};
+
+/** Минуты от полуночи по московским часам. */
+export function moscowMinutes(now: Date): number {
+    const msk = new Date(now.getTime() + 3 * 3600e3);
+    return msk.getUTCHours() * 60 + msk.getUTCMinutes();
+}
+
+export function parseClock(value: string): number {
+    const [h, m] = String(value).split(':').map((x) => Number(x));
+    return (Number.isFinite(h) ? h : 13) * 60 + (Number.isFinite(m) ? m : 0);
+}
+
+export function formatClock(minutes: number): string {
+    const m = ((Math.round(minutes) % 1440) + 1440) % 1440;
+    return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+export type ClientClock = {
+    /** Смещение от Москвы, null — пояс не известен. */
+    shift: number | null;
+    /** Местное время клиента «ЧЧ:ММ» или null. */
+    local: string | null;
+    /** Можно ли звонить сейчас. Пояс не известен — считаем, что можно. */
+    open: boolean;
+    /** До конца рабочего дня клиента меньше двух часов — звонить раньше прочих. */
+    closesSoon: boolean;
+    /** Когда у клиента начнётся рабочий день, по Москве «ЧЧ:ММ». */
+    opensAtMoscow: string | null;
+};
+
+export function clientClock(shift: number | null, nowMoscowMinutes: number, s: NowSettings): ClientClock {
+    if (shift === null) {
+        return { shift: null, local: null, open: true, closesSoon: false, opensAtMoscow: null };
+    }
+    const local = nowMoscowMinutes + shift * 60;
+    const localInDay = ((local % 1440) + 1440) % 1440;
+    const from = s.clientFrom * 60;
+    const to = s.clientTo * 60;
+    const open = localInDay >= from && localInDay < to;
+    return {
+        shift,
+        local: formatClock(localInDay),
+        open,
+        closesSoon: open && to - localInDay <= 120,
+        opensAtMoscow: formatClock(from - shift * 60),
+    };
+}
+
+/** Три части отработки звонка. */
+export type DoneParts = {
+    /** Разговор по заказу сегодня (или письмо — для документа). */
+    action: boolean;
+    /** Итог записан в заказ. */
+    note: boolean;
+    /** Следующий шаг: дата в будущем, смена статуса или отказ. */
+    step: boolean;
+};
+
+export type ItemKind = 'call' | 'doc';
+
+export type QueueItem = {
+    key: string;
+    kind: ItemKind;
+    block: Exclude<NowBlock, 'off'>;
+    amount: number;
+    parts: DoneParts;
+    noAnswers: number;
+    /** Время последнего недозвона, ISO. */
+    lastNoAnswerAt: string | null;
+    /** «Не могу сейчас»: заказ уходит в конец очереди. */
+    deferred: boolean;
+    clock: ClientClock;
+    /** Документ, который нужно отправить сразу (типовой счёт без расчёта). */
+    urgentDoc?: boolean;
+};
+
+/** Отработан ли заказ. */
+export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers'>, s: NowSettings): boolean {
+    if (item.kind === 'doc') return item.parts.action;
+    if (item.noAnswers >= s.noAnswerLimit) return true;
+    return item.parts.action && item.parts.note && item.parts.step;
+}
+
+/** Ушёл ли заказ «подождать» после недозвона. */
+export function waitingAfterNoAnswer(
+    item: Pick<QueueItem, 'noAnswers' | 'lastNoAnswerAt'>,
+    now: Date,
+    s: NowSettings,
+): boolean {
+    if (!item.noAnswers || !item.lastNoAnswerAt) return false;
+    const back = new Date(item.lastNoAnswerAt).getTime() + s.noAnswerReturnMinutes * 60e3;
+    return back > now.getTime();
+}
+
+/**
+ * Очередь: в каком порядке брать заказы прямо сейчас.
+ *
+ * Ярусы сверху вниз:
+ *   0 — счёт на типовой товар (сразу, в любое время);
+ *   1 — основная работа текущей части дня (до обеда звонки, после — документы);
+ *   2 — вторая часть (после обеда звонки, до обеда документы);
+ *   3 — звонки, которым сейчас нельзя: у клиента нерабочее время;
+ *   4 — «не могу сейчас»;
+ *   5 — ждут возврата после недозвона.
+ * Внутри яруса — блок, потом «у клиента скоро конец дня», потом сумма.
+ */
+export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSettings): T[] {
+    const afterLunch = moscowMinutes(now) >= parseClock(s.callsUntil);
+    const tier = (x: T): number => {
+        if (waitingAfterNoAnswer(x, now, s)) return 5;
+        if (x.deferred) return 4;
+        if (x.kind === 'doc') {
+            if (x.urgentDoc) return 0;
+            return afterLunch ? 1 : 2;
+        }
+        if (!x.clock.open) return 3;
+        return afterLunch ? 2 : 1;
+    };
+    const blockRank = (x: T) => BLOCK_ORDER.indexOf(x.block);
+    return items
+        .filter((x) => !isDone(x, s))
+        .sort((a, b) =>
+            tier(a) - tier(b)
+            || blockRank(a) - blockRank(b)
+            || Number(b.clock.closesSoon) - Number(a.clock.closesSoon)
+            || b.amount - a.amount,
+        );
+}
+
+/**
+ * Какой заказ сейчас в работе.
+ *
+ * Взятый заказ не меняется, пока не отработан: иначе карточка прыгала бы при
+ * каждом обновлении, и человек бросал бы разговор на середине. Исключения —
+ * недозвон и «не могу сейчас»: их менеджер нажал сам.
+ */
+export function pickCurrent<T extends QueueItem>(ordered: T[], takenKey: string | null, now: Date, s: NowSettings): T | null {
+    if (takenKey) {
+        const taken = ordered.find((x) => x.key === takenKey);
+        if (taken && !taken.deferred && !waitingAfterNoAnswer(taken, now, s)) return taken;
+    }
+    const first = ordered[0] ?? null;
+    if (!first) return null;
+    // Всё, что осталось, — ждёт возврата после недозвона: брать нечего.
+    if (waitingAfterNoAnswer(first, now, s)) return null;
+    return first;
+}
+
+/** Причина, почему заказ стоит именно здесь, — человеческими словами. */
+export function whyHere(item: QueueItem, now: Date, s: NowSettings): string | null {
+    if (waitingAfterNoAnswer(item, now, s)) {
+        const back = new Date(new Date(item.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3);
+        return `Недозвон — вернётся в ${formatClock(moscowMinutes(back))}`;
+    }
+    if (item.deferred) return 'Отложен вами «не могу сейчас» — в конце очереди';
+    if (item.kind === 'call' && !item.clock.open) {
+        return `У клиента ${item.clock.local} — звонить с ${item.clock.opensAtMoscow} по Москве`;
+    }
+    if (item.kind === 'call' && item.clock.closesSoon) return `У клиента ${item.clock.local} — скоро конец рабочего дня`;
+    return null;
+}
+
+/** Одна формулировка правила отработки — экран, справка и база знаний. */
+export const NOW_DONE_RULE =
+    'Заказ отработан, когда есть разговор с клиентом, итог записан в заказ и стоит следующий шаг: '
+    + 'дата следующего контакта, смена статуса или отказ с причиной. '
+    + 'Два недозвона за день тоже закрывают заказ.';

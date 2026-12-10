@@ -1,0 +1,126 @@
+/**
+ * «Мой день → что делать сейчас».
+ *
+ * GET — день менеджера: прочитан ли план, текущий заказ, очередь.
+ * POST — действие по карточке: план прочитан, недозвон, «не могу сейчас»,
+ * нужен документ; в режиме проверки ещё и имитация разговора, итога, шага.
+ *
+ * Менеджер видит только свой день. Руководитель открывает день любого
+ * менеджера (?as=<id>) — всегда в режиме проверки: его нажатия пишутся
+ * отдельно и на день менеджера не влияют.
+ */
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { getSession } from '@/lib/auth';
+import { supabase } from '@/utils/supabase';
+import { addNowEvent, isEventKind, loadNow, moscowDate, resetPreview } from '@/lib/sales-rop/now';
+
+export const dynamic = 'force-dynamic';
+
+const LEADERS = ['admin', 'rop', 'okk'];
+const SIM_KINDS = ['sim_call', 'sim_note', 'sim_step', 'sim_email'];
+
+type Who = { managerId: number; preview: boolean; leader: boolean; actor: string; now: Date };
+
+/** Менеджеры отдела продаж — для выбора в режиме проверки. Состав — из настроек бота. */
+async function salesManagers() {
+    const { data: row } = await supabase.from('sales_rop_settings').select('value').eq('key', 'plan_manager_ids').maybeSingle();
+    const ids = String((row as any)?.value ?? '').split(',').map((x) => Number(x.trim())).filter(Boolean);
+    if (!ids.length) return [];
+    const { data } = await supabase.from('managers').select('id, first_name, last_name').in('id', ids);
+    return ((data ?? []) as any[]).map((m) => ({ id: Number(m.id), name: [m.first_name, m.last_name].filter(Boolean).join(' ') }));
+}
+
+async function resolve(request: Request): Promise<Who | NextResponse> {
+    const session = await getSession();
+    if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
+
+    const url = new URL(request.url);
+    const as = Number(url.searchParams.get('as') ?? 0) || null;
+    const own = Number(session.user.retail_crm_manager_id ?? 0) || null;
+    const leader = LEADERS.includes(String(session.user.role));
+
+    const managerId = leader && as ? as : own;
+    if (!managerId) {
+        if (leader) return NextResponse.json({ needManager: true, managers: await salesManagers() });
+        return NextResponse.json({ error: 'К вашей учётной записи не привязан менеджер' }, { status: 400 });
+    }
+    if (as && !leader && as !== own) {
+        return NextResponse.json({ error: 'Чужой день открывает только руководитель' }, { status: 403 });
+    }
+
+    // Проверка: руководитель смотрит чужой день, и ему можно подвинуть часы,
+    // чтобы посмотреть день до обеда и после.
+    const preview = leader && managerId !== own;
+    let now = new Date();
+    const clock = url.searchParams.get('clock');
+    if (preview && clock && /^\d{1,2}:\d{2}$/.test(clock)) {
+        const [h, m] = clock.split(':').map(Number);
+        now = new Date(`${moscowDate(now)}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00+03:00`);
+    }
+
+    return { managerId, preview, leader, actor: String(session.user.email ?? session.user.id ?? ''), now };
+}
+
+export async function GET(request: Request) {
+    const who = await resolve(request);
+    if (who instanceof NextResponse) return who;
+    try {
+        const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, actor: who.actor });
+        return NextResponse.json({ ...day, managers: who.leader ? await salesManagers() : [] });
+    } catch (e: any) {
+        return NextResponse.json({ error: e.message }, { status: 500 });
+    }
+}
+
+const Body = z.object({
+    kind: z.string(),
+    orderId: z.number().int().positive().optional(),
+    reason: z.string().trim().max(500).optional(),
+    what: z.string().trim().max(50).optional(),
+    urgent: z.boolean().optional(),
+    docEventId: z.number().int().positive().optional(),
+});
+
+export async function POST(request: Request) {
+    const who = await resolve(request);
+    if (who instanceof NextResponse) return who;
+
+    const parsed = Body.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return NextResponse.json({ error: 'Неверный запрос' }, { status: 400 });
+    const b = parsed.data;
+
+    try {
+        if (b.kind === 'reset') {
+            if (!who.preview) return NextResponse.json({ error: 'Сброс есть только в режиме проверки' }, { status: 400 });
+            await resetPreview(who.managerId, who.now);
+            return NextResponse.json({ ok: true });
+        }
+
+        if (!isEventKind(b.kind) || b.kind === 'take') return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });
+        if (SIM_KINDS.includes(b.kind) && !who.preview) {
+            return NextResponse.json({ error: 'Имитация есть только в режиме проверки' }, { status: 400 });
+        }
+        if (b.kind !== 'plan_read' && !b.orderId) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
+        if (b.kind === 'cant_now' && !b.reason) return NextResponse.json({ error: 'Напишите причину' }, { status: 400 });
+        if (b.kind === 'doc_needed' && !b.what) return NextResponse.json({ error: 'Какой документ?' }, { status: 400 });
+
+        await addNowEvent({
+            managerId: who.managerId,
+            preview: who.preview,
+            kind: b.kind,
+            orderId: b.orderId ?? null,
+            payload: {
+                ...(b.reason ? { reason: b.reason } : {}),
+                ...(b.what ? { what: b.what } : {}),
+                ...(b.urgent !== undefined ? { urgent: b.urgent } : {}),
+                ...(b.docEventId ? { docEventId: b.docEventId } : {}),
+            },
+            actor: who.actor,
+            now: who.now,
+        });
+        return NextResponse.json({ ok: true });
+    } catch (e: any) {
+        return NextResponse.json({ error: e.message }, { status: 500 });
+    }
+}

@@ -1,0 +1,499 @@
+/**
+ * «Мой день → что делать сейчас»: сборка дня из базы.
+ *
+ * Состав — тот же план дня бота-РОПа (`sales_rop_task`), плюс новые заявки и
+ * тендеры с созвоном на сегодня. Порядок и отработку решают правила
+ * `now-rules.ts`. Считается на лету при открытии экрана и после каждого
+ * действия — фонового опроса нет (ЗАКОН о нагрузке).
+ *
+ * Своё пишем только в `sales_rop_now_event`: прочитан ли план, какой заказ
+ * взят, недозвон, «не могу сейчас», нужен ли документ.
+ */
+import { supabase } from '@/utils/supabase';
+import { byStatusCode } from '@/lib/own-crm/status-code';
+import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import {
+    BLOCK_TITLES,
+    DEFAULT_NOW_SETTINGS,
+    DEFAULT_STATUS_BLOCKS,
+    NOW_DONE_RULE,
+    blockFor,
+    clientClock,
+    formatClock,
+    isDone,
+    moscowMinutes,
+    orderQueue,
+    parseClock,
+    pickCurrent,
+    whyHere,
+    type ClientClock,
+    type DoneParts,
+    type NowBlock,
+    type NowSettings,
+    type QueueItem,
+} from '@/lib/sales-rop/now-rules';
+
+export type NowCard = QueueItem & {
+    orderId: number;
+    orderNumber: string;
+    client: string;
+    clientCardId: number | null;
+    statusName: string;
+    blockTitle: string;
+    reason: string;
+    advice: { action: string; why: string | null; offer: string | null } | null;
+    phone: string | null;
+    contactDate: string | null;
+    deferReason: string | null;
+    why: string | null;
+    docWhat: string | null;
+    /** Задача делается письмом: клиент написал, а ответа нет. */
+    byMail: boolean;
+    done: boolean;
+    /** Чем закрыт: «недозвон ×2», «разговор + итог + шаг», «письмо». */
+    doneBy: string | null;
+};
+
+export type NowDay = {
+    date: string;
+    managerId: number;
+    managerName: string;
+    preview: boolean;
+    clock: string;
+    phase: 'calls' | 'docs';
+    callsUntil: string;
+    planRead: boolean;
+    current: NowCard | null;
+    queue: NowCard[];
+    done: NowCard[];
+    excluded: Array<{ orderNumber: string; client: string; statusName: string }>;
+    rule: string;
+    /** Что пока не подключено — показываем в интерфейсе (ЗАКОН о заглушках). */
+    stubs: string[];
+};
+
+const EVENT_KINDS = [
+    'plan_read', 'take', 'no_answer', 'cant_now', 'doc_needed', 'doc_sent',
+    'sim_call', 'sim_note', 'sim_step', 'sim_email',
+] as const;
+export type NowEventKind = (typeof EVENT_KINDS)[number];
+export const isEventKind = (v: unknown): v is NowEventKind => EVENT_KINDS.includes(v as any);
+
+/** Дата по московскому календарю. */
+export function moscowDate(now: Date): string {
+    return new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
+}
+
+async function loadNowSettings(): Promise<{ s: NowSettings; blocks: Record<string, NowBlock> }> {
+    const { data } = await supabase
+        .from('sales_rop_settings')
+        .select('key, value')
+        .like('key', 'now_%');
+    const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
+    const num = (k: string, d: number) => (map.has(k) && Number.isFinite(Number(map.get(k))) ? Number(map.get(k)) : d);
+
+    let blocks = DEFAULT_STATUS_BLOCKS;
+    try {
+        if (map.get('now_status_blocks')) blocks = { ...DEFAULT_STATUS_BLOCKS, ...JSON.parse(map.get('now_status_blocks') as string) };
+    } catch {
+        // Битый JSON в настройке — работаем по умолчанию, а не падаем.
+    }
+
+    return {
+        blocks,
+        s: {
+            callsUntil: map.get('now_calls_until') || DEFAULT_NOW_SETTINGS.callsUntil,
+            clientFrom: num('now_client_from', DEFAULT_NOW_SETTINGS.clientFrom),
+            clientTo: num('now_client_to', DEFAULT_NOW_SETTINGS.clientTo),
+            noAnswerReturnMinutes: num('now_no_answer_return_minutes', DEFAULT_NOW_SETTINGS.noAnswerReturnMinutes),
+            noAnswerLimit: num('now_no_answer_limit', DEFAULT_NOW_SETTINGS.noAnswerLimit),
+        },
+    };
+}
+
+type OrderRow = {
+    order_id: number;
+    number: string;
+    status: string;
+    totalsumm: number | null;
+    phone: string | null;
+    region: string | null;
+    contact_date: string | null;
+    legal_name: string | null;
+    nick_name: string | null;
+    first_name: string | null;
+};
+
+const ORDER_COLUMNS = [
+    'order_id', 'number', 'status', 'totalsumm', 'phone',
+    'region:raw_payload->delivery->address->>region',
+    'contact_date:raw_payload->customFields->>data_kontakta',
+    'legal_name:raw_payload->contragent->>legalName',
+    'nick_name:raw_payload->customer->>nickName',
+    'first_name:raw_payload->>firstName',
+].join(', ');
+
+export async function loadNow(params: {
+    managerId: number;
+    preview: boolean;
+    now?: Date;
+    actor?: string | null;
+}): Promise<NowDay> {
+    const now = params.now ?? new Date();
+    const date = moscowDate(now);
+    const from = new Date(`${date}T00:00:00+03:00`).toISOString();
+    const to = new Date(`${date}T23:59:59+03:00`).toISOString();
+    const { s, blocks } = await loadNowSettings();
+
+    const newCodes = Object.keys(blocks).filter((k) => blocks[k] === 'new');
+    const tenderCodes = Object.keys(blocks).filter((k) => blocks[k] === 'tender');
+    const hotCodes = Object.keys(blocks).filter((k) => blocks[k] === 'hot');
+
+    const [{ data: manager }, { data: events }, { data: tasks }, { data: leads }, { data: tenders }, { data: statuses }, { data: hot }] =
+        await Promise.all([
+            supabase.from('managers').select('first_name, last_name').eq('id', params.managerId).maybeSingle(),
+            supabase
+                .from('sales_rop_now_event')
+                .select('id, order_id, kind, payload, created_at')
+                .eq('manager_id', params.managerId)
+                .eq('plan_date', date)
+                .eq('preview', params.preview)
+                .order('created_at', { ascending: true }),
+            supabase
+                .from('sales_rop_task')
+                .select('order_id, order_number, client, amount, reason_text, reason_code, status_name, client_card_id')
+                .eq('plan_date', date)
+                .eq('manager_id', params.managerId),
+            supabase
+                .from('orders')
+                .select(ORDER_COLUMNS)
+                .eq('manager_id', params.managerId)
+                .is('crm_deleted_at', null)
+                .in('status', newCodes.length ? newCodes : ['—'])
+                .limit(50),
+            supabase
+                .from('orders')
+                .select(ORDER_COLUMNS)
+                .eq('manager_id', params.managerId)
+                .is('crm_deleted_at', null)
+                .in('status', tenderCodes.length ? tenderCodes : ['—'])
+                .eq('raw_payload->customFields->>data_kontakta', date)
+                .limit(50),
+            supabase.from('crm_statuses').select('code, external_code, name'),
+            // Горячие — каждый день, а не только когда «застоялись»: они ближе
+            // всего к деньгам (решение владельца 10.12.2026).
+            supabase
+                .from('orders')
+                .select(ORDER_COLUMNS)
+                .eq('manager_id', params.managerId)
+                .is('crm_deleted_at', null)
+                .in('status', hotCodes.length ? hotCodes : ['—'])
+                .limit(100),
+        ]);
+
+    const statusName = byStatusCode((statuses ?? []) as any[], (r) => String(r.name ?? ''));
+    const ev = ((events ?? []) as any[]);
+
+    // Все заказы дня одной выборкой: живой статус, телефон, регион, дата контакта.
+    const taskRows = ((tasks ?? []) as any[]);
+    const taskOrderIds = taskRows.map((t) => Number(t.order_id)).filter(Boolean);
+    const { data: taskOrders } = taskOrderIds.length
+        ? await supabase.from('orders').select(ORDER_COLUMNS).in('order_id', taskOrderIds)
+        : { data: [] as any[] };
+
+    const orderById = new Map<number, OrderRow>();
+    // Дата контакта в будущем — договорённость с клиентом, до неё заказ не
+    // трогаем (закон о неприкосновенной дате), даже горячий.
+    const hotDue = ((hot ?? []) as any[]).filter((o) => !o.contact_date || String(o.contact_date).slice(0, 10) <= date);
+    for (const row of [...((taskOrders ?? []) as any[]), ...((leads ?? []) as any[]), ...((tenders ?? []) as any[]), ...hotDue]) {
+        orderById.set(Number(row.order_id), row as OrderRow);
+    }
+    const allIds = Array.from(orderById.keys());
+
+    // Что сегодня было по этим заказам: комментарий, статус, дата, письма, разговоры.
+    const [{ data: history }, { data: emails }, { data: calls }, { data: advices }] = await Promise.all([
+        allIds.length
+            ? supabase
+                .from('order_history_log')
+                .select('retailcrm_order_id, field')
+                .in('retailcrm_order_id', allIds)
+                .gte('occurred_at', from)
+                .lte('occurred_at', to)
+                .is('user_data->>bot', null)
+            : Promise.resolve({ data: [] as any[] }),
+        allIds.length
+            ? supabase
+                .from('order_email_sends')
+                .select('order_id, created_at')
+                .in('order_id', allIds)
+                .gte('created_at', from)
+                .lte('created_at', to)
+            : Promise.resolve({ data: [] as any[] }),
+        allIds.length ? supabase.rpc('call_order_links_for_day', { p_date: date }) : Promise.resolve({ data: [] as any[] }),
+        taskOrderIds.length
+            ? supabase.from('sales_task_advice').select('order_id, reason_code, action, why, offer').in('order_id', taskOrderIds)
+            : Promise.resolve({ data: [] as any[] }),
+    ]);
+
+    const noted = new Set<number>();
+    const stepped = new Set<number>();
+    for (const h of ((history ?? []) as any[])) {
+        const id = Number(h.retailcrm_order_id);
+        const field = String(h.field ?? '');
+        if (field.includes('manager_comment')) noted.add(id);
+        if (field === 'status') stepped.add(id);
+    }
+    const emailed = new Map<number, string[]>();
+    for (const e of ((emails ?? []) as any[])) {
+        const id = Number(e.order_id);
+        emailed.set(id, [...(emailed.get(id) ?? []), String(e.created_at)]);
+    }
+    const talked = new Set<number>(
+        ((calls ?? []) as any[]).filter((c) => c.answered && allIds.includes(Number(c.order_id))).map((c) => Number(c.order_id)),
+    );
+    const adviceBy = new Map<string, any>();
+    for (const a of ((advices ?? []) as any[])) {
+        if (a.action) adviceBy.set(`${Number(a.order_id)}:${a.reason_code}`, a);
+    }
+
+    // События по заказу.
+    const evBy = (kind: NowEventKind, orderId: number) => ev.filter((e) => e.kind === kind && Number(e.order_id) === orderId);
+    const nowMsk = moscowMinutes(now);
+
+    const clockFor = (o: OrderRow | undefined): ClientClock => {
+        const shift = o ? (moscowShift(String(o.phone ?? '')) ?? moscowShiftByRegion(o.region)) : null;
+        return clientClock(shift, nowMsk, s);
+    };
+
+    const clientOf = (o: OrderRow | undefined, fallback?: string | null) =>
+        fallback || o?.legal_name || o?.nick_name || o?.first_name || 'Покупатель не указан';
+
+    const cards: NowCard[] = [];
+    const excluded: NowDay['excluded'] = [];
+    const seen = new Set<number>();
+
+    const callCard = (p: {
+        orderId: number;
+        o: OrderRow | undefined;
+        orderNumber: string;
+        client: string;
+        clientCardId: number | null;
+        amount: number;
+        reasonCode: string | null;
+        reason: string;
+        fallbackStatusName: string;
+    }) => {
+        const block = blockFor({ statusCode: p.o?.status, reasonCode: p.reasonCode, map: blocks });
+        // У развития «статус» — это статус последнего заказа клиента («Заказ
+        // отгружен»), он сбивает с толку: работа идёт с клиентом, а не с заказом.
+        const sName = block === 'development'
+            ? (p.fallbackStatusName || 'Развитие клиента')
+            : (p.o ? statusName.get(p.o.status) : null) || p.fallbackStatusName || '';
+        if (block === 'off') {
+            excluded.push({ orderNumber: p.orderNumber, client: p.client, statusName: sName || 'статус не известен' });
+            return;
+        }
+        const contactDate = p.o?.contact_date ? String(p.o.contact_date).slice(0, 10) : null;
+        const parts: DoneParts = {
+            // Задача «клиент написал, ответа нет» делается письмом, а не звонком.
+            action: talked.has(p.orderId)
+                || (p.reasonCode === 'mail_unanswered' && emailed.has(p.orderId))
+                || evBy('sim_call', p.orderId).length > 0,
+            note: noted.has(p.orderId) || evBy('sim_note', p.orderId).length > 0,
+            step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
+        };
+        const noAns = evBy('no_answer', p.orderId);
+        const cant = evBy('cant_now', p.orderId);
+        // «Не могу сейчас» действует, пока после него с заказом ничего не случилось.
+        const lastCant = cant[cant.length - 1] ?? null;
+        const card: NowCard = {
+            key: `order:${p.orderId}`,
+            kind: 'call',
+            block: block as Exclude<NowBlock, 'off'>,
+            blockTitle: BLOCK_TITLES[block],
+            amount: p.amount,
+            parts,
+            noAnswers: noAns.length,
+            lastNoAnswerAt: noAns.length ? String(noAns[noAns.length - 1].created_at) : null,
+            deferred: Boolean(lastCant),
+            deferReason: lastCant ? String(lastCant.payload?.reason ?? '') : null,
+            clock: clockFor(p.o),
+            orderId: p.orderId,
+            orderNumber: p.orderNumber,
+            client: p.client,
+            clientCardId: p.clientCardId,
+            statusName: sName,
+            reason: p.reason,
+            advice: p.reasonCode ? adviceBy.get(`${p.orderId}:${p.reasonCode}`) ?? null : null,
+            phone: p.o?.phone ? String(p.o.phone) : null,
+            contactDate,
+            why: null,
+            docWhat: null,
+            byMail: p.reasonCode === 'mail_unanswered',
+            done: false,
+            doneBy: null,
+        };
+        card.done = isDone(card, s);
+        card.doneBy = card.done
+            ? (card.noAnswers >= s.noAnswerLimit ? `недозвон ×${card.noAnswers}` : 'разговор, итог и следующий шаг')
+            : null;
+        cards.push(card);
+    };
+
+    for (const t of taskRows) {
+        const orderId = Number(t.order_id);
+        if (!orderId || seen.has(orderId)) continue;
+        seen.add(orderId);
+        const o = orderById.get(orderId);
+        callCard({
+            orderId,
+            o,
+            orderNumber: String(t.order_number ?? o?.number ?? orderId),
+            client: clientOf(o, t.client),
+            clientCardId: t.client_card_id ? Number(t.client_card_id) : null,
+            amount: Number(t.amount ?? o?.totalsumm ?? 0),
+            reasonCode: t.reason_code ? String(t.reason_code) : null,
+            reason: String(t.reason_text ?? ''),
+            fallbackStatusName: String(t.status_name ?? ''),
+        });
+    }
+
+    for (const o of [...hotDue, ...((leads ?? []) as any[]), ...((tenders ?? []) as any[])] as OrderRow[]) {
+        const orderId = Number(o.order_id);
+        if (seen.has(orderId)) continue;
+        seen.add(orderId);
+        const isTender = tenderCodes.includes(String(o.status));
+        const isHot = hotCodes.includes(String(o.status));
+        callCard({
+            orderId,
+            o,
+            orderNumber: String(o.number ?? orderId),
+            client: clientOf(o),
+            clientCardId: null,
+            amount: Number(o.totalsumm ?? 0),
+            reasonCode: null,
+            reason: isHot
+                ? (o.contact_date ? 'Горячая сделка: дата контакта сегодня или прошла' : 'Горячая сделка: дата следующего контакта не стоит')
+                : isTender ? 'Тендер: на сегодня стоит созвон' : 'Новая заявка — взять в работу',
+            fallbackStatusName: '',
+        });
+    }
+
+    // Документы: появляются после звонка, когда менеджер отметил «нужен документ».
+    for (const d of ev.filter((e) => e.kind === 'doc_needed')) {
+        const orderId = Number(d.order_id);
+        const base = cards.find((c) => c.orderId === orderId);
+        const sentByEmail = (emailed.get(orderId) ?? []).some((at) => at >= String(d.created_at));
+        const sentByHand = ev.some((e) => (e.kind === 'doc_sent' || e.kind === 'sim_email') && Number(e.payload?.docEventId) === Number(d.id));
+        const what = String(d.payload?.what ?? 'документ');
+        const card: NowCard = {
+            ...(base ?? ({} as NowCard)),
+            key: `doc:${d.id}`,
+            kind: 'doc',
+            block: base?.block ?? 'work',
+            blockTitle: base?.blockTitle ?? BLOCK_TITLES.work,
+            amount: base?.amount ?? 0,
+            parts: { action: sentByEmail || sentByHand, note: true, step: true },
+            noAnswers: 0,
+            lastNoAnswerAt: null,
+            deferred: false,
+            deferReason: null,
+            clock: base?.clock ?? clientClock(null, nowMsk, s),
+            urgentDoc: Boolean(d.payload?.urgent),
+            orderId,
+            orderNumber: base?.orderNumber ?? String(orderId),
+            client: base?.client ?? '',
+            clientCardId: base?.clientCardId ?? null,
+            statusName: base?.statusName ?? '',
+            reason: d.payload?.urgent
+                ? `Отправить ${what} сразу — типовой товар, считать не нужно`
+                : `Подготовить и отправить ${what}`,
+            advice: null,
+            phone: base?.phone ?? null,
+            contactDate: base?.contactDate ?? null,
+            why: null,
+            docWhat: what,
+            byMail: true,
+            done: false,
+            doneBy: null,
+        };
+        card.done = isDone(card, s);
+        card.doneBy = card.done ? (sentByEmail ? 'письмо клиенту' : 'отмечено отправленным') : null;
+        cards.push(card);
+    }
+
+    const ordered = orderQueue(cards, now, s);
+    for (const c of ordered) c.why = whyHere(c, now, s);
+
+    const lastTake = [...ev].reverse().find((e) => e.kind === 'take');
+    const planRead = ev.some((e) => e.kind === 'plan_read');
+    let current = planRead ? pickCurrent(ordered, lastTake ? String(lastTake.payload?.key ?? '') : null, now, s) : null;
+
+    // Взятый заказ запоминаем: карточка не должна прыгать при обновлении.
+    if (current && String(lastTake?.payload?.key ?? '') !== current.key) {
+        await supabase.from('sales_rop_now_event').insert({
+            manager_id: params.managerId,
+            plan_date: date,
+            order_id: current.orderId,
+            kind: 'take',
+            payload: { key: current.key },
+            preview: params.preview,
+            created_by: params.actor ?? null,
+        });
+    }
+    if (current) current = { ...current };
+
+    const m = manager as any;
+    return {
+        date,
+        managerId: params.managerId,
+        managerName: [m?.first_name, m?.last_name].filter(Boolean).join(' ') || `Менеджер ${params.managerId}`,
+        preview: params.preview,
+        clock: formatClock(nowMsk),
+        phase: nowMsk >= parseClock(s.callsUntil) ? 'docs' : 'calls',
+        callsUntil: s.callsUntil,
+        planRead,
+        current,
+        queue: ordered,
+        done: cards.filter((c) => c.done),
+        excluded,
+        rule: NOW_DONE_RULE,
+        stubs: [
+            'Второй недозвон пока не отправляет клиенту письмо и не ставит дату на завтра — только закрывает заказ на сегодня.',
+            'Предварительный разбор новой заявки ОКК и письмо клиенту «заявка в работе» пока не подключены.',
+            'Входящий звонок по рекламации и срокам пока не переводится на Нану и Симонову.',
+        ],
+    };
+}
+
+export async function addNowEvent(params: {
+    managerId: number;
+    preview: boolean;
+    kind: NowEventKind;
+    orderId?: number | null;
+    payload?: Record<string, unknown>;
+    actor?: string | null;
+    now?: Date;
+}) {
+    const { error } = await supabase.from('sales_rop_now_event').insert({
+        manager_id: params.managerId,
+        plan_date: moscowDate(params.now ?? new Date()),
+        order_id: params.orderId ?? null,
+        kind: params.kind,
+        payload: params.payload ?? {},
+        preview: params.preview,
+        created_by: params.actor ?? null,
+    });
+    if (error) throw new Error(error.message);
+}
+
+/** Сброс проверки: удаляются только строки режима проверки. День менеджера не трогается. */
+export async function resetPreview(managerId: number, now = new Date()) {
+    const { error } = await supabase
+        .from('sales_rop_now_event')
+        .delete()
+        .eq('manager_id', managerId)
+        .eq('plan_date', moscowDate(now))
+        .eq('preview', true);
+    if (error) throw new Error(error.message);
+}
