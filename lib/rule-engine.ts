@@ -5,6 +5,7 @@ import { toLegacyEventRow, STATUS_FIELD, parseEventValue } from '@/lib/order-eve
 import { analyzeTranscript, analyzeText } from './semantic';
 import { evaluateChecklist } from './quality-control';
 import { sendNotification } from '@/lib/notify/send';
+import { whereCallIds } from '@/lib/call-order-link';
 
 export interface RuleLogicBlock {
     block: string;
@@ -226,10 +227,9 @@ async function executeBlockRule(rule: any, startDate: string, endDate: string, s
     if (rule.entity_type === 'call') {
         const callIds = (items as any[]).map((i) => String(i.telphin_call_id)).filter(Boolean);
         for (let i = 0; i < callIds.length; i += 300) {
-            const { data: links } = await supabase
+            const { data: links } = await whereCallIds(supabase
                 .from('call_order_link')
-                .select('telphin_call_id, order_id')
-                .in('telphin_call_id', callIds.slice(i, i + 300));
+                .select('telphin_call_id, order_id'), callIds.slice(i, i + 300));
             for (const l of ((links ?? []) as any[])) {
                 if (!linkByCall.has(String(l.telphin_call_id))) {
                     linkByCall.set(String(l.telphin_call_id), { order_id: Number(l.order_id), manager_id: null });

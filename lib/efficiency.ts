@@ -1,5 +1,6 @@
 // ОТВЕТСТВЕННЫЙ: АННА (Бизнес-аналитик) — Оценка эффективности и скорости работы менеджера.
 import { supabase } from '@/utils/supabase';
+import { whereCallIds } from '@/lib/call-order-link';
 
 type StatusSettingRow = {
     code?: string | null;
@@ -133,10 +134,9 @@ export async function calculateEfficiency(startDate: string, endDate: string) {
     const realCallIds = realCalls.map((c: any) => String(c.id)).filter(Boolean);
     const ordersWithRealContact = new Set<number>();
     for (let i = 0; i < realCallIds.length; i += 300) {
-        const { data: links } = await supabase
+        const { data: links } = await whereCallIds(supabase
             .from('call_order_link')
-            .select('order_id')
-            .in('telphin_call_id', realCallIds.slice(i, i + 300));
+            .select('order_id'), realCallIds.slice(i, i + 300));
         for (const l of ((links ?? []) as any[])) ordersWithRealContact.add(Number(l.order_id));
     }
 
