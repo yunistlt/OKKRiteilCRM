@@ -165,6 +165,26 @@ export type QueueItem = {
     urgentDoc?: boolean;
 };
 
+/**
+ * Недозвоны по звонкам без ответа — без кнопок, менеджер просто звонит.
+ *
+ * Три гудка подряд за минуту — это одна попытка, а не три недозвона: второй
+ * недозвон засчитывается только после того, как заказ вернулся (прошло время
+ * возврата). Иначе два набора подряд закрывали бы заказ, не дав клиенту шанса.
+ */
+export function countNoAnswers(times: string[], s: NowSettings): { count: number; last: string | null } {
+    const sorted = times.map((t) => new Date(t).getTime()).filter(Number.isFinite).sort((a, b) => a - b);
+    let count = 0;
+    let last: number | null = null;
+    for (const t of sorted) {
+        if (last === null || t - last >= s.noAnswerReturnMinutes * 60e3) {
+            count += 1;
+            last = t;
+        }
+    }
+    return { count, last: last === null ? null : new Date(last).toISOString() };
+}
+
 /** Отработан ли заказ. */
 export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers'>, s: NowSettings): boolean {
     if (item.kind === 'doc') return item.parts.action;

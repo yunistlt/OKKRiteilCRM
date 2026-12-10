@@ -19,12 +19,14 @@ import {
     NOW_DONE_RULE,
     blockFor,
     clientClock,
+    countNoAnswers,
     formatClock,
     isDone,
     moscowMinutes,
     orderQueue,
     parseClock,
     pickCurrent,
+    waitingAfterNoAnswer,
     whyHere,
     type ClientClock,
     type DoneParts,
@@ -52,6 +54,9 @@ export type NowCard = QueueItem & {
     done: boolean;
     /** Чем закрыт: «недозвон ×2», «разговор + итог + шаг», «письмо». */
     doneBy: string | null;
+    /** Действия совершены — можно нажать «Дальше». */
+    ready?: boolean;
+    readyText?: string | null;
 };
 
 export type NowDay = {
@@ -73,7 +78,7 @@ export type NowDay = {
 };
 
 const EVENT_KINDS = [
-    'plan_read', 'take', 'no_answer', 'cant_now', 'doc_needed', 'doc_sent',
+    'plan_read', 'take', 'next', 'no_answer', 'cant_now', 'doc_needed', 'doc_sent',
     'sim_call', 'sim_note', 'sim_step', 'sim_email',
 ] as const;
 export type NowEventKind = (typeof EVENT_KINDS)[number];
@@ -248,9 +253,15 @@ export async function loadNow(params: {
         const id = Number(e.order_id);
         emailed.set(id, [...(emailed.get(id) ?? []), String(e.created_at)]);
     }
-    const talked = new Set<number>(
-        ((calls ?? []) as any[]).filter((c) => c.answered && allIds.includes(Number(c.order_id))).map((c) => Number(c.order_id)),
-    );
+    const callRows = ((calls ?? []) as any[]).filter((c) => allIds.includes(Number(c.order_id)));
+    const talked = new Set<number>(callRows.filter((c) => c.answered).map((c) => Number(c.order_id)));
+    // Исходящий без ответа — недозвон. Кнопки «недозвон» нет: ОКК видит его сам.
+    const unanswered = new Map<number, string[]>();
+    for (const c of callRows) {
+        if (c.answered || String(c.direction ?? '') !== 'outgoing') continue;
+        const id = Number(c.order_id);
+        unanswered.set(id, [...(unanswered.get(id) ?? []), String(c.started_at)]);
+    }
     const adviceBy = new Map<string, any>();
     for (const a of ((advices ?? []) as any[])) {
         if (a.action) adviceBy.set(`${Number(a.order_id)}:${a.reason_code}`, a);
@@ -302,7 +313,11 @@ export async function loadNow(params: {
             note: noted.has(p.orderId) || evBy('sim_note', p.orderId).length > 0,
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
         };
-        const noAns = evBy('no_answer', p.orderId);
+        // Недозвон: звонок без ответа; в режиме проверки — имитация.
+        const noAns = countNoAnswers(
+            [...(unanswered.get(p.orderId) ?? []), ...evBy('no_answer', p.orderId).map((e) => String(e.created_at))],
+            s,
+        );
         const cant = evBy('cant_now', p.orderId);
         // «Не могу сейчас» действует, пока после него с заказом ничего не случилось.
         const lastCant = cant[cant.length - 1] ?? null;
@@ -313,8 +328,8 @@ export async function loadNow(params: {
             blockTitle: BLOCK_TITLES[block],
             amount: p.amount,
             parts,
-            noAnswers: noAns.length,
-            lastNoAnswerAt: noAns.length ? String(noAns[noAns.length - 1].created_at) : null,
+            noAnswers: noAns.count,
+            lastNoAnswerAt: noAns.last,
             deferred: Boolean(lastCant),
             deferReason: lastCant ? String(lastCant.payload?.reason ?? '') : null,
             clock: clockFor(p.o),
@@ -426,11 +441,36 @@ export async function loadNow(params: {
     for (const c of ordered) c.why = whyHere(c, now, s);
 
     const lastTake = [...ev].reverse().find((e) => e.kind === 'take');
+    const takenKey = lastTake ? String(lastTake.payload?.key ?? '') : null;
     const planRead = ev.some((e) => e.kind === 'plan_read');
-    let current = planRead ? pickCurrent(ordered, lastTake ? String(lastTake.payload?.key ?? '') : null, now, s) : null;
+
+    /**
+     * Кнопка одна — «Дальше», и появляется только после действий (решение
+     * владельца 10.12.2026). Поэтому взятый заказ, который уже отработан или
+     * получил недозвон, остаётся на экране, пока человек не нажал «Дальше».
+     */
+    const taken = takenKey ? cards.find((c) => c.key === takenKey) ?? null : null;
+    const nextPressed = Boolean(
+        lastTake && ev.some((e) => e.kind === 'next' && String(e.payload?.key ?? '') === takenKey && e.id > lastTake.id),
+    );
+    let current: NowCard | null = null;
+    if (planRead) {
+        if (taken && !nextPressed && (taken.done || waitingAfterNoAnswer(taken, now, s))) {
+            current = {
+                ...taken,
+                ready: true,
+                readyText: taken.done
+                    ? `Заказ отработан: ${taken.doneBy}.`
+                    : `Недозвон. Заказ вернётся в ${formatClock(moscowMinutes(new Date(new Date(taken.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3)))}.`,
+            };
+        } else {
+            const picked = pickCurrent(ordered, nextPressed ? null : takenKey, now, s);
+            current = picked ? { ...picked, ready: false, readyText: null } : null;
+        }
+    }
 
     // Взятый заказ запоминаем: карточка не должна прыгать при обновлении.
-    if (current && String(lastTake?.payload?.key ?? '') !== current.key) {
+    if (current && takenKey !== current.key) {
         await supabase.from('sales_rop_now_event').insert({
             manager_id: params.managerId,
             plan_date: date,
@@ -441,7 +481,6 @@ export async function loadNow(params: {
             created_by: params.actor ?? null,
         });
     }
-    if (current) current = { ...current };
 
     const m = manager as any;
     return {
@@ -460,6 +499,7 @@ export async function loadNow(params: {
         rule: NOW_DONE_RULE,
         stubs: [
             'Второй недозвон пока не отправляет клиенту письмо и не ставит дату на завтра — только закрывает заказ на сегодня.',
+            'Документ после разговора (счёт, КП, договор) пока отдельной задачей не встаёт.',
             'Предварительный разбор новой заявки ОКК и письмо клиенту «заявка в работе» пока не подключены.',
             'Входящий звонок по рекламации и срокам пока не переводится на Нану и Симонову.',
         ],

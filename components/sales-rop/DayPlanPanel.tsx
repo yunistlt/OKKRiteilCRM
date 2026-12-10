@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatRub } from '@/lib/format';
 import TaskTargetLink from '@/components/sales-rop/TaskTargetLink';
+import { useNowLock } from '@/lib/sales-rop/now-lock';
 
 export type PlanTask = {
     /** Блок дня: деньги в работе или работа вдолгую. */
@@ -64,6 +65,8 @@ export default function DayPlanPanel({
     onExpand?: () => void;
 }) {
     const [plan, setPlan] = useState<Plan | null>(null);
+    // Экран «Что делать сейчас»: пока текущий заказ не отработан, в другие не перейти.
+    const lockedTo = useNowLock();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
@@ -210,10 +213,16 @@ export default function DayPlanPanel({
                                                     {/* Развитие клиента — название клиента ссылкой на
                                                         карточку клиента, без номера заказа (решение
                                                         владельца 08.12.2026). */}
-                                                    <TaskTargetLink
-                                                        task={task}
-                                                        className={`text-sm font-bold ${task.done ? 'text-gray-400 line-through' : 'text-blue-700 hover:underline'}`}
-                                                    />
+                                                    {lockedTo && task.orderNumber !== lockedTo ? (
+                                                        <span className={`text-sm font-bold ${task.done ? 'text-gray-400 line-through' : 'text-gray-500'}`}>
+                                                            {task.block === 'development' ? task.client : `№${task.orderNumber}`}
+                                                        </span>
+                                                    ) : (
+                                                        <TaskTargetLink
+                                                            task={task}
+                                                            className={`text-sm font-bold ${task.done ? 'text-gray-400 line-through' : 'text-blue-700 hover:underline'}`}
+                                                        />
+                                                    )}
                                                     <span className="shrink-0 text-xs tabular-nums text-gray-600">{formatRub(task.amount)}</span>
                                                 </div>
                                                 {task.block !== 'development' && (

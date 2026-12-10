@@ -18,7 +18,7 @@ import { addNowEvent, isEventKind, loadNow, moscowDate, resetPreview } from '@/l
 export const dynamic = 'force-dynamic';
 
 const LEADERS = ['admin', 'rop', 'okk'];
-const SIM_KINDS = ['sim_call', 'sim_note', 'sim_step', 'sim_email'];
+const SIM_KINDS = ['sim_call', 'sim_note', 'sim_step', 'sim_email', 'no_answer'];
 
 type Who = { managerId: number; preview: boolean; leader: boolean; actor: string; now: Date };
 
@@ -80,6 +80,7 @@ const Body = z.object({
     what: z.string().trim().max(50).optional(),
     urgent: z.boolean().optional(),
     docEventId: z.number().int().positive().optional(),
+    key: z.string().max(100).optional(),
 });
 
 export async function POST(request: Request) {
@@ -101,7 +102,8 @@ export async function POST(request: Request) {
         if (SIM_KINDS.includes(b.kind) && !who.preview) {
             return NextResponse.json({ error: 'Имитация есть только в режиме проверки' }, { status: 400 });
         }
-        if (b.kind !== 'plan_read' && !b.orderId) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
+        if (b.kind === 'next' && !b.key) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
+        if (b.kind !== 'plan_read' && b.kind !== 'next' && !b.orderId) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
         if (b.kind === 'cant_now' && !b.reason) return NextResponse.json({ error: 'Напишите причину' }, { status: 400 });
         if (b.kind === 'doc_needed' && !b.what) return NextResponse.json({ error: 'Какой документ?' }, { status: 400 });
 
@@ -115,6 +117,7 @@ export async function POST(request: Request) {
                 ...(b.what ? { what: b.what } : {}),
                 ...(b.urgent !== undefined ? { urgent: b.urgent } : {}),
                 ...(b.docEventId ? { docEventId: b.docEventId } : {}),
+                ...(b.key ? { key: b.key } : {}),
             },
             actor: who.actor,
             now: who.now,

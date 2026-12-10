@@ -3,6 +3,7 @@ import {
     DEFAULT_NOW_SETTINGS as S,
     blockFor,
     clientClock,
+    countNoAnswers,
     isDone,
     orderQueue,
     pickCurrent,
@@ -152,5 +153,15 @@ describe('часовой пояс клиента', () => {
         expect(moscowShiftByRegion('Республика Саха (Якутия)')).toBe(6);
         expect(moscowShiftByRegion('Нижегородская область')).toBe(0);
         expect(moscowShiftByRegion(null)).toBeNull();
+    });
+});
+
+describe('недозвон по звонкам без ответа', () => {
+    it('три набора подряд — один недозвон', () => {
+        const r = countNoAnswers([at('10:00').toISOString(), at('10:01').toISOString(), at('10:02').toISOString()], S);
+        expect(r.count).toBe(1);
+    });
+    it('второй — только после возврата заказа', () => {
+        expect(countNoAnswers([at('10:00').toISOString(), at('12:05').toISOString()], S).count).toBe(2);
     });
 });
