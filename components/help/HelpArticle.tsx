@@ -24,12 +24,18 @@
  */
 import { Fragment, ReactNode } from 'react';
 
-/** Жирный текст внутри строки. */
+/** Жирный текст и ссылки «[текст](/адрес)» внутри строки. Ссылки — только внутренние. */
 function inline(text: string): ReactNode {
-    return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-        part.startsWith('**') && part.endsWith('**')
-            ? <strong key={i} className="font-semibold text-gray-900">{part.slice(2, -2)}</strong>
-            : <Fragment key={i}>{part}</Fragment>);
+    return text.split(/(\*\*[^*]+\*\*|\[[^\]]+\]\(\/[^)\s]*\))/g).map((part, i) => {
+        if (part.startsWith('**') && part.endsWith('**')) {
+            return <strong key={i} className="font-semibold text-gray-900">{part.slice(2, -2)}</strong>;
+        }
+        const link = /^\[([^\]]+)\]\((\/[^)\s]*)\)$/.exec(part);
+        if (link) {
+            return <a key={i} href={link[2]} className="font-semibold text-blue-700 underline hover:text-blue-900">{link[1]}</a>;
+        }
+        return <Fragment key={i}>{part}</Fragment>;
+    });
 }
 
 export default function HelpArticle({ content }: { content: string }) {
