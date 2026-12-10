@@ -52,6 +52,7 @@ okk:consultant-seed-kb` переписывает таблицу из кода.
 | `code_*` | снимок кода `project_code_file` |
 | `draft_client_email`, `call_client` | кладут действие в `assistant_actions` |
 | `calc` | арифметика вместо устного счёта модели |
+| `tseh_order_parts`, `tseh_parts_search` | ЦехУспех, только чтение (`lib/tseh-parts.ts`): что ушло в заказ, номенклатура, остаток, цена запчасти |
 
 ## Письмо и звонок — через подтверждение
 
