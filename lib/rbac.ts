@@ -156,8 +156,6 @@ export const DEFAULT_ROUTE_RULES: RouteRule[] = [
     { prefix: '/emails', label: 'Письма', description: 'Вся переписка компании: входящие с общего ящика и письма из CRM.', category: 'ОКК', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
     { prefix: '/api/emails', label: 'API писем', description: 'Общий список писем компании.', category: 'ОКК', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
     { prefix: '/calls', label: 'Звонки', description: 'Разговоры отдела продаж с записями и расшифровками.', category: 'ОКК', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
-    { prefix: '/messenger', label: 'Мессенджер', description: 'Рабочий раздел внутренних диалогов.', category: 'Связь', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
-    { prefix: '/api/messenger', label: 'API мессенджера', description: 'Серверные методы мессенджера.', category: 'Связь', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
     /**
      * Бухгалтер видит деньги целиком, но не трогает их.
      *

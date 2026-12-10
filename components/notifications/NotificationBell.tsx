@@ -52,7 +52,7 @@ export default function NotificationBell() {
         }).catch(() => undefined);
     };
 
-    if (pathname === '/login' || pathname.startsWith('/messenger')) return null;
+    if (pathname === '/login') return null;
 
     const shown = onlyUnread ? items.filter((item) => !item.read) : items;
 

@@ -1,14 +1,42 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import {
-    MESSENGER_MAX_AVATAR_SIZE_BYTES,
-    sanitizeAttachmentFileName,
-} from '@/lib/messenger/security';
+    AVATAR_BUCKET,
+    AVATAR_MAX_SIZE_BYTES,
+    AVATAR_USER_PREFIX,
+    sanitizeAvatarFileName,
+} from '@/lib/profile/avatar';
 import { supabase } from '@/utils/supabase';
 
 export const dynamic = 'force-dynamic';
 
 const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+/**
+ * GET /api/auth/avatar?path=avatars/users/… — показать аватар сотрудника.
+ * Любой вошедший видит аватары коллег (они в меню и списках), но только из
+ * папки аватаров пользователей — не произвольный файл хранилища.
+ */
+export async function GET(req: Request) {
+    try {
+        const session = await getSession();
+        if (!session?.user) {
+            return NextResponse.json({ error: 'Требуется вход' }, { status: 401 });
+        }
+
+        const filePath = new URL(req.url).searchParams.get('path') || '';
+        if (!filePath.startsWith(AVATAR_USER_PREFIX) || filePath.includes('..')) {
+            return NextResponse.json({ error: 'Неверный путь к аватару' }, { status: 400 });
+        }
+
+        const { data, error } = await supabase.storage.from(AVATAR_BUCKET).createSignedUrl(filePath, 60);
+        if (error) throw error;
+
+        return NextResponse.redirect(data.signedUrl, { status: 302 });
+    } catch (error: unknown) {
+        return NextResponse.json({ error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });
+    }
+}
 
 export async function POST(req: Request) {
     try {
@@ -26,15 +54,15 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Unsupported avatar type' }, { status: 400 });
         }
 
-        if (fileSize <= 0 || fileSize > MESSENGER_MAX_AVATAR_SIZE_BYTES) {
+        if (fileSize <= 0 || fileSize > AVATAR_MAX_SIZE_BYTES) {
             return NextResponse.json({ error: 'Avatar file is too large' }, { status: 400 });
         }
 
-        const safeFileName = sanitizeAttachmentFileName(fileName);
-        const filePath = `avatars/users/${session.user.id}/${Date.now()}_${safeFileName}`;
+        const safeFileName = sanitizeAvatarFileName(fileName);
+        const filePath = `${AVATAR_USER_PREFIX}${session.user.id}/${Date.now()}_${safeFileName}`;
 
         const { data, error } = await supabase.storage
-            .from('chat-attachments')
+            .from(AVATAR_BUCKET)
             .createSignedUploadUrl(filePath, { upsert: true });
 
         if (error) {

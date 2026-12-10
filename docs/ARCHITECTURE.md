@@ -216,7 +216,6 @@
 |--------|----------|-----|-------------|
 | **ОКК Консультант** | Team OKK | 1-2 min lag | 🔴 CRITICAL |
 | **Legal AI** | Team Legal | 4 sprints | 🟡 HIGH |
-| **Messenger** | Team Messenger | 92% ready | 🟡 HIGH |
 | **Lead Catcher** | Team Sales | Live | 🟢 MEDIUM |
 | **Real-time Pipeline** | Team Infra | < 2 min SLA | 🔴 CRITICAL |
 | **Transcription** | Team Infra | p95 < 5 min | 🟡 HIGH |

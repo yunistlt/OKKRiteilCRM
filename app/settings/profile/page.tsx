@@ -3,9 +3,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
-import PushNotificationsCard from '@/components/messenger/PushNotificationsCard';
-import { prepareAvatarFileForUpload } from '@/lib/messenger/avatar-client';
-import { resolveMessengerAvatarSrc } from '@/lib/messenger/avatar';
+import { prepareAvatarFileForUpload } from '@/lib/profile/avatar-client';
+import { resolveAvatarSrc } from '@/lib/profile/avatar';
 import { uploadFileToSignedStorageUrl } from '@/lib/supabase-browser';
 import { useAsyncAction } from '@/components/ui/useAsyncAction';
 import Spinner from '@/components/ui/Spinner';
@@ -162,7 +161,7 @@ export default function ProfilePage() {
                     <div className="relative group cursor-pointer" onClick={() => fileInputRef.current?.click()}>
                         <div className="w-24 h-24 rounded-full overflow-hidden bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-200">
                             {avatarUrl ? (
-                                <img src={resolveMessengerAvatarSrc(avatarUrl) || avatarUrl} alt="Аватар" className="w-full h-full object-cover" />
+                                <img src={resolveAvatarSrc(avatarUrl) || avatarUrl} alt="Аватар" className="w-full h-full object-cover" />
                             ) : (
                                 <span className="text-3xl font-black text-white">{initials}</span>
                             )}
@@ -259,14 +258,6 @@ export default function ProfilePage() {
                         />
                     </div>
                 </div>
-            </div>
-
-            <div className="mb-6 rounded-3xl border border-gray-100 bg-white p-6 shadow-xl shadow-gray-100 md:p-8">
-                <div className="mb-4">
-                    <h2 className="text-lg font-black text-gray-900 mb-1">Push-уведомления</h2>
-                    <p className="text-sm text-gray-400">Включение уведомлений для этого устройства прямо из настроек аккаунта.</p>
-                </div>
-                <PushNotificationsCard selectedChatId={null} />
             </div>
 
             {/* Feedback */}

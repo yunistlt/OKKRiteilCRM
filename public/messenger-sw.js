@@ -1,3 +1,6 @@
+// 10.12.2026: внутренний мессенджер убран, push-уведомления больше не
+// принимаем. Имя файла и кеша не меняем: браузеры уже держат воркер по этому
+// адресу, новое имя оставило бы старый воркер с push-обработчиком жить.
 // v3: та же логика, что в v2, но новое имя кеша — чтобы у тех, у кого остался
 // старый воркер, при активации сработала чистка (старые чанки кода отдавались
 // после деплоя, и интерфейс не обновлялся: инцидент 01.10.2026).
@@ -59,56 +62,5 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() => caches.match(request))
-  );
-});
-
-self.addEventListener('push', (event) => {
-  if (!event.data) {
-    return;
-  }
-
-  let payload = {};
-  try {
-    payload = event.data.json();
-  } catch {
-    payload = { title: 'OKKRiteilCRM', body: event.data.text() };
-  }
-
-  const title = payload.title || 'Новое сообщение';
-  const body = payload.body || 'В корпоративном мессенджере появилось новое сообщение';
-  const chatId = payload.chat_id;
-  const messageId = payload.message_id;
-  const fallbackUrl = chatId
-    ? `/messenger?chat_id=${encodeURIComponent(chatId)}${messageId ? `&message_id=${encodeURIComponent(messageId)}` : ''}`
-    : '/messenger';
-
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: '/favicon-v2.png',
-      badge: '/favicon-v2.png',
-      data: {
-        url: fallbackUrl,
-        click_action: payload.click_action || fallbackUrl,
-      },
-    })
-  );
-});
-
-self.addEventListener('notificationclick', (event) => {
-  const targetUrl = event.notification?.data?.click_action || event.notification?.data?.url || '/messenger';
-  event.notification.close();
-
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      const matchingClient = clients.find((client) => 'focus' in client);
-
-      if (matchingClient) {
-        matchingClient.navigate(targetUrl);
-        return matchingClient.focus();
-      }
-
-      return self.clients.openWindow(targetUrl);
-    })
   );
 });

@@ -200,8 +200,8 @@ export default function IncomingMailAlerts() {
         return () => clearTimeout(timer);
     }, [alerts]);
 
-    // На странице входа и в мессенджере не мешаем.
-    if (!alerts.length || pathname === '/login' || pathname.startsWith('/messenger')) return null;
+    // На странице входа не мешаем.
+    if (!alerts.length || pathname === '/login') return null;
 
     return (
         <div className="fixed bottom-4 right-4 z-[200] flex max-h-[calc(100vh-2rem)] w-80 flex-col gap-2 overflow-y-auto">
