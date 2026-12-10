@@ -23,6 +23,9 @@ import { useDayPlan } from '@/components/sales-rop/DayPlanContext';
  * у схемы постов и карт разбора (решение владельца 13.10.2026).
  */
 function hideConsultantPath(pathname: string): boolean {
+    // «Что делать сейчас» — работа в карточке заказа: план дня и Семён справа
+    // нужны, как на любом рабочем экране (владелец 10.12.2026).
+    if (pathname.startsWith('/analytics/now')) return false;
     return (
         pathname === '/login' ||
         pathname.startsWith('/messenger') ||
