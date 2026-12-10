@@ -17,6 +17,8 @@ import {
     executeAssistantActionTool,
 } from '@/lib/assistant/action-tools';
 import { MY_DAY_TOOLS, MY_DAY_TOOL_NAMES, executeMyDayTool } from '@/lib/sales-rop/my-day-tools';
+// Производство: что стояло в проданном изделии и какие есть запчасти (10.12.2026).
+import { TSEH_TOOLS, TSEH_TOOL_NAMES, executeTsehConsultantTool } from '@/lib/okk-consultant-tseh-tools';
 
 // Aggregates the consultant's analytical tools (OpenAI function calling):
 // - calc: safe arithmetic (no eval) so the LLM never does mental math
@@ -173,7 +175,7 @@ export function buildConsultantTools(ctx: ConsultantToolContext) {
     // чтение, который больше не пополняется. Семён на вопрос про заказ 41989
     // отвечал по ней «ТД Карусель, Отложено, не оплачен», хотя у нас он в
     // производстве и оплачен. Один источник учёта — наша база.
-    const tools: any[] = [CALC_TOOL, ...ORDERS_TOOLS, ORDER_DOSSIER_TOOL, CLIENT_DOSSIER_TOOL, ...CODE_TOOLS, ...GRADE_TOOLS, ...ASSISTANT_TOOLS];
+    const tools: any[] = [CALC_TOOL, ...ORDERS_TOOLS, ORDER_DOSSIER_TOOL, CLIENT_DOSSIER_TOOL, ...CODE_TOOLS, ...GRADE_TOOLS, ...ASSISTANT_TOOLS, ...TSEH_TOOLS];
 
     // Разбор собственного дня по строкам. Любая цифра, названная человеку,
     // должна раскладываться до исходных данных: звонок с длительностью, заказ с
@@ -196,6 +198,7 @@ export async function executeConsultantTool(name: string, args: any, ctx: Consul
     if (name === CLIENT_DOSSIER_TOOL_NAME) return executeClientDossierTool(args);
     if (CODE_TOOL_NAMES.has(name)) return executeCodeTool(name, args);
     if (GRADE_TOOL_NAMES.has(name)) return executeGradeTool(name, args, ctx);
+    if (TSEH_TOOL_NAMES.has(name)) return executeTsehConsultantTool(name, args);
     if (ASSISTANT_TOOL_NAMES.has(name)) return executeAssistantTool(name, args, ctx);
     if (ASSISTANT_ACTION_TOOL_NAMES.includes(name)) {
         if (ctx.retailCrmManagerId == null) {
