@@ -152,11 +152,14 @@ export async function loadNow(params: {
     const to = new Date(`${date}T23:59:59+03:00`).toISOString();
     const { s, blocks } = await loadNowSettings();
 
-    const newCodes = Object.keys(blocks).filter((k) => blocks[k] === 'new');
-    const tenderCodes = Object.keys(blocks).filter((k) => blocks[k] === 'tender');
-    const hotCodes = Object.keys(blocks).filter((k) => blocks[k] === 'hot');
-
-    const [{ data: manager }, { data: events }, { data: tasks }, { data: leads }, { data: tenders }, { data: statuses }, { data: hot }] =
+    /**
+     * Состав дня (владелец 10.12.2026): три источника, больше ничего.
+     *   1. Заказы, где дата следующего контакта — сегодня (живая, включая
+     *      поставленную днём).
+     *   2. Задачи в карточках заказов со сроком на сегодня.
+     *   3. То, что решил добавить ИИ-РОП (`sales_rop_task`).
+     */
+    const [{ data: manager }, { data: events }, { data: tasks }, { data: dated }, { data: statuses }, { data: dueTasks }] =
         await Promise.all([
             supabase.from('managers').select('first_name, last_name').eq('id', params.managerId).maybeSingle(),
             supabase
@@ -176,27 +179,32 @@ export async function loadNow(params: {
                 .select(ORDER_COLUMNS)
                 .eq('manager_id', params.managerId)
                 .is('crm_deleted_at', null)
-                .in('status', newCodes.length ? newCodes : ['—'])
-                .limit(50),
-            supabase
-                .from('orders')
-                .select(ORDER_COLUMNS)
-                .eq('manager_id', params.managerId)
-                .is('crm_deleted_at', null)
-                .in('status', tenderCodes.length ? tenderCodes : ['—'])
-                .eq('raw_payload->customFields->>data_kontakta', date)
-                .limit(50),
+                .eq('data_kontakta', date)
+                .limit(200),
             supabase.from('crm_statuses').select('code, external_code, name'),
-            // Горячие — каждый день, а не только когда «застоялись»: они ближе
-            // всего к деньгам (решение владельца 10.12.2026).
             supabase
-                .from('orders')
-                .select(ORDER_COLUMNS)
-                .eq('manager_id', params.managerId)
-                .is('crm_deleted_at', null)
-                .in('status', hotCodes.length ? hotCodes : ['—'])
-                .limit(100),
+                .from('order_tasks')
+                .select('order_number, title, due_time')
+                .eq('due_date', date)
+                .eq('done', false)
+                .limit(500),
         ]);
+
+    // Задачи в карточках — только по заказам этого менеджера.
+    const dueByNumber = new Map<string, string[]>();
+    for (const t of ((dueTasks ?? []) as any[])) {
+        const n = String(t.order_number ?? '');
+        if (!n) continue;
+        dueByNumber.set(n, [...(dueByNumber.get(n) ?? []), `${t.due_time ? `${String(t.due_time).slice(0, 5)} ` : ''}${t.title ?? 'задача'}`]);
+    }
+    const { data: taskedOrders } = dueByNumber.size
+        ? await supabase
+            .from('orders')
+            .select(ORDER_COLUMNS)
+            .eq('manager_id', params.managerId)
+            .is('crm_deleted_at', null)
+            .in('number', Array.from(dueByNumber.keys()))
+        : { data: [] as any[] };
 
     const statusName = byStatusCode((statuses ?? []) as any[], (r) => String(r.name ?? ''));
     const ev = ((events ?? []) as any[]);
@@ -209,10 +217,7 @@ export async function loadNow(params: {
         : { data: [] as any[] };
 
     const orderById = new Map<number, OrderRow>();
-    // Дата контакта в будущем — договорённость с клиентом, до неё заказ не
-    // трогаем (закон о неприкосновенной дате), даже горячий.
-    const hotDue = ((hot ?? []) as any[]).filter((o) => !o.contact_date || String(o.contact_date).slice(0, 10) <= date);
-    for (const row of [...((taskOrders ?? []) as any[]), ...((leads ?? []) as any[]), ...((tenders ?? []) as any[]), ...hotDue]) {
+    for (const row of [...((taskOrders ?? []) as any[]), ...((dated ?? []) as any[]), ...((taskedOrders ?? []) as any[])]) {
         orderById.set(Number(row.order_id), row as OrderRow);
     }
     const allIds = Array.from(orderById.keys());
@@ -370,17 +375,22 @@ export async function loadNow(params: {
             clientCardId: t.client_card_id ? Number(t.client_card_id) : null,
             amount: Number(t.amount ?? o?.totalsumm ?? 0),
             reasonCode: t.reason_code ? String(t.reason_code) : null,
-            reason: String(t.reason_text ?? ''),
+            reason: [
+                String(t.reason_text ?? ''),
+                (dueByNumber.get(String(t.order_number ?? o?.number ?? '')) ?? []).length
+                    ? `Задача на сегодня: ${(dueByNumber.get(String(t.order_number ?? o?.number ?? '')) ?? []).join('; ')}`
+                    : null,
+            ].filter(Boolean).join('\n'),
             fallbackStatusName: String(t.status_name ?? ''),
         });
     }
 
-    for (const o of [...hotDue, ...((leads ?? []) as any[]), ...((tenders ?? []) as any[])] as OrderRow[]) {
+    for (const o of [...((dated ?? []) as any[]), ...((taskedOrders ?? []) as any[])] as OrderRow[]) {
         const orderId = Number(o.order_id);
         if (seen.has(orderId)) continue;
         seen.add(orderId);
-        const isTender = tenderCodes.includes(String(o.status));
-        const isHot = hotCodes.includes(String(o.status));
+        const due = dueByNumber.get(String(o.number)) ?? [];
+        const isDated = String(o.contact_date ?? '').slice(0, 10) === date;
         callCard({
             orderId,
             o,
@@ -389,9 +399,10 @@ export async function loadNow(params: {
             clientCardId: null,
             amount: Number(o.totalsumm ?? 0),
             reasonCode: null,
-            reason: isHot
-                ? (o.contact_date ? 'Горячая сделка: дата контакта сегодня или прошла' : 'Горячая сделка: дата следующего контакта не стоит')
-                : isTender ? 'Тендер: на сегодня стоит созвон' : 'Новая заявка — взять в работу',
+            reason: [
+                isDated ? 'Дата следующего контакта — сегодня' : null,
+                due.length ? `Задача на сегодня: ${due.join('; ')}` : null,
+            ].filter(Boolean).join('. '),
             fallbackStatusName: '',
         });
     }
