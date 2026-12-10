@@ -82,6 +82,8 @@ export type NowSettings = {
     noAnswerLimit: number;
     /** Сколько просроченных тендеров добавлять в день: долг раскладывается на несколько дней. */
     overdueTendersPerDay: number;
+    /** Конец рабочего дня по Москве: после него новых порций просрочек не даём. */
+    dayEnd: string;
 };
 
 export const DEFAULT_NOW_SETTINGS: NowSettings = {
@@ -91,6 +93,7 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
     noAnswerReturnMinutes: 120,
     noAnswerLimit: 2,
     overdueTendersPerDay: 20,
+    dayEnd: '18:00',
 };
 
 /** Минуты от полуночи по московским часам. */

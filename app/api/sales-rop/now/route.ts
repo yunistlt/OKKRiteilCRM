@@ -98,7 +98,7 @@ export async function POST(request: Request) {
             return NextResponse.json({ ok: true });
         }
 
-        if (!isEventKind(b.kind) || b.kind === 'take') return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });
+        if (!isEventKind(b.kind) || b.kind === 'take' || b.kind === 'tender_batch') return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });
         if (SIM_KINDS.includes(b.kind) && !who.preview) {
             return NextResponse.json({ error: 'Имитация есть только в режиме проверки' }, { status: 400 });
         }
