@@ -399,6 +399,35 @@ async function loadClientsWithOpenDeal(): Promise<Set<string>> {
 }
 
 /**
+ * Карточки клиентов, у которых есть живая заявка.
+ *
+ * Ключ клиента — ИНН, а одна карточка может держать несколько юрлиц. «Бест
+ * Техсервис» (10.12.2026): в карточке ООО «Бест Техсервис» и ООО «ЛК Спектр»,
+ * живая заявка №54688 без ИНН, а бот по ИНН её не видел и давал два задания
+ * «напомнить о себе» в тот же день. Решение владельца: при живой заявке
+ * развития нет — сверяем ещё и по карточке.
+ */
+async function openDealCards(clientsWithOpenDeal: Set<string>): Promise<Set<number>> {
+    const cards = new Set<number>();
+    const inns: string[] = [];
+    for (const key of Array.from(clientsWithOpenDeal)) {
+        const m = /^(?:cid|cust):(\d+)$/.exec(key);
+        if (m) cards.add(Number(m[1]));
+        else if (/^\d{10,12}$/.test(key)) inns.push(key);
+    }
+    // ИНН — в карточку, частями: длинный список в адресе REST не пролезает.
+    for (let i = 0; i < inns.length; i += 200) {
+        const { data } = await supabase.from('clients').select('id').in('inn', inns.slice(i, i + 200));
+        for (const row of (data ?? []) as any[]) cards.add(Number(row.id));
+    }
+    return cards;
+}
+
+function dropCardsWithOpenDeal(tasks: Task[], cards: Set<number>): Task[] {
+    return tasks.filter((t) => !(t.clientCardId && cards.has(Number(t.clientCardId))));
+}
+
+/**
  * Задачи на развитие клиента: кому что ещё можно продать.
  *
  * Цель — 300 постоянных клиентов со средним чеком 3 млн в год, и достигается она
@@ -487,7 +516,7 @@ async function loadDevelopmentTasks(
 
     const result = Array.from(byManager.values()).flat();
     await attachClientCards(result.map((t) => [t, t.orderId]));
-    return result;
+    return dropCardsWithOpenDeal(result, await openDealCards(clientsWithOpenDeal));
 }
 
 /**
@@ -548,7 +577,7 @@ async function loadReactivationTasks(
 
     const result = Array.from(byManager.values()).flat();
     await attachClientCards(result.map((t) => [t, t.orderId]));
-    return result;
+    return dropCardsWithOpenDeal(result, await openDealCards(clientsWithOpenDeal));
 }
 
 /**
