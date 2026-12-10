@@ -74,15 +74,19 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
     }
 
-    const date = new URL(request.url).searchParams.get('date') || new Date().toISOString().slice(0, 10);
-    const ownManagerId = Number(session.user.retail_crm_manager_id ?? 0);
+    const url = new URL(request.url);
+    const date = url.searchParams.get('date') || new Date().toISOString().slice(0, 10);
     const isChief = CHIEF_ROLES.has(String(session.user.role));
+    // Руководитель проверяет день менеджера («Что делать сейчас», ?as=) — и план
+    // видит его глазами, а не весь отдел.
+    const asManager = isChief ? Number(url.searchParams.get('as') ?? 0) || 0 : 0;
+    const ownManagerId = asManager || Number(session.user.retail_crm_manager_id ?? 0);
 
     const columns =
         'order_id, order_number, client, amount, reason_text, status_name, touched, touch_kind, manager_id, reason_code, weight, client_card_id';
 
     // Менеджер со своим планом видит только его — чужие задачи ему не работа.
-    if (ownManagerId && !isChief) {
+    if (ownManagerId && (!isChief || asManager)) {
         const { data, error } = await supabase
             .from('sales_rop_task')
             .select(columns)

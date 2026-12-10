@@ -74,7 +74,11 @@ export default function DayPlanPanel({
         setLoading(true);
         setError(null);
         try {
-            const response = await fetch('/api/sales-rop/my-plan');
+            // Проверка дня менеджера руководителем: план — того менеджера.
+            const as = window.location.pathname.startsWith('/analytics/now')
+                ? new URLSearchParams(window.location.search).get('as')
+                : null;
+            const response = await fetch(`/api/sales-rop/my-plan${as ? `?as=${encodeURIComponent(as)}` : ''}`);
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'План не загрузился');
             setPlan(data);
