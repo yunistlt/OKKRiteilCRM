@@ -52,6 +52,12 @@ interface OrderDetailsModalProps {
      * (Ирина Гордеева, доработка 99).
      */
     initialPanel?: PanelKind | null;
+    /**
+     * Где встать карточке. По умолчанию — вся рабочая область страницы.
+     * Экран «Что делать сейчас» отдаёт ей блок под своей полосой с отметками,
+     * чтобы карточка была открыта сразу и полоса оставалась видна.
+     */
+    frameSelector?: string;
 }
 
 interface OrderDetails {
@@ -326,7 +332,7 @@ const toArray = (value: any) => {
     return [];
 };
 
-export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, replySubject, initialPanel }: OrderDetailsModalProps) {
+export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, replySubject, initialPanel, frameSelector }: OrderDetailsModalProps) {
 
     const statusName = useStatusNames();
     const names = useDictionaryNames();
@@ -460,7 +466,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
     const [frame, setFrame] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
 
     useEffect(() => {
-        const area = document.querySelector('[data-ui-audit="page-scroller"]');
+        const area = document.querySelector(frameSelector || '[data-ui-audit="page-scroller"]');
         if (!area) {
             setFrame(null);
             return;
@@ -490,7 +496,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
             window.removeEventListener('resize', measure);
             window.removeEventListener('scroll', measure, true);
         };
-    }, []);
+    }, [frameSelector]);
     const [catalogQuery, setCatalogQuery] = useState('');
     const [catalogFound, setCatalogFound] = useState<Array<{
         id: string;
