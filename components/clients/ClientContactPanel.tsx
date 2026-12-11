@@ -114,7 +114,17 @@ export default function ClientContactPanel({
     useLayoutEffect(() => {
         const el = phonesRow.current;
         if (!el) return;
-        const measure = () => setPhonesOverflow(el.scrollWidth > el.clientWidth + 1);
+        const measure = () => {
+            // Номер, влезший наполовину, прячем целиком — обрезанная плашка читается как мусор.
+            let cut = false;
+            Array.from(el.children).forEach((child) => {
+                const node = child as HTMLElement;
+                const fits = allPhones || node.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1;
+                node.style.visibility = fits ? '' : 'hidden';
+                if (!fits) cut = true;
+            });
+            setPhonesOverflow(cut);
+        };
         measure();
         const observer = new ResizeObserver(measure);
         observer.observe(el);
