@@ -73,22 +73,17 @@ function CallButton({ phone, clientId, managerId, onDone }: {
     };
 
     return (
-        <div className="flex items-center justify-between gap-2 border-b border-gray-100 py-1.5">
-            <div className="min-w-0">
-                <div className="truncate font-semibold text-gray-900" title={phone.value}>{phone.value}</div>
-                <div className="truncate text-[11px] text-gray-500">{phone.label}</div>
-            </div>
-            <button
-                type="button"
-                onClick={call}
-                disabled={busy || !managerId || digits.length < 6}
-                title={!managerId ? 'Ваша учётная запись не связана с менеджером — звонить нечем' : `Позвонить на ${phone.value}`}
-                className="flex shrink-0 items-center gap-1 bg-gray-900 px-2 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
-            >
-                {busy ? <Loader size={12} className="animate-spin" /> : <Phone size={12} />}
-                Позвонить
-            </button>
-        </div>
+        <button
+            type="button"
+            onClick={call}
+            disabled={busy || !managerId || digits.length < 6}
+            title={!managerId ? 'Ваша учётная запись не связана с менеджером — звонить нечем' : `Позвонить на ${phone.value} · ${phone.label}`}
+            className="flex max-w-full items-center gap-1 border border-gray-300 px-1.5 py-0.5 hover:border-gray-900 hover:bg-gray-900 hover:text-white disabled:opacity-30"
+        >
+            {busy ? <Loader size={11} className="shrink-0 animate-spin" /> : <Phone size={11} className="shrink-0" />}
+            <span className="font-semibold tabular-nums">{phone.value}</span>
+            <span className="truncate text-[10px] opacity-60">{phone.label}</span>
+        </button>
     );
 }
 
@@ -186,24 +181,28 @@ export default function ClientContactPanel({
 
     return (
         <div className="mb-3 border border-gray-200 bg-white text-xs">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-200 bg-gray-100 px-4 py-2">
+            <div
+                className="flex items-baseline gap-2 border-b border-gray-200 bg-gray-100 px-3 py-1"
+                title="Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется, когда будет звонок или письмо и итог — комментарий и дата следующего контакта."
+            >
                 <span className="font-bold uppercase tracking-wide text-gray-700">Связаться с клиентом</span>
-                <span className="text-[11px] text-gray-500">
-                    Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется,
-                    когда будет звонок или письмо и итог — комментарий и дата следующего контакта.
-                </span>
+                <span className="truncate text-[11px] text-gray-500">звонок или письмо + итог закрывают задачу развития</span>
             </div>
 
             <div className="grid grid-cols-1 gap-px bg-gray-200 lg:grid-cols-3">
                 {/* Позвонить */}
-                <div className="bg-white px-4 py-3">
+                <div className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Позвонить</div>
                     {phones.length === 0 && (
                         <div className="text-gray-500">Телефонов нет — добавьте номер в «Телефоны компании» или контактному лицу.</div>
                     )}
-                    {phones.map((p) => (
-                        <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={(note) => { setCallNote(note); onChanged(); }} />
-                    ))}
+                    {phones.length > 0 && (
+                        <div className="flex max-h-[76px] flex-wrap gap-1 overflow-auto">
+                            {phones.map((p) => (
+                                <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={(note) => { setCallNote(note); onChanged(); }} />
+                            ))}
+                        </div>
+                    )}
                     {!managerId && phones.length > 0 && (
                         <div className="mt-1 text-[11px] text-red-700">Ваша учётная запись не связана с менеджером — звонить нечем. Скажите администратору.</div>
                     )}
@@ -211,28 +210,30 @@ export default function ClientContactPanel({
                 </div>
 
                 {/* Написать письмо */}
-                <div className="bg-white px-4 py-3">
+                <div className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Написать письмо</div>
                     {!letterOpen && (
                         <>
                             {emails.length === 0 && (
                                 <div className="mb-1 text-gray-500">Почты в карточке нет — впишите адрес сами.</div>
                             )}
-                            {emails.map((e) => (
-                                <div key={`${e.value}-${e.label}`} className="flex items-center justify-between gap-2 border-b border-gray-100 py-1.5">
-                                    <div className="min-w-0">
-                                        <div className="truncate font-semibold text-gray-900" title={e.value}>{e.value}</div>
-                                        <div className="truncate text-[11px] text-gray-500">{e.label}</div>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => openLetter(e.value)}
-                                        className="flex shrink-0 items-center gap-1 border border-gray-900 px-2 py-1.5 text-[10px] font-black uppercase tracking-widest text-gray-900 hover:bg-gray-900 hover:text-white"
-                                    >
-                                        <Mail size={12} /> Написать
-                                    </button>
+                            {emails.length > 0 && (
+                                <div className="flex max-h-[76px] flex-wrap gap-1 overflow-auto">
+                                    {emails.map((e) => (
+                                        <button
+                                            key={`${e.value}-${e.label}`}
+                                            type="button"
+                                            onClick={() => openLetter(e.value)}
+                                            title={`Написать на ${e.value} · ${e.label}`}
+                                            className="flex max-w-full items-center gap-1 border border-gray-300 px-1.5 py-0.5 hover:border-gray-900 hover:bg-gray-900 hover:text-white"
+                                        >
+                                            <Mail size={11} className="shrink-0" />
+                                            <span className="truncate font-semibold">{e.value}</span>
+                                            <span className="truncate text-[10px] opacity-60">{e.label}</span>
+                                        </button>
+                                    ))}
                                 </div>
-                            ))}
+                            )}
                             {emails.length === 0 && (
                                 <button
                                     type="button"
@@ -256,7 +257,7 @@ export default function ClientContactPanel({
                             </label>
                             <label className="block">
                                 <span className="text-[11px] text-gray-500">Текст</span>
-                                <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} className="w-full border border-gray-300 px-2 py-1" />
+                                <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className="w-full border border-gray-300 px-2 py-1" />
                             </label>
                             <div className="flex items-center gap-2">
                                 <button
@@ -278,24 +279,35 @@ export default function ClientContactPanel({
                 </div>
 
                 {/* Итог контакта */}
-                <div className="bg-white px-4 py-3">
+                <div className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Итог контакта</div>
-                    <label className="block">
-                        <span className="text-[11px] text-gray-500">Комментарий — чем закончился разговор</span>
-                        <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} className="w-full border border-gray-300 px-2 py-1" />
-                    </label>
-                    <label className="mt-1.5 block">
-                        <span className="text-[11px] text-gray-500">Дата следующего контакта</span>
-                        <input type="date" min={tomorrow()} value={nextDate} onChange={(e) => setNextDate(e.target.value)} className="w-full border border-gray-300 px-2 py-1" />
-                    </label>
-                    <button
-                        type="button"
-                        onClick={saveNote}
-                        disabled={saving || !comment.trim() || !nextDate}
-                        className="mt-2 bg-gray-900 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
-                    >
-                        {saving ? 'Сохраняем…' : 'Записать итог'}
-                    </button>
+                    <textarea
+                        value={comment}
+                        onChange={(e) => setComment(e.target.value)}
+                        rows={2}
+                        placeholder="Чем закончился разговор"
+                        aria-label="Комментарий — чем закончился разговор"
+                        className="w-full border border-gray-300 px-2 py-1"
+                    />
+                    <div className="mt-1 flex items-center gap-1">
+                        <input
+                            type="date"
+                            min={tomorrow()}
+                            value={nextDate}
+                            onChange={(e) => setNextDate(e.target.value)}
+                            title="Дата следующего контакта"
+                            aria-label="Дата следующего контакта"
+                            className="min-w-0 flex-1 border border-gray-300 px-2 py-1"
+                        />
+                        <button
+                            type="button"
+                            onClick={saveNote}
+                            disabled={saving || !comment.trim() || !nextDate}
+                            className="shrink-0 bg-gray-900 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
+                        >
+                            {saving ? 'Сохраняем…' : 'Записать итог'}
+                        </button>
+                    </div>
                     {noteMsg && <div className="mt-2 flex items-center gap-1 text-[11px] text-green-800"><Check size={12} /> {noteMsg}</div>}
                     {noteError && <FormError>{noteError}</FormError>}
                 </div>
@@ -303,10 +315,10 @@ export default function ClientContactPanel({
 
             {log.length > 0 && (
                 <div className="border-t border-gray-200">
-                    <div className="bg-gray-50 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wide text-gray-500">Контакты из карточки</div>
-                    <div className="max-h-48 overflow-auto">
+                    <div className="bg-gray-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Контакты из карточки</div>
+                    <div className="max-h-20 overflow-auto">
                         {log.map((event, index) => (
-                            <div key={`${event.at}-${index}`} className="flex gap-3 border-b border-gray-100 px-4 py-1.5">
+                            <div key={`${event.at}-${index}`} className="flex gap-3 border-b border-gray-100 px-3 py-1">
                                 <span className="w-28 shrink-0 tabular-nums text-gray-500">{ruDateTime(event.at)}</span>
                                 <span className="w-14 shrink-0 font-semibold text-gray-700">{KIND_LABEL[event.kind]}</span>
                                 <span className="min-w-0 flex-1 text-gray-900">
