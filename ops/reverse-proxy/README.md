@@ -29,6 +29,25 @@ Vercel постоянного исходящего IP нет. В nginx доба�
 Менеджер (РФ) ──HTTPS──► VPS в РФ (nginx) ──HTTPS──► Vercel
 ```
 
+## Записи разговоров отдаёт прокси, а не Vercel (добавлено 2026-12-11)
+
+Запись шла Телфин (РФ) → Vercel (Франкфурт) → прокси → браузер, и на участке
+Телфин → Vercel примерно каждая восьмая передача вставала посреди файла (Safari —
+«Ошибка» в плеере). С Mac, прокси и сервера в Амстердаме — 0 сбоев из 225.
+
+```
+браузер → прокси ─auth_request→ Vercel /…/access   («можно?», 204 + X-Recording-Path)
+                 └─────────────→ storage.telphin.ru  (сам файл, куски режет nginx)
+```
+
+- Перехватываются прежние адреса плееров: `/api/proxy/audio`, `/api/okk/proxy-audio`.
+- Права те же: `/access` лежит под адресом плеера и наследует его правило RBAC.
+- Сбой проверки (кроме 401/403) или Телфина → запрос уходит старым путём через
+  Vercel (`@rec_via_vercel`). Ответ нового пути помечен `X-Recording-Via: ru-proxy`.
+- Файлы: `snippets/okk-call-recording-*.conf` → `/etc/nginx/snippets/`, в server 443
+  перед `location /` — `include snippets/okk-call-recording-locations.conf;`.
+- Код проверки: `lib/calls/recording-proxy.ts`.
+
 ## Что НЕ ломается
 - **Vercel Cron** — дёргает деплой напрямую по `*.vercel.app`, мимо прокси.
 - **Вебхуки RetailCRM/Telphin** — идут на `okk.zmksoft.com` → прокси → Vercel (работают).

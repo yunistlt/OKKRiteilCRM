@@ -122,3 +122,57 @@ export async function serveCallRecording(request: Request): Promise<Response> {
         );
     }
 }
+
+/**
+ * Запись идёт пользователю с нашего прокси в РФ, мимо Vercel.
+ *
+ * Разбор 11.12.2026 («Мой день», Safari — «Ошибка»): запись шла из хранилища
+ * Телфина (РФ) на Vercel во Франкфурт и обратно в РФ. На участке
+ * Телфин → Vercel примерно каждая восьмая передача вставала посреди файла
+ * (4 из 32 на проде; ~72 с тишины и «terminated»). Те же записи на Mac, на
+ * прокси в РФ и на сервер в Амстердаме — 0 сбоев из 225.
+ *
+ * Теперь nginx на прокси (ops/reverse-proxy) перехватывает оба адреса записи,
+ * спрашивает здесь «можно?» и сам берёт файл у Телфина: запись границу не
+ * пересекает. Сюда приходит только этот короткий вопрос. Права — те же:
+ * маршрут лежит под адресом плеера и наследует его правило из lib/rbac.ts.
+ *
+ * Если ответ не такой, как nginx ждёт (старая версия кода, сбой), nginx
+ * отправляет запрос по старому пути — в serveCallRecording выше.
+ */
+const STORAGE_HOST = 'storage.telphin.ru';
+const STORAGE_PATH = /^\/[A-Za-z0-9_-]+$/;
+
+/** Путь к записи в хранилище Телфина — или null, если ссылка не оттуда. */
+export function recordingStoragePath(url: string | null): string | null {
+    if (!url) return null;
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:' || parsed.hostname !== STORAGE_HOST) return null;
+        if (parsed.search || !STORAGE_PATH.test(parsed.pathname)) return null;
+        return parsed.pathname;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Ответ nginx на вопрос «можно отдать эту запись?».
+ *
+ * До сюда доходят только пользователи с правом на плеер (middleware). Ссылку
+ * nginx передаёт заголовком X-Original-URI — исходным адресом плеера.
+ * 204 + X-Recording-Path — отдавай; 400 — ссылка чужая, пусть идёт старым путём.
+ */
+export function authorizeCallRecording(request: Request): Response {
+    const original = request.headers.get('x-original-uri');
+    const source = original ? new URL(original, 'https://okk.local') : new URL(request.url);
+    const path = recordingStoragePath(source.searchParams.get('url'));
+
+    if (!path) {
+        return NextResponse.json({ error: 'Эта ссылка не из хранилища записей' }, { status: 400 });
+    }
+    return new Response(null, {
+        status: 204,
+        headers: { 'X-Recording-Path': path, ...NO_STORE_AUDIO_HEADERS },
+    });
+}
