@@ -10,7 +10,7 @@ import postgres from 'postgres';
 
 
 const PAUSE_MS = 250;
-const STOP_MS = 5000;
+const STOP_MS = Number(process.env.STOP_MS || 5000);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
