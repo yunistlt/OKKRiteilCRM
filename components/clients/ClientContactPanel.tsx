@@ -10,8 +10,8 @@
  * Задача развития закрывается, когда за день есть звонок (разговор состоялся)
  * или письмо И итог: комментарий и дата следующего контакта.
  */
-import { useRef, useState } from 'react';
-import { Mail, Phone, Loader, Check } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Mail, Phone, Loader, Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { FormError } from '@/components/ui/FormError';
 
@@ -73,22 +73,17 @@ function CallButton({ phone, clientId, managerId, onDone }: {
     };
 
     return (
-        <div className="flex items-center justify-between gap-2 border-b border-gray-100 py-1.5">
-            <div className="min-w-0">
-                <div className="truncate font-semibold text-gray-900" title={phone.value}>{phone.value}</div>
-                <div className="truncate text-[11px] text-gray-500">{phone.label}</div>
-            </div>
-            <button
-                type="button"
-                onClick={call}
-                disabled={busy || !managerId || digits.length < 6}
-                title={!managerId ? 'Ваша учётная запись не связана с менеджером — звонить нечем' : `Позвонить на ${phone.value}`}
-                className="flex shrink-0 items-center gap-1 bg-gray-900 px-2 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
-            >
-                {busy ? <Loader size={12} className="animate-spin" /> : <Phone size={12} />}
-                Позвонить
-            </button>
-        </div>
+        <button
+            type="button"
+            onClick={call}
+            disabled={busy || !managerId || digits.length < 6}
+            title={!managerId ? 'Ваша учётная запись не связана с менеджером — звонить нечем' : `Позвонить на ${phone.value} · ${phone.label}`}
+            className="flex max-w-full items-center gap-1 border border-gray-300 px-1.5 py-0.5 hover:border-gray-900 hover:bg-gray-900 hover:text-white disabled:opacity-30"
+        >
+            {busy ? <Loader size={11} className="shrink-0 animate-spin" /> : <Phone size={11} className="shrink-0" />}
+            <span className="font-semibold tabular-nums">{phone.value}</span>
+            <span className="truncate text-[10px] opacity-60">{phone.label}</span>
+        </button>
     );
 }
 
@@ -111,6 +106,30 @@ export default function ClientContactPanel({
     const managerId = user?.retail_crm_manager_id ?? null;
 
     const [callNote, setCallNote] = useState<string | null>(null);
+    // Телефоны — в одну строку (живые первыми, порядок задаёт карточка);
+    // не влезли — кнопка «все N» разворачивает.
+    const [allPhones, setAllPhones] = useState(false);
+    const [phonesOverflow, setPhonesOverflow] = useState(false);
+    const phonesRow = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const el = phonesRow.current;
+        if (!el) return;
+        const measure = () => {
+            // Номер, влезший наполовину, прячем целиком — обрезанная плашка читается как мусор.
+            let cut = false;
+            Array.from(el.children).forEach((child) => {
+                const node = child as HTMLElement;
+                const fits = allPhones || node.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1;
+                node.style.visibility = fits ? '' : 'hidden';
+                if (!fits) cut = true;
+            });
+            setPhonesOverflow(cut);
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [phones.length, allPhones]);
 
     // Письмо
     const [letterOpen, setLetterOpen] = useState(false);
@@ -130,8 +149,19 @@ export default function ClientContactPanel({
     const [noteMsg, setNoteMsg] = useState<string | null>(null);
     const [noteError, setNoteError] = useState<string | null>(null);
 
-    const openLetter = (address: string) => {
-        setTo(address);
+    // Почты клиента — галочками в «Кому» (Андрей 11.12.2026), в шапке их нет.
+    const [pickerOpen, setPickerOpen] = useState(false);
+    const splitTo = (value: string) => value.split(/[,;\s]+/).map((a) => a.trim()).filter(Boolean);
+    const chosen = splitTo(to).map((a) => a.toLowerCase());
+    const toggleAddress = (address: string) => {
+        const list = splitTo(to);
+        const has = list.some((a) => a.toLowerCase() === address.toLowerCase());
+        setTo((has ? list.filter((a) => a.toLowerCase() !== address.toLowerCase()) : [...list, address]).join(', '));
+    };
+
+    const openLetter = () => {
+        setTo('');
+        setPickerOpen(emails.length > 0);
         setLetterOpen(true);
         setLetterNote(null);
         setLetterError(null);
@@ -150,6 +180,7 @@ export default function ClientContactPanel({
             const data = await res.json().catch(() => null);
             if (!res.ok) throw new Error(data?.error || 'Письмо не ушло');
             setLetterOpen(false);
+            setPickerOpen(false);
             setSubject('');
             setText('');
             setLetterNote(`Письмо на ${to} отправлено и привязано к клиенту.`);
@@ -186,24 +217,41 @@ export default function ClientContactPanel({
 
     return (
         <div className="mb-3 border border-gray-200 bg-white text-xs">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-200 bg-gray-100 px-4 py-2">
+            <div
+                className="flex items-baseline gap-2 border-b border-gray-200 bg-gray-100 px-3 py-1"
+                title="Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется, когда будет звонок или письмо и итог — комментарий и дата следующего контакта."
+            >
                 <span className="font-bold uppercase tracking-wide text-gray-700">Связаться с клиентом</span>
-                <span className="text-[11px] text-gray-500">
-                    Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется,
-                    когда будет звонок или письмо и итог — комментарий и дата следующего контакта.
-                </span>
+                <span className="truncate text-[11px] text-gray-500">звонок или письмо + итог закрывают задачу развития</span>
             </div>
 
             <div className="grid grid-cols-1 gap-px bg-gray-200 lg:grid-cols-3">
                 {/* Позвонить */}
-                <div className="bg-white px-4 py-3">
+                <div className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Позвонить</div>
                     {phones.length === 0 && (
                         <div className="text-gray-500">Телефонов нет — добавьте номер в «Телефоны компании» или контактному лицу.</div>
                     )}
-                    {phones.map((p) => (
-                        <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={(note) => { setCallNote(note); onChanged(); }} />
-                    ))}
+                    {phones.length > 0 && (
+                        <div className="flex items-start gap-1">
+                            {/* Одна строка; остальное — разворотом (Андрей 11.12.2026). */}
+                            <div ref={phonesRow} className={`flex min-w-0 flex-1 gap-1 ${allPhones ? 'flex-wrap' : 'flex-nowrap overflow-hidden'}`}>
+                                {phones.map((p) => (
+                                    <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={(note) => { setCallNote(note); onChanged(); }} />
+                                ))}
+                            </div>
+                            {(phonesOverflow || allPhones) && (
+                                <button
+                                    type="button"
+                                    onClick={() => setAllPhones(!allPhones)}
+                                    title={allPhones ? 'Свернуть в одну строку' : 'Показать все номера'}
+                                    className="flex shrink-0 items-center gap-0.5 px-1 py-0.5 text-[11px] font-semibold text-blue-700 hover:underline"
+                                >
+                                    {allPhones ? <>свернуть <ChevronUp size={12} /></> : <>все {phones.length} <ChevronDown size={12} /></>}
+                                </button>
+                            )}
+                        </div>
+                    )}
                     {!managerId && phones.length > 0 && (
                         <div className="mt-1 text-[11px] text-red-700">Ваша учётная запись не связана с менеджером — звонить нечем. Скажите администратору.</div>
                     )}
@@ -211,52 +259,61 @@ export default function ClientContactPanel({
                 </div>
 
                 {/* Написать письмо */}
-                <div className="bg-white px-4 py-3">
+                <div className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Написать письмо</div>
                     {!letterOpen && (
-                        <>
-                            {emails.length === 0 && (
-                                <div className="mb-1 text-gray-500">Почты в карточке нет — впишите адрес сами.</div>
-                            )}
-                            {emails.map((e) => (
-                                <div key={`${e.value}-${e.label}`} className="flex items-center justify-between gap-2 border-b border-gray-100 py-1.5">
-                                    <div className="min-w-0">
-                                        <div className="truncate font-semibold text-gray-900" title={e.value}>{e.value}</div>
-                                        <div className="truncate text-[11px] text-gray-500">{e.label}</div>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => openLetter(e.value)}
-                                        className="flex shrink-0 items-center gap-1 border border-gray-900 px-2 py-1.5 text-[10px] font-black uppercase tracking-widest text-gray-900 hover:bg-gray-900 hover:text-white"
-                                    >
-                                        <Mail size={12} /> Написать
-                                    </button>
-                                </div>
-                            ))}
-                            {emails.length === 0 && (
-                                <button
-                                    type="button"
-                                    onClick={() => openLetter('')}
-                                    className="mt-1 flex items-center gap-1 border border-gray-900 px-2 py-1.5 text-[10px] font-black uppercase tracking-widest text-gray-900 hover:bg-gray-900 hover:text-white"
-                                >
-                                    <Mail size={12} /> Новое письмо
-                                </button>
-                            )}
-                        </>
+                        <button
+                            type="button"
+                            onClick={openLetter}
+                            className="flex items-center gap-1 border border-gray-900 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-gray-900 hover:bg-gray-900 hover:text-white"
+                        >
+                            <Mail size={12} /> Новое письмо
+                        </button>
                     )}
                     {letterOpen && (
                         <div className="space-y-1.5">
-                            <label className="block">
+                            <div className="relative">
                                 <span className="text-[11px] text-gray-500">Кому</span>
-                                <input value={to} onChange={(e) => setTo(e.target.value)} className="w-full border border-gray-300 px-2 py-1" placeholder="почта клиента" />
-                            </label>
+                                <div className="flex">
+                                    <input
+                                        value={to}
+                                        onChange={(e) => setTo(e.target.value)}
+                                        className="min-w-0 flex-1 border border-gray-300 px-2 py-1"
+                                        placeholder={emails.length ? 'выберите почты справа или впишите адрес' : 'почта клиента'}
+                                    />
+                                    {emails.length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setPickerOpen(!pickerOpen)}
+                                            title="Почты клиента"
+                                            className="flex shrink-0 items-center border border-l-0 border-gray-300 px-1.5 hover:bg-gray-100"
+                                        >
+                                            <ChevronDown size={14} />
+                                        </button>
+                                    )}
+                                </div>
+                                {pickerOpen && emails.length > 0 && (
+                                    <div className="absolute left-0 right-0 z-20 mt-px max-h-56 overflow-auto border border-gray-300 bg-white shadow-lg">
+                                        {emails.map((e) => (
+                                            <label key={`${e.value}-${e.label}`} className="flex cursor-pointer items-center gap-2 px-2 py-1 hover:bg-gray-50">
+                                                <input type="checkbox" checked={chosen.includes(e.value.toLowerCase())} onChange={() => toggleAddress(e.value)} />
+                                                <span className="truncate font-semibold text-gray-900">{e.value}</span>
+                                                <span className="truncate text-[11px] text-gray-500">{e.label}</span>
+                                            </label>
+                                        ))}
+                                        <button type="button" onClick={() => setPickerOpen(false)} className="w-full border-t border-gray-200 px-2 py-1 text-left text-[11px] font-semibold text-blue-700 hover:bg-gray-50">
+                                            Готово
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                             <label className="block">
                                 <span className="text-[11px] text-gray-500">Тема</span>
                                 <input value={subject} onChange={(e) => setSubject(e.target.value)} className="w-full border border-gray-300 px-2 py-1" placeholder={`Для ${clientName}`} />
                             </label>
                             <label className="block">
                                 <span className="text-[11px] text-gray-500">Текст</span>
-                                <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} className="w-full border border-gray-300 px-2 py-1" />
+                                <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className="w-full border border-gray-300 px-2 py-1" />
                             </label>
                             <div className="flex items-center gap-2">
                                 <button
@@ -267,7 +324,7 @@ export default function ClientContactPanel({
                                 >
                                     {sending ? 'Отправляем…' : 'Отправить'}
                                 </button>
-                                <button type="button" onClick={() => setLetterOpen(false)} className="text-[11px] font-semibold text-gray-500 hover:underline">
+                                <button type="button" onClick={() => { setLetterOpen(false); setPickerOpen(false); }} className="text-[11px] font-semibold text-gray-500 hover:underline">
                                     Отменить
                                 </button>
                             </div>
@@ -278,24 +335,35 @@ export default function ClientContactPanel({
                 </div>
 
                 {/* Итог контакта */}
-                <div className="bg-white px-4 py-3">
+                <div className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Итог контакта</div>
-                    <label className="block">
-                        <span className="text-[11px] text-gray-500">Комментарий — чем закончился разговор</span>
-                        <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} className="w-full border border-gray-300 px-2 py-1" />
-                    </label>
-                    <label className="mt-1.5 block">
-                        <span className="text-[11px] text-gray-500">Дата следующего контакта</span>
-                        <input type="date" min={tomorrow()} value={nextDate} onChange={(e) => setNextDate(e.target.value)} className="w-full border border-gray-300 px-2 py-1" />
-                    </label>
-                    <button
-                        type="button"
-                        onClick={saveNote}
-                        disabled={saving || !comment.trim() || !nextDate}
-                        className="mt-2 bg-gray-900 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
-                    >
-                        {saving ? 'Сохраняем…' : 'Записать итог'}
-                    </button>
+                    <textarea
+                        value={comment}
+                        onChange={(e) => setComment(e.target.value)}
+                        rows={2}
+                        placeholder="Чем закончился разговор"
+                        aria-label="Комментарий — чем закончился разговор"
+                        className="w-full border border-gray-300 px-2 py-1"
+                    />
+                    <div className="mt-1 flex items-center gap-1">
+                        <input
+                            type="date"
+                            min={tomorrow()}
+                            value={nextDate}
+                            onChange={(e) => setNextDate(e.target.value)}
+                            title="Дата следующего контакта"
+                            aria-label="Дата следующего контакта"
+                            className="min-w-0 flex-1 border border-gray-300 px-2 py-1"
+                        />
+                        <button
+                            type="button"
+                            onClick={saveNote}
+                            disabled={saving || !comment.trim() || !nextDate}
+                            className="shrink-0 bg-gray-900 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
+                        >
+                            {saving ? 'Сохраняем…' : 'Записать итог'}
+                        </button>
+                    </div>
                     {noteMsg && <div className="mt-2 flex items-center gap-1 text-[11px] text-green-800"><Check size={12} /> {noteMsg}</div>}
                     {noteError && <FormError>{noteError}</FormError>}
                 </div>
@@ -303,10 +371,10 @@ export default function ClientContactPanel({
 
             {log.length > 0 && (
                 <div className="border-t border-gray-200">
-                    <div className="bg-gray-50 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wide text-gray-500">Контакты из карточки</div>
-                    <div className="max-h-48 overflow-auto">
+                    <div className="bg-gray-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Контакты из карточки</div>
+                    <div className="max-h-20 overflow-auto">
                         {log.map((event, index) => (
-                            <div key={`${event.at}-${index}`} className="flex gap-3 border-b border-gray-100 px-4 py-1.5">
+                            <div key={`${event.at}-${index}`} className="flex gap-3 border-b border-gray-100 px-3 py-1">
                                 <span className="w-28 shrink-0 tabular-nums text-gray-500">{ruDateTime(event.at)}</span>
                                 <span className="w-14 shrink-0 font-semibold text-gray-700">{KIND_LABEL[event.kind]}</span>
                                 <span className="min-w-0 flex-1 text-gray-900">
