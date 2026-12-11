@@ -8,6 +8,10 @@ import { getSession } from '@/lib/auth';
 import { fieldProblems, problemsText } from '@/lib/own-crm/edit-problems';
 import { editOrder } from '@/lib/own-crm/edit-order';
 import { historyActor } from '@/lib/own-crm/history-actor';
+import { hasAnyRole } from '@/lib/rbac';
+import { supabase } from '@/utils/supabase';
+import { resolveOrderRef } from '@/lib/own-crm/order-ref';
+import { DIRECT_TRANSFER_ROLES } from '@/lib/own-crm/transfer-review';
 
 export const dynamic = 'force-dynamic';
 
@@ -86,6 +90,22 @@ export async function POST(request: Request, { params }: { params: { id: string 
             { error: problemsText(problems), problems, details: parsed.error.issues },
             { status: 400 },
         );
+    }
+
+    // Менеджера заказа меняют только админ и РОП; менеджеры — через Семёна
+    // (`/api/orders/[id]/transfer`), решение владельца 11.12.2026. Тот же
+    // менеджер в форме — не смена, сохранение не мешаем.
+    if (parsed.data.managerId && !hasAnyRole(session, [...DIRECT_TRANSFER_ROLES])) {
+        const ref = await resolveOrderRef(orderRowId);
+        const { data: current } = ref
+            ? await supabase.from('orders').select('manager_id').eq('id', ref.id).maybeSingle()
+            : { data: null };
+        if (Number((current as any)?.manager_id) !== Number(parsed.data.managerId)) {
+            return NextResponse.json(
+                { error: 'Сменить менеджера можно только через Семёна: кнопка «Попросить перевести» в карточке заказа' },
+                { status: 403 },
+            );
+        }
     }
 
     const result = await editOrder(orderRowId, {

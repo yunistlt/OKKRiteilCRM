@@ -1,14 +1,14 @@
 'use client';
 
 /**
- * Передача заказа другому менеджеру — прямо в карточке, с обязательной
- * причиной (решение владельца 05.10.2026).
+ * Передача заказа другому менеджеру — прямо в карточке.
  *
- * Причина не формальность: возможность временная, и по накопленным причинам
- * будем учить систему раздавать заказы правильно сразу. Поэтому короткое
- * «надо» не принимается — просим предложение.
+ * С 11.12.2026 (решение владельца) менеджер сам не переводит: пишет
+ * обоснование, Семён сверяет его с базой и переводит или отказывает с
+ * объяснением. Админ и РОП переводят напрямую, с причиной.
  */
 import { useEffect, useState } from 'react';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 type Manager = { id: number; name: string };
 
@@ -32,6 +32,8 @@ export default function ManagerTransfer({
     const [reason, setReason] = useState('');
     const [saving, setSaving] = useState(false);
     const [note, setNote] = useState<string | null>(null);
+    const { user } = useAuth();
+    const direct = ['admin', 'rop'].includes(String((user as any)?.role ?? ''));
 
     useEffect(() => {
         if (!open || managers.length) return;
@@ -52,11 +54,14 @@ export default function ManagerTransfer({
             });
             const payload = await res.json();
             if (!res.ok) throw new Error(payload.error || 'Не удалось передать заказ');
-            setNote(`Заказ передан: ${payload.manager}`);
-            setReason('');
-            setToManagerId('');
-            setOpen(false);
-            onDone?.();
+            if (payload.manager) setNote(`Заказ передан: ${payload.manager}`);
+            else setNote(`Семён: ${payload.answer}`);
+            if (payload.transferred) {
+                setReason('');
+                setToManagerId('');
+                setOpen(false);
+                onDone?.();
+            }
         } catch (e: any) {
             setNote(e.message);
         } finally {
@@ -75,7 +80,7 @@ export default function ManagerTransfer({
                     onClick={() => setOpen((v) => !v)}
                     className="text-blue-600 hover:underline normal-case"
                 >
-                    {open ? 'Отменить' : 'Передать'}
+                    {open ? 'Отменить' : direct ? 'Передать' : 'Попросить перевести'}
                 </button>}
             </div>
             <div className="border border-gray-200 bg-gray-50 px-2 py-1 text-sm text-gray-900">
@@ -98,7 +103,9 @@ export default function ManagerTransfer({
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
                         rows={2}
-                        placeholder="Почему передаёте: дубль заявки, постоянный клиент этого менеджера, очередь…"
+                        placeholder={direct
+                            ? 'Почему передаёте'
+                            : 'Обоснование для Семёна: постоянный клиент, дубль заказа № …, уже работала с клиентом'}
                         className="w-full border border-gray-300 px-2 py-1 text-sm"
                     />
                     <button
@@ -107,7 +114,7 @@ export default function ManagerTransfer({
                         onClick={submit}
                         className="w-full bg-blue-600 px-2 py-1 text-sm text-white disabled:bg-gray-300"
                     >
-                        {saving ? 'Передаём…' : 'Передать заказ'}
+                        {saving ? (direct ? 'Передаём…' : 'Семён проверяет…') : direct ? 'Передать заказ' : 'Отправить Семёну'}
                     </button>
                 </div>
             )}
