@@ -402,6 +402,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
     const [dirty, setDirty] = useState(false);
     const [savingOrder, setSavingOrder] = useState(false);
     const [saveNote, setSaveNote] = useState<string | null>(null);
+    // Отказ сохранения показываем крупно и красным — серую строку не замечали (владелец 11.12.2026).
+    const [saveFailed, setSaveFailed] = useState(false);
     /** На какое письмо отвечаем: адрес, тема и цитата для формы ответа. */
     const [replySource, setReplySource] = useState<{ to: string | null; subject: string | null; quote: string | null } | null>(null);
     /** Новая запись в комментарий: метку ставит система при добавлении. */
@@ -930,6 +932,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
             setDraftManagerComment(String(json?.order?.managerComment ?? ''));
             setDirty(false);
             setSaveNote(null);
+            setSaveFailed(false);
             // Проверка контрагента по ИНН — в фоне, не блокирует показ карточки заказа.
             const inn = json?.order?.inn || json?.raw_payload?.inn || json?.order?.customer_inn;
             if (inn) {
@@ -982,6 +985,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
     const saveOrder = async () => {
         setSavingOrder(true);
         setSaveNote(null);
+        setSaveFailed(false);
         setFieldErrors({});
         /**
          * Новая запись уезжает вместе с остальным по кнопке «Сохранить».
@@ -1071,6 +1075,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
             void fetchDetails();
         } catch (e: any) {
             setSaveNote(e.message);
+            setSaveFailed(true);
         } finally {
             setSavingOrder(false);
         }
@@ -3772,9 +3777,17 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                         >
                             Сохранить и выйти
                         </button>
-                        {saveNote && <span className="text-[11px] text-gray-600">{saveNote}</span>}
+                        {saveNote && saveFailed && (
+                            <span
+                                role="alert"
+                                className="border-2 border-red-600 bg-red-50 px-3 py-1.5 text-sm font-bold leading-snug text-red-700"
+                            >
+                                ⚠ {saveNote}
+                            </span>
+                        )}
+                        {saveNote && !saveFailed && <span className="text-[11px] text-gray-600">{saveNote}</span>}
                         {dirty && !saveNote && <span className="text-[11px] text-amber-700">Есть несохранённые изменения</span>}
-                        <span className="text-[11px] text-gray-500">Enter тоже сохраняет; в комментарии — Ctrl + Enter</span>
+                        {!saveFailed && <span className="text-[11px] text-gray-500">Enter тоже сохраняет; в комментарии — Ctrl + Enter</span>}
                     </div>
                     <button onClick={onClose} className="border border-gray-300 px-3 py-1 text-xs text-gray-600 hover:bg-gray-50">Закрыть</button>
                 </footer>
