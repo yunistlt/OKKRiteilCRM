@@ -115,6 +115,12 @@ export async function POST(request: Request) {
             if (moscowDate(at) !== moscowDate(who.now)) {
                 return NextResponse.json({ error: 'Перезвонить позже можно сегодня. На другой день поставьте дату следующего контакта' }, { status: 400 });
             }
+            // Только после попыток дозвониться по всем номерам клиента (владелец 11.12.2026).
+            const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, peek: true });
+            const card = [day.current, ...day.queue].find((c) => c && c.orderId === b.orderId && c.kind === 'call');
+            if (card?.callLater && !card.callLater.allowed) {
+                return NextResponse.json({ error: card.callLater.hint ?? 'Сначала позвоните клиенту' }, { status: 400 });
+            }
         }
 
         await addNowEvent({

@@ -10,6 +10,7 @@ import {
     isDone,
     doneChecklist,
     orderQueue,
+    callLaterGate,
     pickCurrent,
     type QueueItem,
 } from '@/lib/sales-rop/now-rules';
@@ -275,5 +276,31 @@ describe('doneChecklist — подсказка «до Дальше»', () => {
     });
     it('развитие: два пункта', () => {
         expect(doneChecklist({ kind: 'call', block: 'development', parts: { action: true, note: false, step: false } })).toHaveLength(2);
+    });
+});
+
+describe('«Перезвонить позже» — только после попыток по всем номерам', () => {
+    const keys = (...n: string[]) => new Set(n);
+    it('ни одного звонка — нельзя', () => {
+        const g = callLaterGate({ phones: ['+7 (927) 476-86-05'], dialedKeys: keys(), talked: false });
+        expect(g.allowed).toBe(false);
+        expect(g.hint).toContain('+7 (927) 476-86-05');
+    });
+    it('два номера, набран один — нельзя, видно какой не набран', () => {
+        const g = callLaterGate({ phones: ['8-8652-95-53-34', '8652-34-99-24'], dialedKeys: keys('8652955334'), talked: false });
+        expect(g.allowed).toBe(false);
+        expect(g.phones).toEqual([
+            { number: '8-8652-95-53-34', dialed: true },
+            { number: '8652-34-99-24', dialed: false },
+        ]);
+        expect(g.hint).toContain('8652-34-99-24');
+    });
+    it('набраны все номера — можно', () => {
+        const g = callLaterGate({ phones: ['79292133766', '+7 343 272-68-28'], dialedKeys: keys('9292133766', '3432726828'), talked: false });
+        expect(g.allowed).toBe(true);
+    });
+    it('был разговор — можно, даже если другие номера не набраны', () => {
+        const g = callLaterGate({ phones: ['79292133766', '+7 343 272-68-28'], dialedKeys: keys(), talked: true });
+        expect(g.allowed).toBe(true);
     });
 });

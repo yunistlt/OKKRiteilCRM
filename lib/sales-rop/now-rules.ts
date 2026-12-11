@@ -396,3 +396,32 @@ export function dayProgressOf(day: {
     const done = day.done.filter((c) => !c.extra).length;
     return { planRead: day.planRead, total: left + done, done, left };
 }
+
+/**
+ * «Перезвонить позже» — только после настоящих попыток (владелец 11.12.2026):
+ * либо сегодня уже был разговор с клиентом, либо сегодня набран каждый его
+ * номер. Без этого кнопкой откладывали заказы, не позвонив ни разу (Матвеева,
+ * 11.12.2026: 18 переносов, звонков по ним не было).
+ *
+ * Номер считается набранным, если сегодня был исходящий на него (по последним
+ * 10 цифрам), с ответом или без.
+ */
+export function callLaterGate(params: {
+    phones: string[];
+    dialedKeys: Set<string>;
+    talked: boolean;
+}): { allowed: boolean; phones: Array<{ number: string; dialed: boolean }>; hint: string | null } {
+    const key = (v: string) => v.replace(/\D/g, '').slice(-10);
+    const phones = params.phones.map((number) => ({ number, dialed: params.dialedKeys.has(key(number)) }));
+    if (params.talked) return { allowed: true, phones, hint: null };
+    if (phones.length === 0) return { allowed: true, phones, hint: null };
+    const left = phones.filter((p) => !p.dialed).map((p) => p.number);
+    if (left.length === 0) return { allowed: true, phones, hint: null };
+    return {
+        allowed: false,
+        phones,
+        hint: phones.length === 1
+            ? `Сначала позвоните клиенту: ${left[0]}`
+            : `Сначала наберите все номера клиента. Не набраны: ${left.join(', ')}`,
+    };
+}

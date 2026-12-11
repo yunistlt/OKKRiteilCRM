@@ -254,6 +254,28 @@ function CallLater({ card, busy, act }: { card: NowCard; busy: boolean; act: (b:
         act({ kind: 'call_later', orderId: card.orderId, at: at.toISOString() });
     };
 
+    // Кнопка — только после попыток по всем номерам клиента (владелец 11.12.2026).
+    const gate = card.callLater;
+    if (gate && !gate.allowed) {
+        return (
+            <div className="flex max-w-md flex-col items-end gap-1 text-right">
+                <button type="button" disabled className="border border-gray-300 bg-white px-5 py-3 text-base font-bold text-gray-400">
+                    Перезвонить позже
+                </button>
+                <p className="text-xs text-gray-700">{gate.hint}</p>
+                {gate.phones.length > 1 && (
+                    <ul className="text-xs">
+                        {gate.phones.map((p) => (
+                            <li key={p.number} className={p.dialed ? 'text-green-800' : 'text-red-700'}>
+                                {p.dialed ? '✓' : '✗'} {p.number}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+        );
+    }
+
     if (!open) {
         return (
             <button type="button" disabled={busy} onClick={() => setOpen(true)} className="border border-blue-700 bg-white px-5 py-3 text-base font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">

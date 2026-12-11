@@ -13,12 +13,14 @@
 import { supabase } from '@/utils/supabase';
 import { byStatusCode } from '@/lib/own-crm/status-code';
 import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { orderPhonesOf } from '@/lib/own-crm/phones';
 import {
     BLOCK_TITLES,
     DEFAULT_NOW_SETTINGS,
     DEFAULT_STATUS_BLOCKS,
     NOW_DONE_RULE,
     blockFor,
+    callLaterGate,
     clientClock,
     countNoAnswers,
     formatClock,
@@ -62,6 +64,8 @@ export type NowCard = QueueItem & {
     doneBy: string | null;
     /** Действия совершены — можно нажать «Дальше». */
     ready?: boolean;
+    /** «Перезвонить позже»: можно ли нажать и какие номера уже набраны сегодня. */
+    callLater?: { allowed: boolean; phones: Array<{ number: string; dialed: boolean }>; hint: string | null };
     /** Сверх плана дня: следующая порция просроченных тендеров. */
     extra?: boolean;
     readyText?: string | null;
@@ -138,6 +142,12 @@ type OrderRow = {
     nick_name: string | null;
     first_name: string | null;
     created_at: string | null;
+    payload_phone: string | null;
+    additional_phone: string | null;
+    contact_phones: unknown;
+    customer_phones: unknown;
+    dop2: string | null;
+    dop3: string | null;
 };
 
 const ORDER_COLUMNS = [
@@ -147,6 +157,13 @@ const ORDER_COLUMNS = [
     'legal_name:raw_payload->contragent->>legalName',
     'nick_name:raw_payload->customer->>nickName',
     'first_name:raw_payload->>firstName',
+    // Все телефоны заказа — для «Перезвонить позже» (см. orderPhonesOf).
+    'customer_phones',
+    'payload_phone:raw_payload->>phone',
+    'additional_phone:raw_payload->>additionalPhone',
+    'contact_phones:raw_payload->contact->phones',
+    'dop2:raw_payload->customFields->>dop_telefon2',
+    'dop3:raw_payload->customFields->>dop_telefon3',
 ].join(', ');
 
 export async function loadNow(params: {
@@ -316,7 +333,7 @@ export async function loadNow(params: {
     const allIds = Array.from(orderById.keys());
 
     // Что сегодня было по этим заказам: комментарий, статус, дата, письма, разговоры.
-    const [{ data: history }, { data: emails }, { data: calls }, { data: advices }] = await Promise.all([
+    const [{ data: history }, { data: emails }, { data: calls }, { data: advices }, { data: dialedRows }] = await Promise.all([
         allIds.length
             ? supabase
                 .from('order_history_log')
@@ -338,7 +355,21 @@ export async function loadNow(params: {
         taskOrderIds.length
             ? supabase.from('sales_task_advice').select('order_id, reason_code, action, why, offer').in('order_id', taskOrderIds)
             : Promise.resolve({ data: [] as any[] }),
+        // Какие номера сегодня набирали — «Перезвонить позже» только после
+        // попытки по каждому номеру клиента. Исходящих за день — около сотни.
+        allIds.length
+            ? supabase
+                .from('raw_telphin_calls')
+                .select('to_number_normalized')
+                .eq('direction', 'outgoing')
+                .gte('started_at', from)
+                .lte('started_at', to)
+                .limit(5000)
+            : Promise.resolve({ data: [] as any[] }),
     ]);
+    const dialedKeys = new Set<string>(((dialedRows ?? []) as any[])
+        .map((r) => String(r.to_number_normalized ?? '').replace(/\D/g, '').slice(-10))
+        .filter((k) => k.length >= 6));
 
     /**
      * Итог по развитию клиента (владелец 10.12.2026) — одно из трёх, сегодня:
@@ -525,6 +556,19 @@ export async function loadNow(params: {
             deferReason: lastCant ? String(lastCant.payload?.reason ?? '') : null,
             callBackAt,
             createdDate: p.o?.created_at ? String(p.o.created_at).slice(0, 10) : null,
+            callLater: callLaterGate({
+                phones: p.o ? orderPhonesOf({
+                    payloadPhone: p.o.payload_phone,
+                    additionalPhone: p.o.additional_phone,
+                    phone: p.o.phone,
+                    contactPhones: p.o.contact_phones,
+                    customerPhones: p.o.customer_phones,
+                    dop2: p.o.dop2,
+                    dop3: p.o.dop3,
+                }) : [],
+                dialedKeys,
+                talked: parts.action,
+            }),
             clock: clockFor(p.o),
             orderId: p.orderId,
             orderNumber: p.orderNumber,
