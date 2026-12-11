@@ -134,8 +134,9 @@ describe('отработка', () => {
     it('перенос даты без разговора не закрывает', () => {
         expect(isDone(item({ key: 'x', parts: { action: false, note: false, step: true } }), S)).toBe(false);
     });
-    it('два недозвона закрывают', () => {
-        expect(isDone(item({ key: 'x', noAnswers: 2 }), S)).toBe(true);
+    it('три недозвона закрывают, два — ещё нет (владелец 11.12.2026)', () => {
+        expect(isDone(item({ key: 'x', noAnswers: 2 }), S)).toBe(false);
+        expect(isDone(item({ key: 'x', noAnswers: 3 }), S)).toBe(true);
     });
     it('документ закрывается письмом', () => {
         expect(isDone(item({ key: 'x', kind: 'doc', parts: { action: true, note: false, step: false } }), S)).toBe(true);

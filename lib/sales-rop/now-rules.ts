@@ -92,7 +92,7 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
     clientFrom: 9,
     clientTo: 18,
     noAnswerReturnMinutes: 120,
-    noAnswerLimit: 2,
+    noAnswerLimit: 3,
     overdueTendersPerDay: 20,
     dayEnd: '18:00',
 };
@@ -365,7 +365,7 @@ export function whyHere(item: QueueItem, now: Date, s: NowSettings): string | nu
 export const NOW_DONE_RULE =
     'Заказ отработан, когда есть разговор с клиентом, итог записан в заказ и стоит следующий шаг: '
     + 'дата следующего контакта, смена статуса или отказ с причиной. '
-    + 'Два недозвона за день тоже закрывают заказ.';
+    + 'Три недозвона за день тоже закрывают заказ.';
 
 /**
  * Просроченные тендеры — долгом по частям (владелец 10.12.2026): у Гордеевой
