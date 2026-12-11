@@ -123,6 +123,8 @@ export type MyDay = {
             orderNumber: string | null;
             orderGuessed: boolean;
             answered: boolean;
+            /** Ссылка на запись разговора в хранилище Телфина; null — записи нет. */
+            recordingUrl: string | null;
         }>;
     };
 };
@@ -340,6 +342,7 @@ export async function loadMetrics(managerId: number, today: Date) {
             /** Привязка установлена или номер заказа угадан по телефону клиента. */
             orderGuessed: String(row.order_source ?? '') === 'telefon',
             answered: Boolean(row.answered),
+            recordingUrl: row.recording_url ? String(row.recording_url) : null,
         })),
     };
 }

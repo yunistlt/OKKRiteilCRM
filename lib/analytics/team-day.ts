@@ -67,6 +67,7 @@ export type DayCall = {
     orderNumber: string | null;
     orderGuessed: boolean;
     answered: boolean;
+    recordingUrl: string | null;
 };
 
 /** Письмо клиенту — строка расшифровки цифры «Письма». */
