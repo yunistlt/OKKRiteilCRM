@@ -17,15 +17,18 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const { adoptRequisitesFromOrder } = await import('@/lib/own-crm/client-requisites');
     const sql = postgres(process.env.DATABASE_URL!, { ssl: 'require', max: 1 });
     const rows = await sql`
-        select distinct o.customer->>'id' as id
+        select distinct (o.customer->>'id')::bigint as id
         from orders o join clients c on c.id::text = o.customer->>'id'
-        where o.contragent->>'INN' is not null and (c.inn is null or c.inn = '') and c.merged_into is null`;
+        where o.contragent->>'INN' is not null and (c.inn is null or c.inn = '') and c.merged_into is null
+        order by 1`;
     await sql.end();
     console.log('кандидатов:', rows.length);
 
     const stat = { done: 0, refused: 0, skipped: 0, failed: 0 };
     const refusals: string[] = [];
+    const skip = new Set(String(process.env.SKIP_IDS || '').split(',').filter(Boolean));
     for (const [i, { id }] of rows.entries()) {
+        if (skip.has(String(id))) continue;
         const t = Date.now();
         try {
             const r = await adoptRequisitesFromOrder(id, 'Система: ИНН перенесён из заказа');
