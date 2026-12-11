@@ -45,6 +45,7 @@ okk:consultant-seed-kb` переписывает таблицу из кода.
 | `order_dossier`, `orders_find` | наши `orders` + карточка клиента |
 | `client_dossier` | `clients`, сделки считаем, а не читаем колонку |
 | `day_plan` | `sales_rop_task` |
+| `order_duplicates` | `order_duplicate_candidates` в базе: похожие незакрытые заказы ±30 дней у всех менеджеров |
 | `create_order_task` | задачи заказа, только свои заказы |
 | `team_grades` | `salary_grade` + расклад из `salary_grade_eval.detail` |
 | `salary_*`, `rating_*`, `my_day_*` | только при номере менеджера |

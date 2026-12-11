@@ -5,7 +5,8 @@
  * девочек — уметь выполнять их просьбы: поставить задачи, найти заказ,
  * проанализировать заказы и подсказать».
  *
- * Здесь два инструмента: поиск заказов и постановка задачи по заказу.
+ * Здесь инструменты: план дня, поиск заказов, проверка заказа на дубль и
+ * постановка задачи по заказу.
  *
  * Почему задачу Семён ставит сам, а письма и звонки — нет. Задача живёт внутри
  * системы, видна в карточке заказа и в «Оповещениях», снимается одной кнопкой —
@@ -16,6 +17,7 @@ import { supabase } from '@/utils/supabase';
 import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
 import { formatRub } from '@/lib/format';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
+import { DUPLICATE_WINDOW_DAYS, loadDuplicateCandidates } from '@/lib/orders/duplicates';
 
 /** Сколько заказов отдаём: список для разговора, а не выгрузка. */
 const MAX_ORDERS = 15;
@@ -50,6 +52,21 @@ export const ASSISTANT_TOOLS = [
                     created_from: { type: 'string', description: 'Создан не раньше этой даты, ГГГГ-ММ-ДД' },
                     created_to: { type: 'string', description: 'Создан не позже этой даты, ГГГГ-ММ-ДД' },
                 },
+            },
+        },
+    },
+    {
+        type: 'function' as const,
+        function: {
+            name: 'order_duplicates',
+            description:
+                'Проверить заказ на дубль: найти незакрытые заказы за 30 дней до и после него с тем же клиентом, ИНН, почтой, телефоном или тем же составом — у любого менеджера. Вызывай на «проверь на дубль», «это не дубль?», «есть похожие заказы?», «клиент уже писал?». В ответе перечисли номера заказов и что у каждого совпало; каждый номер пиши со знаком «№» (№900895) — так он станет ссылкой. Решение «дубль или нет» за человеком: ты показываешь кандидатов.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    order_number: { type: 'string', description: 'Номер заказа, который проверяем' },
+                },
+                required: ['order_number'],
             },
         },
     },
@@ -169,6 +186,45 @@ async function findOrders(args: any, ctx: AssistantToolContext): Promise<any> {
     };
 }
 
+/**
+ * Похожие заказы. Ищем у всех менеджеров, а не только у того, кто спрашивает:
+ * дубль почти всегда лежит у соседа — клиент написал на почту и позвонил, и
+ * заявки разошлись по разным людям. Список заказов отдела менеджеру и так
+ * открыт, нового доступа это не даёт.
+ */
+async function findDuplicates(args: any): Promise<any> {
+    const number = String(args?.order_number ?? '').replace(/[^\dА-Яа-яA-Za-z-]/g, '').trim();
+    if (!number) return { available: false, reason: 'Нужен номер заказа.' };
+
+    const { data: order } = await supabase
+        .from('orders')
+        .select('order_id, number')
+        .eq('number', number)
+        .is('crm_deleted_at', null)
+        .maybeSingle();
+    if (!order) return { available: false, reason: `Заказа №${number} нет в базе.` };
+
+    const candidates = (await loadDuplicateCandidates([Number((order as any).order_id)]))
+        .get(Number((order as any).order_id)) ?? [];
+
+    return {
+        available: true,
+        order: number,
+        rule: `Похожими считаем незакрытые заказы за ${DUPLICATE_WINDOW_DAYS} дней до и после этого, у которых совпала карточка клиента, ИНН, почта, телефон или состав. Почта и телефон, общие для пяти и больше клиентов (номер 8-800, ящик посредника), не в счёт.`,
+        found: candidates.length,
+        candidates: candidates.slice(0, MAX_ORDERS).map((c) => ({
+            number: c.orderNumber,
+            client: c.client,
+            status: c.statusName,
+            manager: c.manager,
+            createdAt: c.createdAt,
+            matched: c.matchedText,
+        })),
+        limited: candidates.length > MAX_ORDERS ? `Показаны первые ${MAX_ORDERS} из ${candidates.length}` : undefined,
+        note: candidates.length === 0 ? 'Похожих незакрытых заказов не нашлось.' : undefined,
+    };
+}
+
 async function createTask(args: any, ctx: AssistantToolContext): Promise<any> {
     const orderNumber = String(args?.order_number ?? '').trim();
     const title = String(args?.title ?? '').trim();
@@ -277,6 +333,7 @@ async function dayPlan(args: any, ctx: AssistantToolContext): Promise<any> {
 export async function executeAssistantTool(name: string, args: any, ctx: AssistantToolContext): Promise<any> {
     if (name === 'day_plan') return dayPlan(args, ctx);
     if (name === 'orders_find') return findOrders(args, ctx);
+    if (name === 'order_duplicates') return findDuplicates(args);
     if (name === 'create_order_task') return createTask(args, ctx);
     return { available: false, reason: `Неизвестный инструмент помощника: ${name}` };
 }

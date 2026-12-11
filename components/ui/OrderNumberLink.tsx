@@ -31,9 +31,14 @@ type Props = {
     from?: string;
     /** Открыть в карточке боковую панель: `mail` — сразу переписка. */
     panel?: 'mail';
+    /**
+     * Открыть в новой вкладке. Нужен в «Работе по Моему дню»: девочка сверяет
+     * похожий заказ, а текущий заказ с недописанным итогом остаётся открытым.
+     */
+    newTab?: boolean;
 };
 
-export default function OrderNumberLink({ number, className, fallback = '—', onOpen, from, panel }: Props) {
+export default function OrderNumberLink({ number, className, fallback = '—', onOpen, from, panel, newTab }: Props) {
     const value = number === null || number === undefined ? '' : String(number).trim();
     if (!value) return <span className="text-gray-400">{fallback}</span>;
 
@@ -41,6 +46,8 @@ export default function OrderNumberLink({ number, className, fallback = '—', o
         <Link
             href={`/orders?order=${encodeURIComponent(value)}${from ? `&from=${encodeURIComponent(from)}` : ''}${panel ? `&panel=${panel}` : ''}`}
             className={className ?? 'font-semibold text-blue-700 hover:underline'}
+            target={newTab ? '_blank' : undefined}
+            rel={newTab ? 'noopener' : undefined}
             onClick={(event) => {
                 // Щелчок с Ctrl/Cmd или колесом — человек хочет новую вкладку,
                 // не мешаем.
