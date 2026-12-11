@@ -67,6 +67,60 @@ export function parseRange(header: string | null, size: number): { start: number
     return { start, end: Math.min(end, size - 1) };
 }
 
+/**
+ * Хранилище Телфина иногда рвёт отдачу посреди файла или замолкает.
+ *
+ * Разбор 11.12.2026: Safari в «Моём дне» показывал «Ошибку» — прокси ждал
+ * зависшую загрузку без ограничения, Safari бросал запрос (в nginx — 499),
+ * а через полминуты Vercel писал «terminated». Тот же файл минутой позже
+ * отдавался за 0,5 с. Поэтому каждая попытка ограничена по времени, а
+ * оборванная повторяется. Запись весит 0,2–1 МБ — 10 с на неё с запасом.
+ */
+const ATTEMPT_TIMEOUT_MS = 10_000;
+const ATTEMPTS = 3;
+
+class StorageRefused extends Error {
+    constructor(readonly status: number, statusText: string) {
+        super(`Телфин ответил ${status} ${statusText}`);
+    }
+}
+
+async function downloadOnce(url: string, token: string): Promise<Buffer> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
+    try {
+        const res = await fetch(url, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+            cache: 'no-store',
+        });
+        if (!res.ok) throw new StorageRefused(res.status, res.statusText);
+        // Таймер действует и на тело: обрыв посреди файла ловим здесь же.
+        return Buffer.from(await res.arrayBuffer());
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+export async function downloadRecording(
+    url: string,
+    token: string,
+    download: (url: string, token: string) => Promise<Buffer> = downloadOnce,
+): Promise<Buffer> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+        try {
+            return await download(url, token);
+        } catch (e: any) {
+            lastError = e;
+            // Отказ хранилища (нет файла, нет прав) повтором не лечится.
+            if (e instanceof StorageRefused && e.status < 500) throw e;
+            console.warn(`[Запись разговора] попытка ${attempt} из ${ATTEMPTS} не удалась:`, e?.message);
+        }
+    }
+    throw lastError;
+}
+
 export async function serveCallRecording(request: Request): Promise<Response> {
     const url = new URL(request.url).searchParams.get('url');
 
@@ -79,18 +133,18 @@ export async function serveCallRecording(request: Request): Promise<Response> {
 
     try {
         const token = await getTelphinToken();
-        const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
 
-        if (!res.ok) {
-            console.error('[Запись разговора] Телфин ответил', res.status, res.statusText);
+        /** Запись весит полмегабайта: кусок у Телфина не попросишь, держим целиком. */
+        let file: Buffer;
+        try {
+            file = await downloadRecording(url, token);
+        } catch (e: any) {
+            console.error('[Запись разговора] не отдалась:', e?.message);
             return NextResponse.json(
                 { error: 'Запись разговора не отдалась' },
                 { status: 502, headers: NO_STORE_AUDIO_HEADERS },
             );
         }
-
-        /** Запись весит полмегабайта: кусок у Телфина не попросишь, держим целиком. */
-        const file = Buffer.from(await res.arrayBuffer());
 
         const headers: Record<string, string> = {
             'Content-Type': 'audio/mpeg',
