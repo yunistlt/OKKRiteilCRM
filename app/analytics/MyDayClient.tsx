@@ -21,6 +21,7 @@ import { GradeRaceCard } from '@/components/salary/GradeBoard';
 import { openTaskNote } from '@/lib/sales-rop/touch-rules';
 import Link from 'next/link';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import { taskHref } from '@/components/sales-rop/TaskTargetLink';
 import { Phone, Mail, ArrowRight, Flame, Clock, Lightbulb } from 'lucide-react';
 import { formatRub } from '@/lib/format';
@@ -115,6 +116,7 @@ type MyDay = {
             /** Номер заказа угадан по телефону клиента, привязки нет. */
             orderGuessed: boolean;
             answered: boolean;
+            recordingUrl: string | null;
         }>;
     };
 };
@@ -719,6 +721,9 @@ function CallsBreakdown({ calls }: { calls: MyDay['metrics']['calls'] }) {
                                     ) : (
                                         <span className="text-gray-400">заказ не определён</span>
                                     )}
+                                </td>
+                                <td className="py-1 pl-2 whitespace-nowrap">
+                                    {call.answered ? <CallRecordingButton url={call.recordingUrl} /> : null}
                                 </td>
                             </tr>
                         ))}

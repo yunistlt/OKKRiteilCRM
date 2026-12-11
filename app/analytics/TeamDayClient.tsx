@@ -16,6 +16,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import { formatRub } from '@/lib/format';
 
 type PlanFact = { fact: number; dayPlan: number | null; planNow: number | null; normSource?: 'setting' | 'average' | null };
@@ -54,6 +55,7 @@ type DayCall = {
     orderNumber: string | null;
     orderGuessed: boolean;
     answered: boolean;
+    recordingUrl: string | null;
 };
 type DayLetter = { at: string; to: string; subject: string; orderNumber: string | null };
 type DayLead = { orderId: number; orderNumber: string; at: string; doneBy: string | null; waitingMinutes: number | null };
@@ -550,6 +552,7 @@ function CallsBreakdown({ m }: { m: ManagerDay }) {
                             <th className="px-2 py-1.5">Заказ</th>
                             <th className="px-2 py-1.5">Итог</th>
                             <th className="px-2 py-1.5 text-right">Длительность</th>
+                            <th className="px-2 py-1.5">Запись</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -574,6 +577,9 @@ function CallsBreakdown({ m }: { m: ManagerDay }) {
                                     {c.answered ? 'разговор' : 'не дозвонились'}
                                 </td>
                                 <td className="px-2 py-1 text-right whitespace-nowrap tabular-nums">{duration(c.durationSec)}</td>
+                                <td className="px-2 py-1 whitespace-nowrap">
+                                    {c.answered ? <CallRecordingButton url={c.recordingUrl} /> : null}
+                                </td>
                             </tr>
                         ))}
                     </tbody>
