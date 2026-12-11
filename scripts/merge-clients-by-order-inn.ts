@@ -76,7 +76,8 @@ async function main() {
         )
         select r.id::text, r.root::text,
                (select count(*)::int from orders o where o.customer_id = r.id) as orders,
-               (select count(*)::int from client_contacts cc where cc.client_id = r.id) as contacts
+               (select count(*)::int from client_contacts cc where cc.client_id = r.id
+                   and not exists (select 1 from client_contacts m where m.client_id = r.root and m.contact_id = cc.contact_id)) as contacts
           from roots r`;
     const tails = leftovers.filter((t) => t.orders > 0 || t.contacts > 0);
 
