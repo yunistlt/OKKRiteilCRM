@@ -13,6 +13,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { formatRub } from '@/lib/format';
+import { clientCardHref } from '@/lib/consultant-links';
 
 /** Сколько карточек отдаём на нечёткий запрос: список для выбора, а не простыня. */
 const MAX_CARDS = 5;
@@ -24,7 +25,8 @@ export const CLIENT_DOSSIER_TOOL = {
     function: {
         name: 'client_dossier',
         description:
-            'Досье клиента: карточка (название, ИНН, телефоны, почта), ответственный менеджер, группа компаний, сколько заказов и сколько из них оплачено, последние заказы с суммами и статусами. Вызывай на вопросы «что за клиент», «чей это клиент», «сколько он у нас покупал», «есть ли у него другие юрлица». Ищет по названию, ИНН или номеру карточки.',
+            'Досье клиента: карточка (название, ИНН, телефоны, почта), ответственный менеджер, группа компаний, сколько заказов и сколько из них оплачено, последние заказы с суммами и статусами. Вызывай на вопросы «что за клиент», «чей это клиент», «сколько он у нас покупал», «есть ли у него другие юрлица». Ищет по названию, ИНН или номеру карточки. '
+            + 'Клиента в ответе пиши ссылкой на карточку: [название](cardLink), адрес бери ровно из cardLink; номер заказа — «№54932».',
         parameters: {
             type: 'object',
             properties: {
@@ -160,6 +162,7 @@ async function cardDossier(card: ClientRow): Promise<any> {
 
     return {
         clientId,
+        cardLink: clientCardHref(clientId),
         name: card.company_name || card.contact_name || null,
         inn: card.inn || null,
         phones: phoneList(card.phones),

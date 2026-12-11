@@ -2,6 +2,7 @@ import { supabase } from '@/utils/supabase';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
 import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
 import { phoneKey } from '@/lib/call-binding';
+import { clientCardHref } from '@/lib/consultant-links';
 
 // Досье по одному заказу: всё, что о нём известно.
 //
@@ -21,6 +22,9 @@ export type OrderDossier = {
     status: string;
     amount: number;
     customer: string | null;
+    /** Карточка клиента, чтобы человек провалился в неё из ответа Семёна. */
+    clientId: number | null;
+    clientCardLink: string | null;
     /** Куда писать и кому звонить: без этого письмо не составить. */
     email: string | null;
     phone: string | null;
@@ -147,6 +151,8 @@ export async function orderDossier(orderNumber: string): Promise<OrderDossier | 
         customer: order.customer?.nickName
             ?? order.raw_payload?.contragent?.legalName
             ?? null,
+        clientId: order.customer_id ? Number(order.customer_id) : null,
+        clientCardLink: order.customer_id ? clientCardHref(order.customer_id) : null,
         email,
         phone,
         createdAt: String(order.createdAt ?? '').slice(0, 10),
@@ -170,7 +176,8 @@ export const ORDER_DOSSIER_TOOL = {
         description:
             'Всё, что известно про заказ: комментарий менеджера с хроникой переговоров, ПОЛНАЯ история (смены статусов, правки суммы и состава, отправленные письма) и расшифровки звонков — по этому заказу и по другим заказам того же клиента. '
             + 'phoneCalls — все звонки на телефон клиента из телефонии, включая НЕ привязанные к заказу (boundOrderNumber пусто): если звонок там есть, не говори «звонков нет», а скажи, что он был и не привязан к заказу. '
-            + 'Вызывай ПЕРЕД любым советом по заказу и прочитай целиком: суть обычно лежит не в статусе, а в записи двухнедельной давности.',
+            + 'Вызывай ПЕРЕД любым советом по заказу и прочитай целиком: суть обычно лежит не в статусе, а в записи двухнедельной давности. '
+            + 'Клиента в ответе пиши ссылкой на его карточку: [название](clientCardLink), адрес бери ровно из clientCardLink.',
         parameters: {
             type: 'object',
             properties: {
