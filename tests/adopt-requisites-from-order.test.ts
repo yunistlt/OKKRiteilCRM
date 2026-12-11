@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { state } = vi.hoisted(() => ({
-    state: { card: null as any, order: null as any, updates: [] as any[] },
+    state: { card: null as any, order: null as any, ours: null as any, updates: [] as any[] },
 }));
 
 vi.mock('@/lib/own-crm/client-history', () => ({ writeClientHistory: async () => undefined }));
@@ -26,6 +26,7 @@ vi.mock('@/utils/supabase', () => {
                 select: () => chain(() => {
                     if (table === 'clients') return state.card ? [state.card] : [];
                     if (table === 'orders') return state.order ? [state.order] : [];
+                    if (table === 'legal_entities') return state.ours ? [state.ours] : [];
                     return [];
                 }),
                 update: (row: any) => {
@@ -45,6 +46,7 @@ beforeEach(() => {
         number: '54010',
         contragent: { legalName: 'ООО «Проектинтертехника»', INN: '7804348753', KPP: '780201001' },
     };
+    state.ours = null;
     state.updates = [];
 });
 
@@ -76,5 +78,15 @@ describe('перенос реквизитов из заказа в карточ�
     it('в заказах ИНН нет — переносить нечего', async () => {
         state.order = null;
         expect(await adoptRequisitesFromOrder(74726, 'Парфёнова Елена')).toEqual({ inn: null, problem: null });
+    });
+
+    it('ИНН нашего юрлица в карточку клиента не пишет', async () => {
+        state.card.company_name = 'ООО "ЗМК"';
+        state.order.contragent = { legalName: 'ООО "ЗМК"', INN: '6324017492' };
+        state.ours = { short_name: 'ООО «ЗМК»' };
+        const result = await adoptRequisitesFromOrder(11550, 'Парфёнова Елена');
+        expect(result.inn).toBeNull();
+        expect(result.problem).toContain('наше юрлицо');
+        expect(state.updates).toEqual([]);
     });
 });

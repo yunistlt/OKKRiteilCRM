@@ -520,6 +520,18 @@ export async function adoptRequisitesFromOrder(
     const inn = innDigits(fromOrder.inn);
     if (!inn || (inn.length !== 10 && inn.length !== 12)) return { inn: null, problem: null };
 
+    // ИНН наших юрлиц (`legal_entities`) — не клиент: в заказах 2016–2021
+    // «ООО ЗМК» стоит контрагентом внутренних передач ЗМК → ПОБТ (карточка
+    // 11550, 401 заказ в статусе zmk-pobt). Наш ИНН в карточку клиента не пишем.
+    const { data: ours } = await supabase.from('legal_entities').select('short_name').eq('inn', inn).maybeSingle();
+    if (ours) {
+        return {
+            inn: null,
+            problem: `Сохранить нельзя: в заказе №${text(last.number) ?? '—'} покупателем стоит наше юрлицо `
+                + `${(ours as any).short_name || ''} (ИНН ${inn}). Это не клиент — внесите в карточку ИНН клиента.`,
+        };
+    }
+
     const cardName = text((card as any).legalName) || text((card as any).company_name);
     if (fromOrder.legalName && cardName && !sameCompany(fromOrder.legalName, cardName)) {
         return {
