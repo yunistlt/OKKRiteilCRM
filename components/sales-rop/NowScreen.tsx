@@ -299,7 +299,7 @@ function CallLater({ card, date, busy, act }: { card: NowCard; date: string; bus
     if (gate && !gate.allowed) {
         return (
             <div className="flex max-w-md flex-col items-end gap-1 text-right">
-                <button type="button" disabled className="border border-gray-300 bg-white px-5 py-3 text-base font-bold text-gray-400">
+                <button type="button" disabled className="border border-gray-300 bg-white px-4 py-1.5 text-sm font-bold text-gray-400">
                     Перезвонить позже
                 </button>
                 <p className="text-xs text-gray-700">{gate.hint}</p>
@@ -318,7 +318,7 @@ function CallLater({ card, date, busy, act }: { card: NowCard; date: string; bus
 
     if (!open) {
         return (
-            <button type="button" disabled={busy} onClick={() => setOpen(true)} className="border border-blue-700 bg-white px-5 py-3 text-base font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
+            <button type="button" disabled={busy} onClick={() => setOpen(true)} className="border border-blue-700 bg-white px-4 py-1.5 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
                 Перезвонить позже
             </button>
         );
@@ -346,9 +346,9 @@ function CallLater({ card, date, busy, act }: { card: NowCard; date: string; bus
 function ToNext({ card }: { card: NowCard }) {
     const list = doneChecklist(card);
     return (
-        <div className="border-l-4 border-blue-700 bg-blue-50 px-3 py-2 text-sm text-gray-900">
+        <div className="min-w-0 border-l-4 border-blue-700 bg-blue-50 px-3 py-1.5 text-sm text-gray-900 lg:max-w-[40%]">
             <p className="font-bold">До кнопки «Дальше»:</p>
-            <ul className="mt-1 space-y-0.5">
+            <ul>
                 {list.map((x) => (
                     <li key={x.label} className={x.ok ? 'text-green-800' : 'text-red-700'}>
                         {x.ok ? '✓' : '✗'} {x.label}
@@ -356,9 +356,43 @@ function ToNext({ card }: { card: NowCard }) {
                 ))}
             </ul>
             {card.kind === 'call' && !card.byMail && (
-                <p className="mt-1 text-xs text-gray-700">Не дозвонились — заказ отложится сам, «Дальше» появится.</p>
+                <p className="text-xs text-gray-700">Не дозвонились — заказ отложится сам, «Дальше» появится.</p>
             )}
         </div>
+    );
+}
+
+/**
+ * Подсказки над карточкой можно свернуть в одну строку — они занимали пол
+ * экрана (Гордеева, заказ 900901, 11.12.2026). Выбор помнит браузер.
+ */
+const FOLD_KEY = 'now-hints-folded';
+
+function useFolded(): [boolean, (v: boolean) => void] {
+    const [folded, setFolded] = useState(false);
+    useEffect(() => {
+        try { setFolded(localStorage.getItem(FOLD_KEY) === '1'); } catch { /* приватный режим */ }
+    }, []);
+    const set = (v: boolean) => {
+        setFolded(v);
+        try { localStorage.setItem(FOLD_KEY, v ? '1' : '0'); } catch { /* приватный режим */ }
+    };
+    return [folded, set];
+}
+
+function FoldedHints({ card, duplicates, onOpen }: { card: NowCard; duplicates: number; onOpen: () => void }) {
+    const list = card.ready ? [] : doneChecklist(card);
+    const left = list.filter((x) => !x.ok).length;
+    return (
+        <button type="button" onClick={onOpen} className="flex flex-wrap items-center gap-x-3 border-l-4 border-blue-700 bg-blue-50 px-3 py-1 text-left text-sm text-gray-900 hover:bg-blue-100">
+            {list.length > 0 && (
+                <span className={left ? 'text-red-700' : 'text-green-800'}>
+                    До «Дальше»: {left ? `не сделано ${left} из ${list.length}` : 'всё сделано'}
+                </span>
+            )}
+            {duplicates > 0 && <span className="font-semibold text-amber-800">Возможный дубль: {duplicates}</span>}
+            <span className="text-blue-700 underline">Показать подсказки</span>
+        </button>
     );
 }
 
@@ -392,6 +426,8 @@ function WorkArea({ card, date, busy, act, onRefresh }: { card: NowCard; date: s
     // Похожие заказы у новой заявки — проверить на дубль до работы (владелец
     // 11.12.2026). Спрашиваем один раз на заказ, таймер выше их не трогает.
     const duplicates = useDuplicates(card.block === 'new' ? card.orderId : null);
+    const [folded, setFolded] = useFolded();
+    const hasHints = !card.ready || duplicates.length > 0;
 
     // Карточка заказа встаёт до низа окна.
     useLayoutEffect(() => {
@@ -402,25 +438,36 @@ function WorkArea({ card, date, busy, act, onRefresh }: { card: NowCard; date: s
         fit();
         window.addEventListener('resize', fit);
         return () => window.removeEventListener('resize', fit);
-    }, [card.ready, card.key, duplicates.length]);
+    }, [card.ready, card.key, duplicates.length, folded]);
 
     return (
         <div>
-            {!card.ready && (
-                <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-                    <ToNext card={card} />
-                    {card.kind === 'call' && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
+            {/* Подсказки и кнопки — одним рядом, а не друг под другом: сверху
+                уходило пол экрана (Гордеева, заказ 900901, 11.12.2026). */}
+            <div className="mb-2 flex flex-wrap items-stretch gap-2 lg:flex-nowrap">
+                {folded && hasHints ? (
+                    <FoldedHints card={card} duplicates={duplicates.length} onOpen={() => setFolded(false)} />
+                ) : (
+                    <>
+                        {!card.ready && <ToNext card={card} />}
+                        <DuplicatesBar list={duplicates} />
+                    </>
+                )}
+                <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
+                    {!card.ready && card.kind === 'call' && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
+                    {card.ready && (
+                        <button type="button" disabled={busy} onClick={() => { void act({ kind: 'next', key: card.key }).then(setNextError); }} className="bg-blue-700 px-8 py-2 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
+                            Дальше
+                        </button>
+                    )}
+                    {card.ready && nextError && <p className="text-sm font-semibold text-red-700">{nextError}</p>}
+                    {!folded && hasHints && (
+                        <button type="button" onClick={() => setFolded(true)} className="px-1 text-sm text-blue-700 hover:underline">
+                            Свернуть подсказки
+                        </button>
+                    )}
                 </div>
-            )}
-            <DuplicatesBar list={duplicates} />
-            {card.ready && (
-                <div className="mb-2 flex flex-col items-end gap-1">
-                    <button type="button" disabled={busy} onClick={() => { void act({ kind: 'next', key: card.key }).then(setNextError); }} className="bg-blue-700 px-8 py-3 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
-                        Дальше
-                    </button>
-                    {nextError && <p className="text-sm font-semibold text-red-700">{nextError}</p>}
-                </div>
-            )}
+            </div>
             <div ref={frameRef} data-now-order-frame className="relative overflow-auto" style={{ height }}>
                 {/* Развитие — разговор с клиентом, а не работа по заказу: открываем
                     карточку клиента. Задача привязана к его последнему заказу, а это
@@ -469,23 +516,26 @@ function DuplicatesBar({ list }: { list: DuplicateCandidate[] }) {
         .map((kind) => ({ kind, items: list.filter((d) => d.kind === kind) }))
         .filter((g) => g.items.length);
     return (
-        <div className="mb-2 border-l-4 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+        <div className="min-w-0 flex-1 border-l-4 border-amber-500 bg-amber-50 px-3 py-1.5 text-sm text-amber-950">
             <p className="font-bold">Возможный дубль — проверьте, прежде чем браться за заявку</p>
             {groups.map((g) => {
                 const shown = g.items.slice(0, 5);
                 return (
-                    <div key={g.kind} className="mt-1">
+                    <div key={g.kind} className="mt-0.5">
                         <p className="font-semibold">{KIND_LABEL[g.kind]}:</p>
-                        <ul className="space-y-0.5">
-                            {shown.map((d) => (
-                                <li key={d.orderNumber}>
-                                    №<OrderNumberLink number={d.orderNumber} newTab className="font-semibold text-blue-700 hover:underline" />
-                                    {' '}— {g.kind === 'tender' && d.matchedItems ? d.matchedItems : d.matchedText} · {d.statusName}{d.manager ? ` · ${d.manager}` : ''}{d.client ? ` · ${d.client}` : ''}
-                                </li>
-                            ))}
+                        <ul>
+                            {shown.map((d) => {
+                                const text = `${g.kind === 'tender' && d.matchedItems ? d.matchedItems : d.matchedText} · ${d.statusName}${d.manager ? ` · ${d.manager}` : ''}${d.client ? ` · ${d.client}` : ''}`;
+                                return (
+                                    <li key={d.orderNumber} className="truncate" title={`№${d.orderNumber} — ${text}`}>
+                                        №<OrderNumberLink number={d.orderNumber} newTab className="font-semibold text-blue-700 hover:underline" />
+                                        {' '}— {text}
+                                    </li>
+                                );
+                            })}
                         </ul>
                         {g.items.length > shown.length && (
-                            <p className="mt-0.5 text-xs">И ещё {g.items.length - shown.length} — спросите Семёна: «проверь на дубль».</p>
+                            <p className="text-xs">И ещё {g.items.length - shown.length} — спросите Семёна: «проверь на дубль».</p>
                         )}
                     </div>
                 );
