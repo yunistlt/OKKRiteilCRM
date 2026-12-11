@@ -17,6 +17,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { writeClientHistory } from '@/lib/own-crm/client-history';
+import { sameCompany } from '@/lib/own-crm/same-company';
 
 export type Requisites = {
     contragentType: string | null;
@@ -475,4 +476,73 @@ export async function saveClientRequisites(
     }
 
     throw new Error(`Не удалось сохранить реквизиты: ${error.message}`);
+}
+
+/**
+ * Перенести в карточку клиента реквизиты, которые карточка показывает из заказа.
+ *
+ * Карточка без своих реквизитов показывает их из последнего заказа клиента
+ * (`loadClientRequisites`, `source: 'order'`). Человек видит ИНН и считает
+ * карточку заполненной, а ворота сохранения заказа (ЗАКОН 10.12.2026) смотрят
+ * только `clients.inn` — и отвечают «в карточке нет ИНН». Так 11.12.2026
+ * Елена Парфёнова не могла сохранить заказ №54010: ИНН ООО «Проектинтертехника»
+ * на экране был, в карточке — нет. Таких карточек 3 233.
+ *
+ * Сохранение заказа человеком — то же «Править → Сохранить», к которому
+ * зовёт подсказка под реквизитами: переносим поля, которых в карточке нет,
+ * от имени этого человека, с записью в историю карточки.
+ *
+ * Не переносим, если юрлицо в заказе другое (случай «Росхимзащиты» 05.10.2026)
+ * или ИНН уже стоит в другой карточке — тогда возвращаем объяснение словами.
+ */
+export async function adoptRequisitesFromOrder(
+    clientId: unknown,
+    actor?: string | null,
+): Promise<{ inn: string | null; problem: string | null }> {
+    const id = String(clientId ?? '').trim();
+    if (!/^\d+$/.test(id)) return { inn: null, problem: null };
+
+    const { data: card } = await supabase.from('clients').select(CLIENT_COLUMNS).eq('id', id).maybeSingle();
+    if (!card) return { inn: null, problem: null };
+    const fromCard = rowToRequisites(card);
+
+    const { data: orders } = await supabase
+        .from('orders')
+        .select('number, "contragent"')
+        .filter('customer->>id', 'eq', id)
+        .not('contragent->>INN', 'is', null)
+        .order('createdAt', { ascending: false })
+        .limit(1);
+    const last = (orders || [])[0] as any;
+    if (!last?.contragent) return { inn: null, problem: null };
+
+    const fromOrder = fromOrderContragent(last.contragent);
+    const inn = innDigits(fromOrder.inn);
+    if (!inn || (inn.length !== 10 && inn.length !== 12)) return { inn: null, problem: null };
+
+    const cardName = text((card as any).legalName) || text((card as any).company_name);
+    if (fromOrder.legalName && cardName && !sameCompany(fromOrder.legalName, cardName)) {
+        return {
+            inn: null,
+            problem: `Сохранить нельзя: ИНН ${inn} в карточке клиента показан из заказа №${text(last.number) ?? '—'}, `
+                + `но юрлицо там другое — ${fromOrder.legalName}. Проверьте, тот ли это заказчик, `
+                + 'и внесите ИНН в карточку клиента («Править» → «Сохранить»).',
+        };
+    }
+
+    // Только то, чего в карточке нет: заполненное человеком не трогаем.
+    const delta: Partial<Requisites> = {};
+    for (const key of Object.keys(fromOrder) as Array<keyof Requisites>) {
+        if (!fromCard[key] && fromOrder[key]) delta[key] = fromOrder[key];
+    }
+
+    try {
+        await saveClientRequisites(id, delta, actor);
+    } catch (error) {
+        if (error instanceof DuplicateInnError || error instanceof InnLockedError) {
+            return { inn: null, problem: `Сохранить нельзя: ${error.message}` };
+        }
+        throw error;
+    }
+    return { inn, problem: null };
 }

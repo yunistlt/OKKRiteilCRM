@@ -9,6 +9,7 @@ import { editOwnOrder } from './own-orders';
 import { prependComment } from './comment-entries';
 import { resolveOrderRef } from './order-ref';
 import { INN_CARD_MESSAGE, INN_SAVE_FREE_STATUSES, cardInn } from './inn-gate';
+import { adoptRequisitesFromOrder } from './client-requisites';
 
 export type EditableItem = {
     /** id позиции в RetailCRM. Пусто — позиция новая. */
@@ -179,8 +180,13 @@ export async function editOrder(orderKey: number, edit: OrderEdit): Promise<Edit
     if (byHuman) {
         const nextStatus = String(edit.statusCode ?? (order as any).status ?? '');
         if (!(INN_SAVE_FREE_STATUSES as readonly string[]).includes(nextStatus)) {
-            const inn = await cardInn(edit.customerId ?? (order as any).card_id);
-            if (!inn) return { ok: false, reason: INN_CARD_MESSAGE };
+            const clientId = edit.customerId ?? (order as any).card_id;
+            if (!(await cardInn(clientId))) {
+                // Карточка могла показывать ИНН из старого заказа — переносим его
+                // в карточку от имени человека (`adoptRequisitesFromOrder`).
+                const adopted = await adoptRequisitesFromOrder(clientId, edit.actorName ?? null);
+                if (!adopted.inn) return { ok: false, reason: adopted.problem ?? INN_CARD_MESSAGE };
+            }
         }
     }
 
