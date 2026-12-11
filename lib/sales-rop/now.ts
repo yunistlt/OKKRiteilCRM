@@ -381,6 +381,43 @@ export async function loadNow(params: {
             if (createdToday || dateSet || tasked.has(String(o.number))) devDone.add(card);
             if (spoke.has(Number(o.order_id))) devTalked.add(card);
         }
+
+        /**
+         * Контакт из самой карточки клиента (Андрей 11.12.2026): звонок с
+         * разговором или письмо оттуда — это разговор; итог там же
+         * (комментарий + дата следующего контакта) — это и итог, и шаг.
+         * Привязка к клиенту, не к заказу: см. lib/client-contact.ts.
+         */
+        const cardIds = devCards.map(Number);
+        const [{ data: boundCalls }, { data: cardLetters }, { data: cardNotes }] = await Promise.all([
+            supabase.from('client_call_bindings').select('call_key, client_id').in('client_id', cardIds).gte('bound_at', from).lte('bound_at', to),
+            supabase.from('client_email_sends').select('client_id').in('client_id', cardIds).gte('created_at', from).lte('created_at', to),
+            supabase.from('client_contact_notes').select('client_id, next_contact_at').in('client_id', cardIds).gte('created_at', from).lte('created_at', to),
+        ]);
+        for (const l of (cardLetters ?? []) as any[]) devTalked.add(Number(l.client_id));
+        for (const n of (cardNotes ?? []) as any[]) {
+            if (String(n.next_contact_at ?? '') > date) devDone.add(Number(n.client_id));
+        }
+        const bound = (boundCalls ?? []) as any[];
+        if (bound.length) {
+            const answeredKeys = new Set(((devCalls ?? []) as any[])
+                .filter((c) => c.answered)
+                .map((c) => String(c.telphin_call_id).toUpperCase()));
+            // Звонок из карточки клиента не привязан к заказу, поэтому в
+            // списке дня по заказам его нет — спрашиваем разговор отдельно.
+            const keys = bound.map((b) => String(b.call_key));
+            const { data: raw } = await supabase
+                .from('raw_telphin_calls')
+                .select('telphin_call_id, recording_url, raw_payload')
+                .in('telphin_call_id', [...keys, ...keys.map((k) => k.toLowerCase())]);
+            for (const r of (raw ?? []) as any[]) {
+                const cdr = Array.isArray(r.raw_payload?.cdr) ? r.raw_payload.cdr : [];
+                if (r.recording_url || cdr.some((c: any) => Number(c?.duration ?? 0) > 0)) {
+                    answeredKeys.add(String(r.telphin_call_id).toUpperCase());
+                }
+            }
+            for (const b of bound) if (answeredKeys.has(String(b.call_key))) devTalked.add(Number(b.client_id));
+        }
     }
 
     const noted = new Set<number>();

@@ -152,6 +152,18 @@ export interface SendOrderEmailResult {
  */
 export async function sendOrderEmail(input: SendOrderEmailInput): Promise<SendOrderEmailResult> {
     const subject = buildOrderThreadSubject(input.orderNumber, input.subjectText, input.seq ?? 1);
+    return sendTrackedEmail({ ...input, subject });
+}
+
+/**
+ * То же письмо, что по заказу (SMTP + копия в «Отправленные»), но с готовой
+ * темой — без тега заказа. Нужно письму из карточки клиента: оно про компанию,
+ * а не про заказ (Андрей 11.12.2026).
+ */
+export async function sendTrackedEmail(
+    input: Omit<SendOrderEmailInput, 'orderNumber' | 'subjectText' | 'seq'> & { subject: string },
+): Promise<SendOrderEmailResult> {
+    const subject = input.subject;
 
     if (!isEmailConfigured()) {
         return { sent: false, appendedToSent: false, subject, error: 'smtp_not_configured' };

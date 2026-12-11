@@ -187,6 +187,17 @@ async function moveLinks(main: string, dup: string): Promise<void> {
     const { error: taskError } = await supabase.from('sales_rop_task').update({ client_card_id: mainId }).eq('client_card_id', dupId);
     if (taskError) throw new Error(`Задачи по клиенту не перенеслись: ${taskError.message}`);
 
+    // Звонки, письма и итоги контакта из карточки — тоже на главную: иначе
+    // они пропадут из ленты и перестанут закрывать задачу развития.
+    for (const [table, label] of [
+        ['client_call_bindings', 'Звонки из карточки'],
+        ['client_email_sends', 'Письма из карточки'],
+        ['client_contact_notes', 'Итоги контакта'],
+    ] as const) {
+        const { error } = await supabase.from(table).update({ client_id: mainId }).eq('client_id', dupId);
+        if (error) throw new Error(`${label} не перенеслись: ${error.message}`);
+    }
+
     // В группе компаний карточка может стоять только в одной группе. Главная
     // уже в группе — её группа и остаётся; нет — встаёт в группу дубля.
     const { data: members } = await supabase.from('company_group_members').select('client_id, group_id').in('client_id', [mainId, dupId]);

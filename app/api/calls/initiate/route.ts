@@ -3,6 +3,8 @@ import { bestEffortInsertOutgoingLegacyCall } from '@/lib/telphin-legacy-compat'
 import { upsertCanonicalTelphinCall } from '@/lib/telphin-webhook-sync';
 import { initiateManagerOutgoingCall } from '@/lib/telphin';
 import { broadcastCallEvent } from '@/lib/call-broadcast';
+import { actorName, bindCallToClient } from '@/lib/client-contact';
+import { getSession } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,6 +26,8 @@ export async function POST(req: NextRequest) {
       phoneNumber,
       managerId,
       orderId,
+      // Звонок из карточки клиента: привязываем к клиенту, а не к заказу.
+      clientId,
       simulateError = false,
       mockErrorMessage,
     } = await req.json();
@@ -38,6 +42,7 @@ export async function POST(req: NextRequest) {
     let callSid: string;
   const normalizedManagerId = parseInt(String(managerId), 10);
   const normalizedOrderId = orderId ? parseInt(String(orderId), 10) : null;
+  const normalizedClientId = !normalizedOrderId && clientId ? parseInt(String(clientId), 10) : null;
 
     if (shouldMock) {
       if (simulateError) {
@@ -84,6 +89,7 @@ export async function POST(req: NextRequest) {
           initiated_at: initiatedAt,
           manager_id: normalizedManagerId,
           order_id: normalizedOrderId,
+          client_id: normalizedClientId,
           phone_number: phoneNumber,
           mock: shouldMock,
         },
@@ -92,6 +98,23 @@ export async function POST(req: NextRequest) {
     } catch (trackingError) {
       trackingWarning = 'canonical_call_tracking_failed';
       console.error('Failed to track initiated call in raw_telphin_calls:', trackingError);
+    }
+
+    /**
+     * Звонок из карточки клиента — разговор с компанией, а не по заказу
+     * (Андрей 11.12.2026). Привязку пишем вместе с набором: потом угадывать
+     * не придётся. Без привязки звонок не засчитается задаче развития, поэтому
+     * сбой здесь — ошибка, а не предупреждение.
+     */
+    if (normalizedClientId) {
+      const session = await getSession().catch(() => null);
+      await bindCallToClient({
+        callId: callSid,
+        clientId: normalizedClientId,
+        managerId: normalizedManagerId,
+        phone: String(phoneNumber),
+        by: actorName(session?.user),
+      });
     }
 
     await bestEffortInsertOutgoingLegacyCall({

@@ -13,6 +13,7 @@ import { sameCompany } from '@/lib/own-crm/same-company';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import CompanyGroupPanel from '@/components/clients/CompanyGroupPanel';
 import { FormError } from '@/components/ui/FormError';
+import ClientContactPanel, { type ContactLogEvent } from '@/components/clients/ClientContactPanel';
 
 type Requisites = {
     contragentType?: string | null;
@@ -190,6 +191,8 @@ export default function ClientCard({ clientId }: { clientId: string }) {
     const [emails, setEmails] = useState<EmailRow[]>([]);
     /** История карточки: кто и что менял — как в карточке заказа (решение владельца 22.10.2026). */
     const [history, setHistory] = useState<HistoryRow[]>([]);
+    /** Звонки, письма и итоги из самой карточки (Андрей 11.12.2026). */
+    const [contactLog, setContactLog] = useState<ContactLogEvent[]>([]);
     const [phone, setPhone] = useState<string | null>(null);
     /**
      * Телефоны компании. Их несколько: приёмная, снабжение, мобильный
@@ -474,6 +477,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
             setCalls(payload.calls || []);
             setEmails(payload.emails || []);
             setHistory(payload.history || []);
+            setContactLog(payload.contactLog || []);
             setPhone(payload.phone || null);
             setPhones(Array.isArray(payload.client?.phones) ? payload.client.phones.filter(Boolean) : []);
             setContacts(payload.contacts || []);
@@ -488,6 +492,37 @@ export default function ClientCard({ clientId }: { clientId: string }) {
     useEffect(() => {
         load();
     }, [load]);
+
+    // Куда звонить и писать: телефоны и почта компании и её людей, без повторов.
+    const contactPhones = (() => {
+        const seen = new Set<string>();
+        const list: Array<{ value: string; label: string }> = [];
+        const add = (value: string | null | undefined, label: string) => {
+            const v = String(value ?? '').trim();
+            const key = v.replace(/\D/g, '').slice(-10);
+            if (!v || key.length < 6 || seen.has(key)) return;
+            seen.add(key);
+            list.push({ value: v, label });
+        };
+        phones.forEach((p) => add(p, 'Телефон компании'));
+        contacts.forEach((c) => c.phones.forEach((p) => add(p, c.name || 'Контактное лицо')));
+        if (!list.length) add(phone, 'Из последнего заказа');
+        return list;
+    })();
+    const contactEmails = (() => {
+        const seen = new Set<string>();
+        const list: Array<{ value: string; label: string }> = [];
+        const add = (value: string | null | undefined, label: string) => {
+            const v = String(value ?? '').trim();
+            if (!v || !v.includes('@') || seen.has(v.toLowerCase())) return;
+            seen.add(v.toLowerCase());
+            list.push({ value: v, label });
+        };
+        add(client?.email, 'Почта компании');
+        add(client?.contact_email, 'Почта компании');
+        contacts.forEach((c) => add(c.email, c.name || 'Контактное лицо'));
+        return list;
+    })();
 
     if (loading) {
         return <div className="min-h-screen bg-gray-50 p-4 text-xs text-gray-500">Загружаю…</div>;
@@ -524,6 +559,18 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                     </div>
                 </div>
             </div>
+
+            {/* Звонок, письмо и итог контакта — прямо отсюда, с привязкой к
+                клиенту: развитие клиента из плана дня ведёт сюда, а не в заказ
+                (Андрей 11.12.2026). */}
+            <ClientContactPanel
+                clientId={String(clientId)}
+                clientName={client?.company_name || 'клиента'}
+                phones={contactPhones}
+                emails={contactEmails}
+                log={contactLog}
+                onChanged={() => void load()}
+            />
 
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-px overflow-auto bg-gray-200 lg:grid-cols-3">
                 <div className="bg-white text-xs">
