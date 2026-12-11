@@ -143,6 +143,12 @@ function itemsTotal(items: any[] | undefined): number {
     );
 }
 
+/** Есть ли у нас такая карточка клиента. */
+async function existingClientId(id: number): Promise<number | null> {
+    const { data } = await supabase.from('clients').select('id').eq('id', id).maybeSingle();
+    return data ? Number((data as any).id) : null;
+}
+
 /**
  * Записать заказ у нас. `orderData` — тот же объект, который ушёл бы в
  * RetailCRM: колонки и позиции из него разложит тот же триггер, что и для
@@ -173,7 +179,16 @@ export async function insertOwnOrder(orderData: any): Promise<CrmLikeOrderResult
         // оставаться ничьим (разбор 16.10.2026).
         managerId: orderData.managerId ?? null,
     };
-    const client = await findOrCreateOwnClient(customerHints);
+    /**
+     * Карточку выбрал человек (новый заказ из письма по старому заказу) —
+     * берём её как есть. Поиск по подсказкам здесь вреден: без ИНН и названия
+     * он заводил бы клиенту вторую карточку по одной почте.
+     */
+    const chosenId = Number(orderData.customer?.id);
+    const chosen = chosenId > 0 ? await existingClientId(chosenId) : null;
+    const client = chosen
+        ? { id: chosen, created: false }
+        : await findOrCreateOwnClient(customerHints);
     const itemIds = await ownItemIds((orderData.items || []).length);
     const id = OWN_ID_BASE + seq;
     const total = itemsTotal(orderData.items);

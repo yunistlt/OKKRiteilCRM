@@ -54,6 +54,11 @@ export type NewOrder = {
     discountAmount?: number | null;
     /** Разовая скидка на заказ, процентом. */
     discountPercent?: number | null;
+    /**
+     * Письмо, из которого заведён заказ (кнопка «Создать новый заказ» в окне
+     * письма). Ложится в заказ, чтобы второй щелчок не завёл дубль.
+     */
+    sourceEmailId?: string | null;
 };
 
 export type CreatedOrder = { id: number; number: string; site: string };
@@ -180,6 +185,7 @@ export async function createManagerOrder(order: NewOrder): Promise<CreatedOrder>
     if (order.customerComment) orderData.customerComment = order.customerComment;
     if (order.managerComment) orderData.managerComment = order.managerComment;
     orderData.managerId = managerId;
+    if (order.sourceEmailId) orderData.sourceEmailId = order.sourceEmailId;
     // Карточка клиента: выбранная человеком — как есть, иначе её найдут или
     // заведут по ИНН и названию при записи заказа.
     if (order.customerId) {

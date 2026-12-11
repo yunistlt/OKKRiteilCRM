@@ -325,6 +325,37 @@ export default function EmailsClient() {
         }
     };
 
+    /**
+     * Новый заказ из письма: клиент пишет в ветке старого заказа, а просит
+     * новый. Заказ заводится тому же клиенту, письмо переезжает в него, и
+     * человек сразу попадает в новый заказ.
+     */
+    const [creatingOrder, setCreatingOrder] = useState(false);
+    const [newOrderNote, setNewOrderNote] = useState<string | null>(null);
+    const createOrderFromEmail = async (mail: Email) => {
+        if (!mail.emailId || creatingOrder) return;
+        const question = mail.orderNumber
+            ? `Завести новый заказ этому клиенту? Письмо перейдёт из заказа №${mail.orderNumber} в новый.`
+            : 'Завести новый заказ по этому письму?';
+        if (!window.confirm(question)) return;
+
+        setCreatingOrder(true);
+        setNewOrderNote(null);
+        try {
+            const res = await fetch('/api/emails/new-order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ emailId: mail.emailId }),
+            });
+            const payload = await res.json();
+            if (!res.ok) throw new Error(payload.error || 'Не удалось завести заказ');
+            window.location.href = `/orders?order=${encodeURIComponent(String(payload.number))}`;
+        } catch (e: any) {
+            setNewOrderNote(e.message);
+            setCreatingOrder(false);
+        }
+    };
+
     const visible = useMemo(() => columns.filter((key) => key in COLUMN_TITLES), [columns]);
     const pages = total === null ? null : Math.max(1, Math.ceil(total / pageSize));
     const filtersOn = direction !== 'all' || Boolean(type || search || query);
@@ -620,7 +651,7 @@ export default function EmailsClient() {
                         {!loading && emails.map((mail, index) => (
                             <tr
                                 key={mail.id}
-                                onClick={() => setOpenId(mail.id)}
+                                onClick={() => { setOpenId(mail.id); setNewOrderNote(null); }}
                                 className={`cursor-pointer border-b border-gray-100 align-top hover:bg-blue-50 ${index % 2 ? 'bg-gray-50' : ''}`}
                             >
                                 {visible.map((key) => (
@@ -723,6 +754,17 @@ export default function EmailsClient() {
                                     )}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-2">
+                                    {/* Только входящие: просит новый заказ клиент. */}
+                                    {mail.emailId && (
+                                        <button
+                                            type="button"
+                                            disabled={creatingOrder}
+                                            onClick={() => void createOrderFromEmail(mail)}
+                                            className="border border-green-700 px-3 py-1 text-xs font-semibold text-green-800 hover:bg-green-50 disabled:opacity-50"
+                                        >
+                                            {creatingOrder ? 'Заводим…' : 'Создать новый заказ'}
+                                        </button>
+                                    )}
                                     {replyHref(mail) ? (
                                         <a
                                             href={replyHref(mail) as string}
@@ -740,6 +782,9 @@ export default function EmailsClient() {
                                     </button>
                                 </div>
                             </div>
+                            {newOrderNote && (
+                                <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">{newOrderNote}</div>
+                            )}
                             <p className="whitespace-pre-line px-4 py-3 text-sm text-gray-800">
                                 <TextWithOrderLinks
                                     text={
