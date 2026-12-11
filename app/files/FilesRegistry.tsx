@@ -12,6 +12,7 @@ import { orderFileHref } from '@/lib/orders/file-href';
 import { formatIntRu } from '@/lib/format';
 import type { ViewItem } from '@/lib/orders-view';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
+import { FormError } from '@/components/ui/FormError';
 
 type FileRow = {
     id: number | string;
@@ -471,7 +472,7 @@ export default function FilesRegistry() {
                 Здесь все файлы: приложенные к заказам, вложения писем и паспорта с инструкциями на продукцию. Паспорт ищется по модели — «ШСО-22М», «паспорт страж».
             </div>
 
-            {error && <div className="mb-3 border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+            {error && <FormError>{error}</FormError>}
 
             <div className="min-h-0 flex-1 overflow-auto bg-white">
                 {/* Масштаб вешаем на саму таблицу: иначе ломается прилипшая шапка. */}
@@ -703,7 +704,7 @@ function FilePreview({ file, onClose, onRestored }: { file: FileRow; onClose: ()
                 </div>
             </div>
 
-            {problem && <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-red-700">{problem}</div>}
+            {problem && <FormError>{problem}</FormError>}
 
             <div className="flex items-center gap-2 border-t border-gray-200 px-4 py-3">
                 <a href={href} target="_blank" rel="noreferrer" className="bg-gray-900 px-3 py-1 font-semibold text-white hover:bg-gray-700">

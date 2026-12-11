@@ -7,6 +7,7 @@
 // есть поиск и явный выбор.
 import { useCallback, useEffect, useState } from 'react';
 import { formatMoney } from './matters-shared';
+import { FormError } from '@/components/ui/FormError';
 
 type Candidate = {
   id: number | string;
@@ -98,7 +99,7 @@ export default function MatterLinkForm({ matterId, onSaved }: { matterId: number
         className="mb-2 w-full border border-gray-300 px-2 py-1 text-xs"
       />
 
-      {error && <div className="mb-2 bg-red-50 p-1 text-[11px] text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
 
       <Group
         title="Судебные дела"

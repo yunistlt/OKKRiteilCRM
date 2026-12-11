@@ -22,6 +22,7 @@ import {
   humanFieldValue,
   type EnforcementCase,
 } from './enforcement-shared';
+import { FormError } from '@/components/ui/FormError';
 
 export default function EnforcementRegistry() {
   const router = useRouter();
@@ -192,7 +193,7 @@ export default function EnforcementRegistry() {
         />
       )}
 
-      {error && <div className="mb-2 shrink-0 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
 
       <GoldTable
         viewKey="legal.enforcement.table"
@@ -303,7 +304,7 @@ function NewCaseForm({ onCreated }: { onCreated: () => void }) {
           это образец / тест
         </label>
       </div>
-      {error && <div className="mt-2 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
       <button onClick={create} disabled={busy} className="mt-2 bg-gray-900 px-3 py-1 text-xs font-semibold text-white hover:bg-gray-700 disabled:opacity-50">
         {busy ? 'Заводим…' : 'Завести производство'}
       </button>

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 type AuditLog = {
     id: string;
@@ -208,7 +209,7 @@ export default function OKKConsultantAudit() {
 
                     <div className="grid min-h-0 grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(240px,320px)]">
                         <div className="max-h-[calc(100dvh-170px)] overflow-y-auto bg-[#e5ddd5] p-4" data-ui-exception="whatsapp">
-                            {error && <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+                            {error && <FormError>{error}</FormError>}
                             {!selectedLog ? (
                                 <div className="flex h-full min-h-[320px] items-center justify-center text-sm text-stone-500">Выберите запись аудита, чтобы увидеть trace.</div>
                             ) : traceLoading ? (

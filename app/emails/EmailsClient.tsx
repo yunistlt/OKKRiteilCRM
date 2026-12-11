@@ -16,6 +16,7 @@ import { emailFileHref, orderFileHref } from '@/lib/orders/file-href';
 import { formatIntRu } from '@/lib/format';
 import type { ViewItem } from '@/lib/orders-view';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
+import { FormError } from '@/components/ui/FormError';
 
 /**
  * Ответить можно из заказа: письмо уходит с его номером в теме и ложится в
@@ -597,7 +598,7 @@ export default function EmailsClient() {
                 </span>
             </div>
 
-            {error && <p className="mb-3 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
 
             {/* Таблица, как в RetailCRM: тема, заказ, дата, клиент, тип,
                 менеджер клиента и адрес. Тап по строке открывает письмо

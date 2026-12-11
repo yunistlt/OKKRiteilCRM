@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import type { PanelOrder } from './OKKConsultantPanel';
 import OrderDetailsModal from './OrderDetailsModal';
 import { useStatusNames } from '@/components/useStatusNames';
+import { FormError } from '@/components/ui/FormError';
 
 interface RoutingResult {
     order_id: number;
@@ -465,11 +466,7 @@ const COL_GROUPS = {
                     </div>
                 )}
 
-                {error && (
-                    <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800">
-                        <strong>Ошибка:</strong> {error}
-                    </div>
-                )}
+                {error && <FormError>{error}</FormError>}
 
                 {/* Summary */}
                 {summary && (

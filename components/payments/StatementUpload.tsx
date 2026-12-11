@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 /**
  * Загрузка банковской выписки файлом — для банков, с которыми обмена нет.
@@ -73,11 +74,7 @@ export default function StatementUpload() {
                     />
 
                     {busy && <p className="text-sm text-gray-500">Читаем выписку…</p>}
-                    {problem && (
-                        <div className="border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
-                            {problem}
-                        </div>
-                    )}
+                    {problem && <FormError>{problem}</FormError>}
 
                     {result && (
                         <div className="border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-900">

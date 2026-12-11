@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import CompanyPickerModal from './CompanyPickerModal';
+import { FormError } from '@/components/ui/FormError';
 
 /**
  * Группа компаний в карточке клиента.
@@ -175,7 +176,7 @@ export default function CompanyGroupPanel({
             {/* Кнопка одна и в обоих случаях: нет группы — заведём при первом
                 добавлении, есть — дополняем. Выбор компаний только руками. */}
             <div className="px-4 py-2">
-                {problem && <div className="mb-1 text-[11px] text-red-600">{problem}</div>}
+                {problem && <FormError>{problem}</FormError>}
                 <button
                     type="button"
                     disabled={busy}

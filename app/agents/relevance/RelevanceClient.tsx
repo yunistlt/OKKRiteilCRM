@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 interface ManagerOption {
     id: number;
@@ -177,7 +178,7 @@ export default function RelevanceClient({ managers }: { managers: ManagerOption[
                 </button>
             </div>
 
-            {err && <div className="mt-3 border border-red-200 bg-red-50 p-2 text-xs text-red-700">{err}</div>}
+            {err && <FormError>{err}</FormError>}
 
             {/* Таблица кандидатов */}
             {rows && (

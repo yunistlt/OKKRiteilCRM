@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 interface FunnelData {
     sessions: number;
@@ -168,9 +169,7 @@ export default function LeadCatcherAnalytics() {
                 </div>
             </div>
 
-            {error && (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">{error}</div>
-            )}
+            {error && <FormError>{error}</FormError>}
 
             {loading ? (
                 <div className="flex items-center justify-center h-40 text-gray-400">Загрузка...</div>

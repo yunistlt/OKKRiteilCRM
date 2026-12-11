@@ -9,6 +9,7 @@
  */
 import { useState } from 'react';
 import { Phone, Loader } from 'lucide-react';
+import { FormError } from '@/components/ui/FormError';
 
 export default function PhoneFieldCall({
     phone,
@@ -64,7 +65,7 @@ export default function PhoneFieldCall({
                 {state === 'calling' ? <Loader size={12} className="animate-spin" /> : <Phone size={12} />}
                 {state === 'done' ? 'Набираем' : 'Звонок'}
             </button>
-            {error && <p className="mt-1 w-full text-[11px] text-amber-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
         </>
     );
 }

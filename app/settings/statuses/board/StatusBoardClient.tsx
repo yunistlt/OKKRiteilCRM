@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { STATUS_ICONS } from '@/components/orders/StatusIcon';
 import { mutedOnColor, textOnColor } from '@/lib/status-color';
 import GoldTable, { Dash, GoldSearch, type GoldColumn } from '@/components/ui/GoldTable';
+import { FormError } from '@/components/ui/FormError';
 
 type Tab = 'transitions' | 'statuses' | 'groups';
 const TABS: Array<[Tab, string]> = [['transitions', 'Переходы'], ['statuses', 'Статусы'], ['groups', 'Группы']];
@@ -698,7 +699,7 @@ function StatusModal({ status, groups, onClose, onSaved }: {
                 <p className="mt-3 text-xs text-gray-500">Соответствует статусу RetailCRM: <code className="font-mono">{draft.external_code}</code></p>
             )}
 
-            {error && <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
 
             <div className="mt-5 flex items-center gap-3">
                 <button onClick={save} disabled={saving} className="rounded-md bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:bg-gray-200 disabled:text-gray-500">
@@ -847,7 +848,7 @@ function GroupModal({ group, statuses, onClose, onSaved }: {
                 ))}
             </div>
 
-            {error && <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
 
             <div className="mt-5 flex items-center gap-3">
                 <button onClick={save} disabled={saving} className="rounded-md bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:bg-gray-200 disabled:text-gray-500">

@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { dictName, formatMoney, type Dictionaries, type MatterRowUi } from './matters-shared';
 import RiskAmount from './RiskAmount';
+import { FormError } from '@/components/ui/FormError';
 
 const FIELDS = [
   'contract_amount_kopecks',
@@ -94,7 +95,7 @@ export default function MatterMoneyBlock({
         </div>
       ))}
 
-      {error && <div className="mt-2 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
 
       {editing && (
         <button onClick={save} disabled={saving} className="mt-2 bg-gray-900 px-3 py-1 text-xs font-semibold text-white hover:bg-gray-700 disabled:opacity-50">

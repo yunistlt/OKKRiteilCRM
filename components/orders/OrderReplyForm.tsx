@@ -8,6 +8,7 @@ import { stripOrderThreadTag } from '@/lib/email-subject';
 import { isNoReplyAddress, splitAddresses } from '@/lib/order-mail/recipients';
 import { fetchJsonRetry } from '@/lib/fetch-json';
 import { decodeHtmlEntities } from '@/lib/email/html-text';
+import { FormError } from '@/components/ui/FormError';
 
 interface OrderReplyFormProps {
     orderNumber: string;
@@ -523,7 +524,7 @@ export default function OrderReplyForm({ orderNumber, onClose, onSent, replyTo }
         return (
             <div className="border border-green-600 bg-green-50 p-4">
                 <p className="text-sm font-bold text-green-800">Письмо отправлено на {to}</p>
-                {error && <p className="mt-1 text-xs text-amber-800">{error}</p>}
+                {error && <FormError>{error}</FormError>}
                 <button onClick={onClose} className="mt-3 border border-gray-300 px-3 py-1.5 text-xs font-bold hover:bg-gray-900 hover:text-white">
                     Закрыть
                 </button>
@@ -669,7 +670,7 @@ export default function OrderReplyForm({ orderNumber, onClose, onSent, replyTo }
                 </div>
             </div>
 
-            {error && <p className="mt-2 border border-red-300 bg-red-50 px-2 py-1.5 text-xs text-red-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
 
             {noReplyNote && (
                 <p className="mt-2 border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">

@@ -4,6 +4,7 @@
 // не заполняют, раздел умирает. Остальное дозаполняется в карточке и ботом из документов.
 import { useState } from 'react';
 import type { Dictionaries, LegalEntityRow } from './matters-shared';
+import { FormError } from '@/components/ui/FormError';
 
 type Props = {
   dictionaries: Dictionaries;
@@ -189,7 +190,7 @@ export default function NewMatterForm({ dictionaries, entities, onCreated }: Pro
         </Field>
       </div>
 
-      {error && <div className="mt-2 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
 
       <div className="mt-2 flex items-center gap-2">
         <button

@@ -18,6 +18,7 @@ import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { Suspense } from 'react';
 import { formatRub } from '@/lib/format';
 import type { NowCard, NowDay } from '@/lib/sales-rop/now';
+import { FormError } from '@/components/ui/FormError';
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
@@ -129,7 +130,7 @@ function NowScreen() {
                 />
             )}
 
-            {error && <p className="mb-3 border-l-4 border-red-600 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+            {error && <FormError>{error}</FormError>}
 
             {!day.planRead ? (
                 <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} />

@@ -39,6 +39,7 @@ import OrderStatusSwitcher from '@/components/orders/OrderStatusSwitcher';
 import ProductionFilesReminder from '@/components/orders/ProductionFilesReminder';
 import OwnOrderPayments from '@/components/own-crm/OwnOrderPayments';
 import { decodeEntities } from '@/lib/sales-rop/letter-render';
+import { FormError } from '@/components/ui/FormError';
 
 interface OrderDetailsModalProps {
     orderId: number;
@@ -402,6 +403,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
     const [dirty, setDirty] = useState(false);
     const [savingOrder, setSavingOrder] = useState(false);
     const [saveNote, setSaveNote] = useState<string | null>(null);
+    // Отказ сохранения — окном посередине экрана (FormError); серую строку внизу не замечали (владелец 11.12.2026).
+    const [saveFailed, setSaveFailed] = useState(false);
     /** На какое письмо отвечаем: адрес, тема и цитата для формы ответа. */
     const [replySource, setReplySource] = useState<{ to: string | null; subject: string | null; quote: string | null } | null>(null);
     /** Новая запись в комментарий: метку ставит система при добавлении. */
@@ -930,6 +933,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
             setDraftManagerComment(String(json?.order?.managerComment ?? ''));
             setDirty(false);
             setSaveNote(null);
+            setSaveFailed(false);
             // Проверка контрагента по ИНН — в фоне, не блокирует показ карточки заказа.
             const inn = json?.order?.inn || json?.raw_payload?.inn || json?.order?.customer_inn;
             if (inn) {
@@ -982,6 +986,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
     const saveOrder = async () => {
         setSavingOrder(true);
         setSaveNote(null);
+        setSaveFailed(false);
         setFieldErrors({});
         /**
          * Новая запись уезжает вместе с остальным по кнопке «Сохранить».
@@ -1071,6 +1076,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
             void fetchDetails();
         } catch (e: any) {
             setSaveNote(e.message);
+            setSaveFailed(true);
         } finally {
             setSavingOrder(false);
         }
@@ -3162,9 +3168,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                     </div>
                 </div>
 
-                {qualityError && (
-                    <div className="px-6 py-3 bg-red-50 text-red-600 text-sm border-b border-red-100">{qualityError}</div>
-                )}
+                {qualityError && <FormError>{qualityError}</FormError>}
 
                 {isInitialLoading ? (
                     <div className="flex items-center justify-center py-16 bg-slate-50">
@@ -3772,7 +3776,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                         >
                             Сохранить и выйти
                         </button>
-                        {saveNote && <span className="text-[11px] text-gray-600">{saveNote}</span>}
+                        {saveNote && saveFailed && <FormError>{saveNote}</FormError>}
+                        {saveNote && !saveFailed && <span className="text-[11px] text-gray-600">{saveNote}</span>}
                         {dirty && !saveNote && <span className="text-[11px] text-amber-700">Есть несохранённые изменения</span>}
                         <span className="text-[11px] text-gray-500">Enter тоже сохраняет; в комментарии — Ctrl + Enter</span>
                     </div>

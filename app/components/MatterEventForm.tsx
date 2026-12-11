@@ -4,6 +4,7 @@
 // действие человека вместо трёх, и журнал физически не может разойтись с карточкой.
 import { useState } from 'react';
 import type { Dictionaries } from './matters-shared';
+import { FormError } from '@/components/ui/FormError';
 
 type Props = {
   matterId: number;
@@ -124,7 +125,7 @@ export default function MatterEventForm({ matterId, dictionaries, currentStage, 
         </label>
       </div>
 
-      {error && <div className="mt-2 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
 
       <div className="mt-2 flex items-center gap-2">
         <button onClick={submit} disabled={saving || !form.title.trim()} className="bg-gray-900 px-3 py-1 text-xs font-semibold text-white hover:bg-gray-700 disabled:opacity-50">

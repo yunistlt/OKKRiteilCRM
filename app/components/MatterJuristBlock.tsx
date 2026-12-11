@@ -5,6 +5,7 @@
 // комментарий — поле legal_matters.note.
 import { useState } from 'react';
 import { entityName, type LegalEntityRow, type MatterRowUi } from './matters-shared';
+import { FormError } from '@/components/ui/FormError';
 
 export default function MatterJuristBlock({
   matter,
@@ -102,7 +103,7 @@ export default function MatterJuristBlock({
               placeholder="Важные замечания по делу"
             />
           </label>
-          {error && <div className="bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+          {error && <FormError>{error}</FormError>}
           <button
             onClick={save}
             disabled={saving}

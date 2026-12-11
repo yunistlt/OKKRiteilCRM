@@ -12,6 +12,7 @@
  * не рассылка одинакового текста, а пачка персональных писем.
  */
 import { useEffect, useState } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 type Template = { code: string; name: string; mode?: string };
 
@@ -127,7 +128,7 @@ export default function BulkEmailModal({
                             ))}
                         </div>
 
-                        {error && <p className="bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+                        {error && <FormError>{error}</FormError>}
 
                         <div className="flex items-center gap-2 border-t border-gray-200 pt-3">
                             <button
@@ -233,7 +234,7 @@ export default function BulkEmailModal({
                             Показать письма перед отправкой
                         </label>
 
-                        {error && <p className="bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+                        {error && <FormError>{error}</FormError>}
 
                         <div className="flex items-center gap-2 border-t border-gray-200 pt-3">
                             <button

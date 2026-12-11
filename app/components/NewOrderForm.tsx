@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatRub, priceSourceLabel } from '@/lib/format';
 import { NumberInput } from '@/components/ui/NumberInput';
+import { FormError } from '@/components/ui/FormError';
 
 type CatalogItem = {
     id: string;
@@ -159,7 +160,7 @@ export default function NewOrderForm() {
                 </div>
             </div>
 
-            {error && <div className="mb-3 border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+            {error && <FormError>{error}</FormError>}
 
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-px overflow-auto bg-gray-200 lg:grid-cols-3">
                 <div className="bg-white p-4 text-xs">

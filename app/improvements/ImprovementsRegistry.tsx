@@ -14,6 +14,7 @@
 import { type ClipboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import { NAV_GROUPS } from '@/lib/nav';
+import { FormError } from '@/components/ui/FormError';
 
 type Improvement = {
     id: number;
@@ -402,9 +403,7 @@ export default function ImprovementsRegistry() {
                 </p>
             </div>
 
-            {error && (
-                <div className="mb-3 border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</div>
-            )}
+            {error && <FormError>{error}</FormError>}
 
             <div className="mb-6 border border-gray-300 bg-white p-4">
                 <textarea

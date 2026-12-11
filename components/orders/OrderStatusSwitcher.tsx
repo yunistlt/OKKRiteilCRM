@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import StatusIcon from '@/components/orders/StatusIcon';
+import { FormError } from '@/components/ui/FormError';
 
 interface Option {
     code: string;
@@ -214,7 +215,7 @@ export default function OrderStatusSwitcher({ orderId, currentLabel, color, onCh
                                 placeholder="Например: клиент сравнил с «Первым Металлом», там на 12% дешевле за счёт тонкого листа; бюджет не тянет"
                                 className="mt-2 w-full border border-gray-300 px-2 py-1.5 text-[13px]"
                             />
-                            {error && <p className="mt-2 text-xs text-red-700">{error}</p>}
+                            {error && <FormError>{error}</FormError>}
                             <div className="mt-2 flex items-center gap-2">
                                 <button
                                     onClick={() => change(asking.code, reason.trim())}
@@ -306,7 +307,7 @@ export default function OrderStatusSwitcher({ orderId, currentLabel, color, onCh
                         </div>
                     ))}
 
-                    {error && <p className="border-t border-gray-200 px-3 py-2 text-xs text-red-700">{error}</p>}
+                    {error && <FormError>{error}</FormError>}
                     {saving && <p className="border-t border-gray-200 px-3 py-2 text-xs text-gray-500">Меняем статус…</p>}
                     </>
                     )}
