@@ -43,7 +43,34 @@ type Action = {
     done: boolean;
     /** Чем задача закрыта сегодня: звонок, письмо, смена статуса… */
     doneBy?: string | null;
+    /** Похожие заказы у новой заявки — проверить на дубль. */
+    duplicates?: Array<{ orderNumber: string; matchedText: string; statusName: string; manager: string | null }>;
 };
+
+/**
+ * «Возможный дубль»: похожие заказы новой заявки (просьба владельца
+ * 11.12.2026). Номер — ссылка в карточку, рядом — что совпало. Дубль это или
+ * нет, решает человек; подробнее спросить можно у Семёна.
+ */
+function DuplicatesNote({ action, compact = false }: { action: Action; compact?: boolean }) {
+    const list = action.duplicates ?? [];
+    if (list.length === 0) return null;
+    const shown = compact ? list.slice(0, 2) : list;
+
+    return (
+        <div className={`mt-1 text-xs leading-snug text-amber-900 ${compact ? '' : 'border-l-2 border-amber-400 bg-amber-50 px-2 py-1'}`}>
+            <span className="font-bold">Возможный дубль: </span>
+            {shown.map((d, i) => (
+                <span key={d.orderNumber}>
+                    {i > 0 && '; '}
+                    №<OrderNumberLink number={d.orderNumber} from="my-day" className="font-semibold text-blue-700 hover:underline" />
+                    {' '}— {d.matchedText}{compact ? '' : `, ${d.statusName}${d.manager ? `, ${d.manager}` : ''}`}
+                </span>
+            ))}
+            {list.length > shown.length && <span> и ещё {list.length - shown.length}</span>}
+        </div>
+    );
+}
 
 /**
  * Куда ведёт задача: развитие клиента — в карточку клиента, остальное — в
@@ -247,6 +274,7 @@ function NowCard({ action }: { action: Action | null }) {
                 <div className="min-w-0">
                     <p className="truncate text-lg font-bold text-gray-900" title={action.client}>{action.client}</p>
                     <p className="mt-0.5 text-sm text-gray-700">{action.reason}</p>
+                    <DuplicatesNote action={action} />
                     {/* Почему задача ещё здесь, хотя с заказом сегодня работали. */}
                     {!action.done && openTaskNote(action.doneBy) && (
                         <p className="mt-1 text-sm font-semibold text-red-700">{openTaskNote(action.doneBy)}</p>
@@ -341,6 +369,7 @@ function NextQueue({ actions }: { actions: Action[] }) {
 
                         <p className="truncate text-sm font-bold text-gray-900" title={action.client}>{action.client}</p>
                         <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-gray-600">{action.reason}</p>
+                        <DuplicatesNote action={action} compact />
                         {action.advice && (
                             <p className="mt-1 line-clamp-2 text-[11px] font-semibold leading-snug text-gray-900">
                                 {action.advice.action}
@@ -500,6 +529,7 @@ function TaskTable({
                                             ) : (
                                                 action.reason
                                             )}
+                                            <DuplicatesNote action={action} compact />
                                         </td>
                                         <td className="px-3 py-2 text-right">
                                             {/* Номер заказа — только там, где работа по заказу. */}

@@ -17,6 +17,8 @@ import { setNowLock } from '@/lib/sales-rop/now-lock';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { Suspense } from 'react';
 import { formatRub } from '@/lib/format';
+import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import type { DuplicateCandidate } from '@/lib/orders/duplicates';
 import type { NowCard, NowDay } from '@/lib/sales-rop/now';
 import { FormError } from '@/components/ui/FormError';
 
@@ -293,6 +295,10 @@ function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean
         return () => clearInterval(timer);
     }, [card.ready, onRefresh]);
 
+    // Похожие заказы у новой заявки — проверить на дубль до работы (владелец
+    // 11.12.2026). Спрашиваем один раз на заказ, таймер выше их не трогает.
+    const duplicates = useDuplicates(card.block === 'new' ? card.orderId : null);
+
     // Карточка заказа встаёт до низа окна.
     useLayoutEffect(() => {
         const fit = () => {
@@ -302,7 +308,7 @@ function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean
         fit();
         window.addEventListener('resize', fit);
         return () => window.removeEventListener('resize', fit);
-    }, [card.ready, card.key]);
+    }, [card.ready, card.key, duplicates.length]);
 
     return (
         <div>
@@ -311,6 +317,7 @@ function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean
                     <CallLater key={card.key} card={card} busy={busy} act={act} />
                 </div>
             )}
+            <DuplicatesBar list={duplicates} />
             {card.ready && (
                 <div className="mb-2 flex justify-end">
                     <button type="button" disabled={busy} onClick={() => act({ kind: 'next', key: card.key })} className="bg-blue-700 px-8 py-3 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
@@ -335,6 +342,46 @@ function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean
                 />
                 )}
             </div>
+        </div>
+    );
+}
+
+function useDuplicates(orderId: number | null): DuplicateCandidate[] {
+    const [list, setList] = useState<DuplicateCandidate[]>([]);
+    useEffect(() => {
+        setList([]);
+        if (!orderId) return;
+        let alive = true;
+        fetch(`/api/orders/duplicates?orderId=${orderId}`, { cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : { candidates: [] }))
+            .then((d) => { if (alive) setList(Array.isArray(d?.candidates) ? d.candidates : []); })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, [orderId]);
+    return list;
+}
+
+/**
+ * «Возможный дубль»: похожие незакрытые заказы за 30 дней — номер (ссылка в
+ * новой вкладке), что совпало, статус и менеджер. Решает человек.
+ */
+function DuplicatesBar({ list }: { list: DuplicateCandidate[] }) {
+    if (!list.length) return null;
+    const shown = list.slice(0, 5);
+    return (
+        <div className="mb-2 border-l-4 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            <p className="font-bold">Возможный дубль — проверьте, прежде чем браться за заявку</p>
+            <ul className="mt-1 space-y-0.5">
+                {shown.map((d) => (
+                    <li key={d.orderNumber}>
+                        №<OrderNumberLink number={d.orderNumber} newTab className="font-semibold text-blue-700 hover:underline" />
+                        {' '}— {d.matchedText} · {d.statusName}{d.manager ? ` · ${d.manager}` : ''}{d.client ? ` · ${d.client}` : ''}
+                    </li>
+                ))}
+            </ul>
+            {list.length > shown.length && (
+                <p className="mt-0.5 text-xs">И ещё {list.length - shown.length} — спросите Семёна: «проверь на дубль».</p>
+            )}
         </div>
     );
 }

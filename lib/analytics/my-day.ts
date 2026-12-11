@@ -17,6 +17,7 @@ import { byStatusCode } from '@/lib/own-crm/status-code';
 import { loadManagerMonthFact } from '@/lib/salary/month-fact';
 import { taskBlock } from '@/lib/sales-rop/rules';
 import type { TaskBlock } from '@/lib/sales-rop/rules';
+import { loadDuplicateCandidates } from '@/lib/orders/duplicates';
 
 /** Сколько минут даётся на ответ новому лиду, прежде чем он станет горящим. */
 const LEAD_SLA_MINUTES = 30;
@@ -80,6 +81,11 @@ export type NextAction = {
     done: boolean;
     /** Чем задача закрыта сегодня: звонок, письмо, смена статуса… */
     doneBy?: string | null;
+    /**
+     * Похожие заказы — только у новых заявок: проверить на дубль до того, как
+     * браться за работу (просьба владельца 11.12.2026). Номера — ссылки.
+     */
+    duplicates?: Array<{ orderNumber: string; matchedText: string; statusName: string; manager: string | null }>;
 };
 
 export type MyDay = {
@@ -442,6 +448,28 @@ export async function loadQueue(managerId: number, today: Date): Promise<NextAct
             advice: null,
             done: false,
         });
+    }
+
+    // Похожие заказы у новых заявок. Считаются один раз при сборке дня — экран
+    // не опрашивает сервер, нагрузки это не добавляет (≈0,2 с на заявки дня).
+    // Сломался поиск — день всё равно собирается, просто без пометки.
+    const leadActions = actions.filter((a) => a.kind === 'lead');
+    if (leadActions.length) {
+        try {
+            const found = await loadDuplicateCandidates(leadActions.map((a) => a.orderId));
+            for (const action of leadActions) {
+                const list = found.get(action.orderId);
+                if (!list?.length) continue;
+                action.duplicates = list.slice(0, 5).map((c) => ({
+                    orderNumber: c.orderNumber,
+                    matchedText: c.matchedText,
+                    statusName: c.statusName,
+                    manager: c.manager,
+                }));
+            }
+        } catch (e: any) {
+            console.error('[my-day] поиск дублей:', e?.message ?? e);
+        }
     }
 
     // Зависшие деньги: сделка в работе, а движения нет. Отдельной аналитики для
