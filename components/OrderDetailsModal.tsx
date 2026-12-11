@@ -3474,33 +3474,21 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                 >
                     <div className={`flex flex-wrap justify-between gap-2 md:gap-6 ${compactHeader ? 'items-center' : 'items-start'}`}>
                         <div className="min-w-0">
-                            {!compactHeader && <p className="text-[10px] uppercase tracking-wide text-gray-400">Заявка</p>}
-                            <div className="flex flex-wrap items-center gap-2">
-                                <h2 className={compactHeader ? 'text-base font-bold text-gray-900' : 'text-xl font-semibold text-gray-900'}>
-                                    Заказ #{data?.order?.number ?? orderId}
-                                </h2>
-                                {/* В ужатом виде — то же, что у RetailCRM: номер, сумма, дата. */}
-                                {compactHeader && data?.order && (
-                                    <span className="text-sm text-gray-700">
-                                        <span className="mx-1 text-gray-400">•</span>
-                                        <strong>{formatCurrency(data.order.totalsumm)}</strong>
-                                        <span className="mx-1 text-gray-400">•</span>
-                                        {formatDateTime(data.order.created_at)}
-                                    </span>
-                                )}
-                                {/* Свой заказ ведётся только у нас — менеджер должен это видеть:
-                                    в RetailCRM его нет, и искать там нечего. */}
-                                {data?.order?.is_own && (
-                                    <span className="bg-gray-900 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                                        Наша база
-                                    </span>
-                                )}
-                            </div>
-                            {data?.order && !compactHeader && (
-                                <div className="mt-0.5 flex flex-wrap gap-3 text-xs text-gray-600">
-                                    <span>Сумма: <strong>{formatCurrency(data.order.totalsumm)}</strong></span>
-                                    <span>Поступил: {formatDateTime(data.order.created_at)}</span>
-                                    <span>Менеджер: {data.order.manager_name || '—'}</span>
+                            {/* Номер заказа — в хлебных крошках шапки (ставит эта же карточка),
+                                здесь его не повторяем. Убраны и надпись «Заявка» (статус виден
+                                на кнопке статуса), и плашка «Наша база» — все заказы теперь наши
+                                (владелец 11.12.2026: «в шапке шум из дублирующейся информации»). */}
+                            {data?.order && (
+                                <div className={`flex flex-wrap items-center gap-x-1.5 text-sm text-gray-700`}>
+                                    <strong className="text-gray-900">{formatCurrency(data.order.totalsumm)}</strong>
+                                    <span className="text-gray-400">·</span>
+                                    <span>поступил {formatDateTime(data.order.created_at)}</span>
+                                    {!compactHeader && (
+                                        <>
+                                            <span className="text-gray-400">·</span>
+                                            <span>{data.order.manager_name || 'менеджер не назначен'}</span>
+                                        </>
+                                    )}
                                 </div>
                             )}
                             {/* Блок светофора по контрагенту */}
@@ -3518,25 +3506,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                                     </span>
                                 </div>
                             ) : null}
-                        </div>
-
-                        {/* Deal Score Header Block */}
-                        <div className={`flex items-center gap-3 ml-auto mr-3 group relative ${compactHeader ? 'hidden' : ''}`}>
-                            <div className="text-right">
-                                <p className="text-[9px] uppercase tracking-widest font-black text-gray-400">Deal Score</p>
-                                {qualityScoreLoading ? (
-                                    <div className="h-6 w-12 bg-gray-100 animate-pulse ml-auto"></div>
-                                ) : (
-                                    <>
-                                        <p className="text-2xl font-black text-blue-600 leading-none">
-                                            {qualityScore?.deal_score_pct !== undefined && qualityScore?.deal_score_pct !== null ? `${qualityScore.deal_score_pct}%` : '—'}
-                                        </p>
-                                        {qualityScore?.deal_score !== undefined && qualityScore?.deal_score !== null && (
-                                            <p className="text-[10px] text-gray-500">({qualityScore.deal_score}/100)</p>
-                                        )}
-                                    </>
-                                )}
-                            </div>
                         </div>
 
                         {/* Одна строка, а не две: вторая строка кнопок съедала
