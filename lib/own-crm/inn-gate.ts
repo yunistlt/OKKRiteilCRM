@@ -116,11 +116,10 @@ export async function ensureInnTask(orderNumber: string): Promise<boolean> {
  */
 export const INN_SAVE_FREE_STATUSES = [
     'novyi-1',
-    // Спам и дубль заявки — закрываем без ИНН: у спама его нет, а дубль живёт
-    // в основной заявке. Отмена — только с ИНН (владелец 10.12.2026).
+    // Спам закрываем без ИНН: у спама его нет. Отмена — только с ИНН
+    // (владелец 10.12.2026). «Дубль заявки» — тоже только с ИНН: по нему
+    // видно, на какую заявку это дубль (владелец 11.12.2026).
     'spam-zayavka',
-    'dubl-zayavki',
-    'dubliu-zaiavki',
     'dubl-na-priamuiu-zakupku',
 ] as const;
 
