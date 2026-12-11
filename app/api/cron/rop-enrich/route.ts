@@ -1,7 +1,7 @@
 import { isCronHeaderAuthorized } from '@/lib/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/utils/supabase';
-import { enrichClients } from '@/lib/sales-rop/enrich';
+import { enrichClients, enrichRevenue } from '@/lib/sales-rop/enrich';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -20,10 +20,13 @@ export async function GET(req: NextRequest) {
 
     try {
         const result = await enrichClients(limit);
+        // Выручка из ФНС — для «считали»: по ней решается, брать ли их в
+        // «Развитие клиентов». Сто за прогон, прогон раз в два часа.
+        const revenue = await enrichRevenue(Math.min(100, limit)).catch(() => null);
         // Множитель потенциала пересчитываем сразу: иначе свежие данные лежат
         // мёртвым грузом до следующей ночи.
         const { data: scored } = await supabase.rpc('sales_refresh_client_potential');
-        return NextResponse.json({ ok: true, ...result, scored: Number(scored ?? 0) });
+        return NextResponse.json({ ok: true, ...result, revenue, scored: Number(scored ?? 0) });
     } catch (e: any) {
         return NextResponse.json({ ok: false, error: e.message }, { status: 500 });
     }
