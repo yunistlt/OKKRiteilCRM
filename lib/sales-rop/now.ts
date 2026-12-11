@@ -22,6 +22,7 @@ import {
     clientClock,
     countNoAnswers,
     formatClock,
+    dayProgressOf,
     heldOrderId,
     isDone,
     moscowMinutes,
@@ -33,6 +34,7 @@ import {
     waitingAfterNoAnswer,
     whyHere,
     type ClientClock,
+    type DayProgress,
     type DoneParts,
     type NowBlock,
     type NowSettings,
@@ -716,8 +718,15 @@ export async function resetPreview(managerId: number, now = new Date()) {
  * закрыт (владелец 10.12.2026). Заказ, ждущий возврата после недозвона, —
  * не отработан.
  */
+export async function loadDayProgress(managerId: number, now = new Date()): Promise<DayProgress> {
+    return dayProgressOf(await loadNow({ managerId, preview: false, now, peek: true }));
+}
+
+/** День отработан: план прочитан и в нём ничего не осталось. */
+export function isDayDoneBy(p: DayProgress): boolean {
+    return p.planRead && p.left === 0;
+}
+
 export async function isDayDone(managerId: number, now = new Date()): Promise<boolean> {
-    const day = await loadNow({ managerId, preview: false, now, peek: true });
-    // Порции просрочек сверх плана — бонус: «Заказы» открываются по плану дня.
-    return day.planRead && day.queue.filter((c) => !c.extra).length === 0;
+    return isDayDoneBy(await loadDayProgress(managerId, now));
 }

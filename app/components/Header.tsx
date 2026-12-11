@@ -7,6 +7,7 @@ import { useDayPlan } from '@/components/sales-rop/DayPlanContext';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { resolvePageTitle } from '@/lib/nav';
 import { useBreadcrumbs } from '@/components/ui/BreadcrumbsContext';
+import DayProgressBar from '@/components/sales-rop/DayProgressBar';
 
 export default function Header() {
     const pathname = usePathname();
@@ -72,6 +73,9 @@ export default function Header() {
                         + Новый заказ
                     </Link>
                 )}
+
+                {/* Счётчик «Моего дня» — в строке крошек, не отдельной полосой. */}
+                <DayProgressBar />
 
                 <div className="ml-auto flex items-center gap-2">
                 {/* На рабочем месте план висит постоянно справа; кнопка нужна

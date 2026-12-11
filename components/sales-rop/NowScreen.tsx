@@ -22,6 +22,7 @@ import type { DuplicateCandidate } from '@/lib/orders/duplicates';
 import type { NowCard, NowDay } from '@/lib/sales-rop/now';
 import { doneChecklist } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
+import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
@@ -53,6 +54,9 @@ function NowScreen() {
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'День не загрузился');
             setView(data);
+            // Полоса-счётчик над экраном берёт числа отсюда, без своего запроса.
+            // День в режиме проверки — чужой, счётчик не трогаем.
+            if (!data.preview && Array.isArray(data.queue)) setDayProgress(dayProgressOf(data));
         } catch (e) {
             setError(e instanceof Error ? e.message : 'День не загрузился');
         }

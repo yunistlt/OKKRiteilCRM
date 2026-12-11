@@ -6,11 +6,14 @@ import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { DEFAULT_WORK_MODE, normalizeWorkMode } from '@/lib/sales-rop/work-mode';
-import { isDayDone } from '@/lib/sales-rop/now';
+import { isDayDoneBy, loadDayProgress } from '@/lib/sales-rop/now';
 
 export const dynamic = 'force-dynamic';
 
-/** ?day=1 — заодно сказать, отработан ли день (нужно разделу «Заказы»). */
+/**
+ * ?day=1 — заодно сказать, отработан ли день (нужно разделу «Заказы»), и
+ * счётчик дня для полосы над экраном: на сегодня / сделано / осталось.
+ */
 export async function GET(request: Request) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
@@ -21,6 +24,7 @@ export async function GET(request: Request) {
     const { data } = await supabase.from('managers').select('work_mode').eq('id', managerId).maybeSingle();
     const mode = normalizeWorkMode((data as any)?.work_mode);
     const wantDay = new URL(request.url).searchParams.get('day') === '1';
-    const dayDone = mode === 'my_day' && wantDay ? await isDayDone(managerId) : null;
-    return NextResponse.json({ mode, dayDone });
+    const progress = mode === 'my_day' && wantDay ? await loadDayProgress(managerId) : null;
+    const dayDone = progress ? isDayDoneBy(progress) : null;
+    return NextResponse.json({ mode, dayDone, progress });
 }
