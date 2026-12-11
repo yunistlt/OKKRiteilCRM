@@ -58,15 +58,44 @@ export type FocusOrder = {
     touchedToday: string | null;
 };
 
+/** Звонок дня — строка расшифровки цифры «Разговоры». */
+export type DayCall = {
+    at: string;
+    direction: string;
+    durationSec: number;
+    phone: string | null;
+    orderNumber: string | null;
+    orderGuessed: boolean;
+    answered: boolean;
+};
+
+/** Письмо клиенту — строка расшифровки цифры «Письма». */
+export type DayLetter = { at: string; to: string; subject: string; orderNumber: string | null };
+
+/** Заявка дня — строка расшифровки цифры «Заявки». */
+export type DayLead = {
+    orderId: number;
+    orderNumber: string;
+    at: string;
+    /** Чем обработана; null — ещё ждёт. */
+    doneBy: string | null;
+    /** Сколько минут ждёт ответа; null — уже обработана. */
+    waitingMinutes: number | null;
+};
+
+/** Из чего сложилась средняя норма: сумма за рабочие дни ÷ их число. */
+export type NormBasis = { total: number; workdays: number } | null;
+
 export type ManagerDay = {
     managerId: number;
     name: string;
     tasks: PlanFact & { total: number; open: NextAction[]; done: NextAction[] };
-    calls: PlanFact & { total: number; minutes: number };
-    letters: PlanFact;
+    calls: PlanFact & { total: number; minutes: number; list: DayCall[] };
+    letters: PlanFact & { list: DayLetter[]; basis: NormBasis };
     leads: PlanFact & {
         /** Заявки дня, по которым ещё ничего не сделано. */
         waiting: Array<{ orderId: number; orderNumber: string; minutes: number }>;
+        list: DayLead[];
     };
     month: { target: number; fact: number; factPct: number; forecastPct: number; soldOrders: number };
     focus: FocusOrder[];
@@ -141,41 +170,54 @@ async function loadSenderManagers(): Promise<Map<string, number>> {
 }
 
 /** Письма клиентам по отправителю за период. Автописьма системы не в счёт. */
-async function countLetters(
+async function listLetters(
     from: string,
     to: string,
     senders: Map<string, number>,
     weekdaysOnly = false,
-): Promise<Map<number, number>> {
+): Promise<Map<number, DayLetter[]>> {
     const { data } = await supabase
         .from('order_email_sends')
-        .select('sent_by, created_at')
+        .select('sent_by, created_at, to_email, subject, order_number')
         .gte('created_at', from)
         .lt('created_at', to)
+        .order('created_at', { ascending: true })
         .limit(10000);
 
-    const out = new Map<number, number>();
+    const out = new Map<number, DayLetter[]>();
     for (const r of (data ?? []) as any[]) {
         if (weekdaysOnly) {
             const wd = new Date(r.created_at).getUTCDay();
             if (wd === 0 || wd === 6) continue;
         }
         const m = senders.get(String(r.sent_by ?? '').trim().toLowerCase());
-        if (m) out.set(m, (out.get(m) ?? 0) + 1);
+        if (!m) continue;
+        const list = out.get(m) ?? [];
+        list.push({
+            at: String(r.created_at),
+            to: String(r.to_email ?? ''),
+            subject: String(r.subject ?? ''),
+            orderNumber: r.order_number ? String(r.order_number) : null,
+        });
+        out.set(m, list);
     }
     return out;
 }
 
-async function loadLettersByManager(date: string, senders: Map<string, number>): Promise<Map<number, number>> {
+/** Письма дня: один список и для счётчика, и для расшифровки — разойтись не могут. */
+async function loadLettersByManager(date: string, senders: Map<string, number>): Promise<Map<number, DayLetter[]>> {
     const start = new Date(`${date}T00:00:00Z`);
-    return countLetters(start.toISOString(), new Date(start.getTime() + 86400000).toISOString(), senders);
+    return listLetters(start.toISOString(), new Date(start.getTime() + 86400000).toISOString(), senders);
 }
 
 /**
  * Среднее писем в рабочий день за 14 дней — запасная норма, пока своя не
  * задана. Так же устроена норма звонков (`sales_rop_call_baseline`).
  */
-async function loadLettersBaseline(date: string, senders: Map<string, number>): Promise<Map<number, number>> {
+async function loadLettersBaseline(
+    date: string,
+    senders: Map<string, number>,
+): Promise<Map<number, { avg: number; total: number; workdays: number }>> {
     const end = new Date(`${date}T00:00:00Z`);
     const start = new Date(end.getTime() - 14 * 86400000);
     let workdays = 0;
@@ -184,8 +226,13 @@ async function loadLettersBaseline(date: string, senders: Map<string, number>): 
         if (wd !== 0 && wd !== 6) workdays += 1;
     }
     if (!workdays) return new Map();
-    const total = await countLetters(start.toISOString(), end.toISOString(), senders, true);
-    return new Map(Array.from(total.entries()).map(([m, n]) => [m, Math.round(n / workdays)]));
+    const byManager = await listLetters(start.toISOString(), end.toISOString(), senders, true);
+    return new Map(
+        Array.from(byManager.entries()).map(([m, list]) => [
+            m,
+            { avg: Math.round(list.length / workdays), total: list.length, workdays },
+        ]),
+    );
 }
 
 /** Заявки, поступившие сегодня: сколько всего и какие ещё не тронуты. */
@@ -255,14 +302,27 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
 
             const myLeads = leads.filter((l) => l.managerId === m.id);
             const processed = myLeads.filter((l) => touchClosesTask(touched.get(l.orderId) ?? null) || !l.isNew);
+            const minutesSince = (iso: string) => Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 60000));
             const waiting = myLeads
                 .filter((l) => !processed.includes(l))
-                .map((l) => ({
-                    orderId: l.orderId,
-                    orderNumber: l.orderNumber,
-                    minutes: Math.max(0, Math.floor((now.getTime() - new Date(l.createdAt).getTime()) / 60000)),
-                }))
+                .map((l) => ({ orderId: l.orderId, orderNumber: l.orderNumber, minutes: minutesSince(l.createdAt) }))
                 .sort((a, b) => b.minutes - a.minutes);
+            const leadList: DayLead[] = myLeads
+                .map((l) => {
+                    const isDone = processed.includes(l);
+                    const touch = touched.get(l.orderId) ?? null;
+                    return {
+                        orderId: l.orderId,
+                        orderNumber: l.orderNumber,
+                        at: l.createdAt,
+                        // Взята, если тронута сегодня (звонок, письмо…) или ушла из статуса новой заявки.
+                        doneBy: isDone ? (touchClosesTask(touch) ? String(touch) : 'заявка ушла из статуса новой') : null,
+                        waitingMinutes: isDone ? null : minutesSince(l.createdAt),
+                    };
+                })
+                .sort((a, b) => a.at.localeCompare(b.at));
+            const myLetters = letters.get(m.id) ?? [];
+            const letterNorm = letterBase.get(m.id) ?? null;
 
             const focus: FocusOrder[] = presale
                 .filter((o) => o.managerId === m.id)
@@ -297,14 +357,18 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
                         : planFact(metrics.talksToday, avgTalks.get(m.id) || null, share, 'average')),
                     total: metrics.callsToday,
                     minutes: Math.round(metrics.calls.reduce((s, c) => s + (c.answered ? c.durationSec : 0), 0) / 60),
+                    list: metrics.calls,
                 },
-                letters:
-                    lettersNorm !== null
-                        ? planFact(letters.get(m.id) ?? 0, lettersNorm, share, 'setting')
-                        : planFact(letters.get(m.id) ?? 0, letterBase.get(m.id) || null, share, 'average'),
+                letters: {
+                    ...(lettersNorm !== null
+                        ? planFact(myLetters.length, lettersNorm, share, 'setting')
+                        : planFact(myLetters.length, letterNorm?.avg || null, share, 'average')),
+                    list: myLetters,
+                    basis: lettersNorm === null && letterNorm ? { total: letterNorm.total, workdays: letterNorm.workdays } : null,
+                },
                 // Каждая заявка дня должна быть разобрана в тот же день: план —
                 // все пришедшие, «на сейчас» — тоже все, срок ответа полчаса.
-                leads: { fact: processed.length, dayPlan: myLeads.length, planNow: myLeads.length, waiting },
+                leads: { fact: processed.length, dayPlan: myLeads.length, planNow: myLeads.length, waiting, list: leadList },
                 month: {
                     target: plan.target,
                     fact: plan.fact,

@@ -28,6 +28,8 @@ type Task = {
     statusName: string;
     reason: string;
     kind: 'lead' | 'promise' | 'plan' | 'stale' | 'development';
+    block?: string;
+    clientCardId?: number | null;
     done: boolean;
     doneBy?: string | null;
 };
@@ -44,13 +46,25 @@ type Focus = {
     touchedToday: string | null;
 };
 
+type DayCall = {
+    at: string;
+    direction: string;
+    durationSec: number;
+    phone: string | null;
+    orderNumber: string | null;
+    orderGuessed: boolean;
+    answered: boolean;
+};
+type DayLetter = { at: string; to: string; subject: string; orderNumber: string | null };
+type DayLead = { orderId: number; orderNumber: string; at: string; doneBy: string | null; waitingMinutes: number | null };
+
 type ManagerDay = {
     managerId: number;
     name: string;
     tasks: PlanFact & { total: number; open: Task[]; done: Task[] };
-    calls: PlanFact & { total: number; minutes: number };
-    letters: PlanFact;
-    leads: PlanFact & { waiting: Array<{ orderId: number; orderNumber: string; minutes: number }> };
+    calls: PlanFact & { total: number; minutes: number; list: DayCall[] };
+    letters: PlanFact & { list: DayLetter[]; basis: { total: number; workdays: number } | null };
+    leads: PlanFact & { waiting: Array<{ orderId: number; orderNumber: string; minutes: number }>; list: DayLead[] };
     month: { target: number; fact: number; factPct: number; forecastPct: number; soldOrders: number };
     focus: Focus[];
 };
@@ -73,6 +87,29 @@ const KIND_LABEL: Record<Task['kind'], string> = {
 
 const num = (n: number) => n.toLocaleString('ru-RU');
 
+/** Что раскрыто под строкой менеджера: его день целиком или одна цифра. */
+type Panel = 'details' | 'tasks' | 'calls' | 'letters' | 'leads';
+
+/** Время по заводским часам — как его видит менеджер. */
+const time = (iso: string) =>
+    new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Samara' });
+
+const duration = (sec: number) => (sec >= 60 ? `${Math.floor(sec / 60)} мин ${sec % 60} с` : `${sec} с`);
+
+/** Цифра-кнопка: по щелчку раскрывает, из чего она сложилась. */
+function NumButton({ active, onClick, title, children }: { active: boolean; onClick: () => void; title: string; children: React.ReactNode }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            title={title}
+            className={`border-b border-dashed text-left hover:border-blue-700 ${active ? 'border-blue-700' : 'border-gray-400'}`}
+        >
+            {children}
+        </button>
+    );
+}
+
 /** Цвет по отставанию от плана на сейчас: зелёный — идёт в графике. */
 function tone(pf: PlanFact): string {
     if (pf.planNow === null || pf.planNow === 0) return 'text-gray-900';
@@ -91,14 +128,30 @@ function bar(pf: PlanFact): string {
 }
 
 /** Ячейка план/факт: «факт / план на сейчас», ниже — норма на весь день. */
-function PlanFactCell({ pf, unit, emptyNorm, extra }: { pf: PlanFact; unit: string; emptyNorm?: string; extra?: string }) {
+function PlanFactCell({
+    pf,
+    unit,
+    emptyNorm,
+    extra,
+    active,
+    onOpen,
+}: {
+    pf: PlanFact;
+    unit: string;
+    emptyNorm?: string;
+    extra?: React.ReactNode;
+    active: boolean;
+    onOpen: () => void;
+}) {
     const width = pf.dayPlan ? Math.min(100, Math.round((pf.fact / Math.max(1, pf.dayPlan)) * 100)) : 0;
     const mark = pf.dayPlan && pf.planNow !== null ? Math.min(100, Math.round((pf.planNow / pf.dayPlan) * 100)) : null;
 
     return (
         <td className="border-b border-gray-200 px-3 py-2 align-top">
             <div className="flex items-baseline gap-1 tabular-nums">
-                <span className={`text-lg font-black ${tone(pf)}`}>{num(pf.fact)}</span>
+                <NumButton active={active} onClick={onOpen} title="Из чего сложилась цифра">
+                    <span className={`text-lg font-black ${tone(pf)}`}>{num(pf.fact)}</span>
+                </NumButton>
                 {pf.planNow !== null && <span className="text-xs text-gray-500">/ {num(pf.planNow)} на сейчас</span>}
             </div>
             {pf.dayPlan !== null ? (
@@ -115,7 +168,7 @@ function PlanFactCell({ pf, unit, emptyNorm, extra }: { pf: PlanFact; unit: stri
             ) : (
                 <p className="mt-0.5 text-[11px] text-gray-500">{emptyNorm ?? 'норма не задана'}</p>
             )}
-            {extra && <p className="text-[11px] text-gray-500">{extra}</p>}
+            {extra && <div className="text-[11px] text-gray-500">{extra}</div>}
         </td>
     );
 }
@@ -124,7 +177,7 @@ export default function TeamDayClient() {
     const [day, setDay] = useState<TeamDay | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [open, setOpen] = useState<Set<number>>(new Set());
+    const [open, setOpen] = useState<Map<number, Panel>>(new Map());
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -143,11 +196,11 @@ export default function TeamDayClient() {
 
     useEffect(() => { load(); }, [load]);
 
-    const toggle = (id: number) =>
+    const toggle = (id: number, panel: Panel = 'details') =>
         setOpen((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
+            const next = new Map(prev);
+            if (next.get(id) === panel) next.delete(id);
+            else next.set(id, panel);
             return next;
         });
 
@@ -203,7 +256,8 @@ export default function TeamDayClient() {
                         </thead>
                         <tbody>
                             {day.managers.map((m) => {
-                                const isOpen = open.has(m.managerId);
+                                const panel = open.get(m.managerId) ?? null;
+                                const isOpen = panel === 'details';
                                 return (
                                     <Fragment key={m.managerId}>
                                         <tr className="hover:bg-gray-50">
@@ -220,18 +274,37 @@ export default function TeamDayClient() {
                                                     открыто {num(m.tasks.open.length)} · в фокусе {num(m.focus.length)}
                                                 </p>
                                             </td>
-                                            <PlanFactCell pf={m.tasks} unit="задач" emptyNorm="плана на сегодня нет" />
+                                            <PlanFactCell
+                                                pf={m.tasks}
+                                                unit="задач"
+                                                emptyNorm="плана на сегодня нет"
+                                                active={panel === 'tasks'}
+                                                onOpen={() => toggle(m.managerId, 'tasks')}
+                                            />
                                             <PlanFactCell
                                                 pf={m.calls}
                                                 unit="разговоров"
-                                                extra={`всего звонков ${num(m.calls.total)} · ${num(m.calls.minutes)} мин`}
+                                                active={panel === 'calls'}
+                                                onOpen={() => toggle(m.managerId, 'calls')}
+                                                extra={
+                                                    <NumButton active={panel === 'calls'} onClick={() => toggle(m.managerId, 'calls')} title="Все звонки дня">
+                                                        всего звонков {num(m.calls.total)} · {num(m.calls.minutes)} мин
+                                                    </NumButton>
+                                                }
                                             />
-                                            <PlanFactCell pf={m.letters} unit="писем" />
+                                            <PlanFactCell
+                                                pf={m.letters}
+                                                unit="писем"
+                                                active={panel === 'letters'}
+                                                onOpen={() => toggle(m.managerId, 'letters')}
+                                            />
                                             <td className="border-b border-gray-200 px-3 py-2 align-top">
                                                 <div className="flex items-baseline gap-1 tabular-nums">
-                                                    <span className={`text-lg font-black ${m.leads.waiting.length ? 'text-red-700' : 'text-green-700'}`}>
-                                                        {num(m.leads.fact)}
-                                                    </span>
+                                                    <NumButton active={panel === 'leads'} onClick={() => toggle(m.managerId, 'leads')} title="Заявки дня">
+                                                        <span className={`text-lg font-black ${m.leads.waiting.length ? 'text-red-700' : 'text-green-700'}`}>
+                                                            {num(m.leads.fact)}
+                                                        </span>
+                                                    </NumButton>
                                                     <span className="text-xs text-gray-500">из {num(m.leads.dayPlan ?? 0)} пришедших</span>
                                                 </div>
                                                 {m.leads.waiting.length > 0 && (
@@ -262,10 +335,14 @@ export default function TeamDayClient() {
                                                 )}
                                             </td>
                                         </tr>
-                                        {isOpen && (
+                                        {panel && (
                                             <tr>
                                                 <td colSpan={6} className="border-b border-gray-300 bg-gray-50 px-3 py-3">
-                                                    <ManagerDetails m={m} />
+                                                    {panel === 'details' && <ManagerDetails m={m} />}
+                                                    {panel === 'tasks' && <TasksBreakdown m={m} />}
+                                                    {panel === 'calls' && <CallsBreakdown m={m} />}
+                                                    {panel === 'letters' && <LettersBreakdown m={m} />}
+                                                    {panel === 'leads' && <LeadsBreakdown m={m} />}
                                                 </td>
                                             </tr>
                                         )}
@@ -382,6 +459,205 @@ function FocusTable({ rows }: { rows: Array<Focus & { manager?: string }> }) {
                     ))}
                 </tbody>
             </table>
+        </div>
+    );
+}
+
+function BreakdownTitle({ children }: { children: React.ReactNode }) {
+    return <p className="mb-1 text-[11px] font-black uppercase tracking-widest text-gray-500">{children}</p>;
+}
+
+/** Откуда норма дня — чтобы цифру «за день» тоже можно было разложить. */
+function NormLine({ pf, unit, basis }: { pf: PlanFact; unit: string; basis?: { total: number; workdays: number } | null }) {
+    if (pf.dayPlan === null) return <p className="mb-2 text-xs text-gray-600">Норма на день не задана.</p>;
+    let source = 'задана в «Нормах дня»';
+    if (pf.normSource === 'average') {
+        source = basis
+            ? `среднее за 14 дней: ${num(basis.total)} ${unit} за ${num(basis.workdays)} раб. дн. = ${num(pf.dayPlan)} в день`
+            : 'среднее в рабочий день за 14 дней, как в вечернем отчёте бота';
+    }
+    return (
+        <p className="mb-2 text-xs text-gray-600">
+            Норма {num(pf.dayPlan)} {unit} за день — {source}.
+            {pf.planNow !== null && ` К этому часу — ${num(pf.planNow)}.`}
+        </p>
+    );
+}
+
+function TasksBreakdown({ m }: { m: ManagerDay }) {
+    const rows = [...m.tasks.done, ...m.tasks.open];
+    return (
+        <div>
+            <BreakdownTitle>
+                Задачи дня — сделано {num(m.tasks.done.length)} из {num(m.tasks.total)}
+            </BreakdownTitle>
+            <p className="mb-2 text-xs text-gray-600">Задача сделана, если по заказу сегодня был звонок, письмо, комментарий или смена статуса.</p>
+            {rows.length === 0 ? (
+                <p className="text-sm text-gray-600">Плана на сегодня нет.</p>
+            ) : (
+                <table className="w-full border-collapse bg-white text-xs">
+                    <tbody>
+                        {rows.map((t) => (
+                            <tr key={`${t.orderId}-${t.kind}`} className="border-b border-gray-100">
+                                <td className="px-2 py-1 whitespace-nowrap">
+                                    {/* Развитие клиента ведёт в карточку клиента, остальное — в заказ. */}
+                                    {t.kind === 'development' ? (
+                                        t.clientCardId ? (
+                                            <Link href={`/clients/${t.clientCardId}`} className="font-semibold text-blue-700 hover:underline">
+                                                карточка клиента
+                                            </Link>
+                                        ) : (
+                                            <span className="text-gray-400">—</span>
+                                        )
+                                    ) : (
+                                        <>№<OrderNumberLink number={t.orderNumber} from="my-day" /></>
+                                    )}
+                                </td>
+                                <td className="px-2 py-1 whitespace-nowrap text-gray-500">{KIND_LABEL[t.kind]}</td>
+                                <td className="max-w-[220px] truncate px-2 py-1 font-semibold" title={t.client}>{t.client}</td>
+                                <td className="px-2 py-1 text-gray-600"><span className="line-clamp-2" title={t.reason}>{t.reason}</span></td>
+                                <td className="px-2 py-1 text-right whitespace-nowrap tabular-nums">{formatRub(t.amount)}</td>
+                                <td className={`px-2 py-1 whitespace-nowrap font-semibold ${t.done ? 'text-green-700' : 'text-red-700'}`}>
+                                    {t.done ? `сделано${t.doneBy ? `: ${t.doneBy}` : ''}` : 'не сделано'}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+        </div>
+    );
+}
+
+function CallsBreakdown({ m }: { m: ManagerDay }) {
+    const list = m.calls.list ?? [];
+    return (
+        <div>
+            <BreakdownTitle>
+                Звонки дня — {num(m.calls.total)}, из них разговоров {num(m.calls.fact)} · {num(m.calls.minutes)} мин
+            </BreakdownTitle>
+            <NormLine pf={m.calls} unit="разговоров" />
+            <p className="mb-2 text-xs text-gray-600">Разговор — звонок, где дозвонились. Минуты — сумма длительности разговоров.</p>
+            {list.length === 0 ? (
+                <p className="text-sm text-gray-600">Звонков сегодня не было.</p>
+            ) : (
+                <table className="w-full border-collapse bg-white text-xs">
+                    <thead>
+                        <tr className="bg-gray-50 text-left text-[10px] uppercase tracking-wide text-gray-500">
+                            <th className="px-2 py-1.5">Время</th>
+                            <th className="px-2 py-1.5">Направление</th>
+                            <th className="px-2 py-1.5">Телефон</th>
+                            <th className="px-2 py-1.5">Заказ</th>
+                            <th className="px-2 py-1.5">Итог</th>
+                            <th className="px-2 py-1.5 text-right">Длительность</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {list.map((c, i) => (
+                            <tr key={`${c.at}-${i}`} className="border-b border-gray-100">
+                                <td className="px-2 py-1 whitespace-nowrap tabular-nums">{time(c.at)}</td>
+                                <td className="px-2 py-1 whitespace-nowrap">{c.direction === 'incoming' ? 'входящий' : c.direction === 'outgoing' ? 'исходящий' : c.direction || '—'}</td>
+                                <td className="px-2 py-1 whitespace-nowrap tabular-nums">
+                                    {c.phone ?? '—'}
+                                </td>
+                                <td className="px-2 py-1 whitespace-nowrap">
+                                    {c.orderNumber ? (
+                                        <>
+                                            №<OrderNumberLink number={c.orderNumber} from="my-day" />
+                                            {c.orderGuessed && <span className="ml-1 text-gray-500">(по телефону клиента)</span>}
+                                        </>
+                                    ) : (
+                                        <span className="text-gray-400">не привязан</span>
+                                    )}
+                                </td>
+                                <td className={`px-2 py-1 whitespace-nowrap font-semibold ${c.answered ? 'text-green-700' : 'text-gray-500'}`}>
+                                    {c.answered ? 'разговор' : 'не дозвонились'}
+                                </td>
+                                <td className="px-2 py-1 text-right whitespace-nowrap tabular-nums">{duration(c.durationSec)}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+        </div>
+    );
+}
+
+function LettersBreakdown({ m }: { m: ManagerDay }) {
+    const list = m.letters.list ?? [];
+    return (
+        <div>
+            <BreakdownTitle>Письма клиентам — {num(list.length)}</BreakdownTitle>
+            <NormLine pf={m.letters} unit="писем" basis={m.letters.basis} />
+            <p className="mb-2 text-xs text-gray-600">Считаются письма, отправленные менеджером из ОКК. Автописьма системы не в счёт.</p>
+            {list.length === 0 ? (
+                <p className="text-sm text-gray-600">Писем сегодня не было.</p>
+            ) : (
+                <table className="w-full border-collapse bg-white text-xs">
+                    <thead>
+                        <tr className="bg-gray-50 text-left text-[10px] uppercase tracking-wide text-gray-500">
+                            <th className="px-2 py-1.5">Время</th>
+                            <th className="px-2 py-1.5">Заказ</th>
+                            <th className="px-2 py-1.5">Кому</th>
+                            <th className="px-2 py-1.5">Тема</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {list.map((l, i) => (
+                            <tr key={`${l.at}-${i}`} className="border-b border-gray-100">
+                                <td className="px-2 py-1 whitespace-nowrap tabular-nums">{time(l.at)}</td>
+                                <td className="px-2 py-1 whitespace-nowrap">
+                                    {l.orderNumber ? (
+                                        <>№<OrderNumberLink number={l.orderNumber} from="my-day" panel="mail" /></>
+                                    ) : (
+                                        <span className="text-gray-400">—</span>
+                                    )}
+                                </td>
+                                <td className="px-2 py-1 whitespace-nowrap">{l.to}</td>
+                                <td className="px-2 py-1 text-gray-700"><span className="line-clamp-1" title={l.subject}>{l.subject}</span></td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+        </div>
+    );
+}
+
+function LeadsBreakdown({ m }: { m: ManagerDay }) {
+    const list = m.leads.list ?? [];
+    return (
+        <div>
+            <BreakdownTitle>
+                Заявки дня — обработано {num(m.leads.fact)} из {num(list.length)}
+            </BreakdownTitle>
+            <p className="mb-2 text-xs text-gray-600">
+                Заявка обработана, если по ней сегодня был звонок, письмо, комментарий или она ушла из статуса новой заявки.
+            </p>
+            {list.length === 0 ? (
+                <p className="text-sm text-gray-600">Заявок сегодня не приходило.</p>
+            ) : (
+                <table className="w-full border-collapse bg-white text-xs">
+                    <thead>
+                        <tr className="bg-gray-50 text-left text-[10px] uppercase tracking-wide text-gray-500">
+                            <th className="px-2 py-1.5">Пришла</th>
+                            <th className="px-2 py-1.5">Заказ</th>
+                            <th className="px-2 py-1.5">Итог</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {list.map((l) => (
+                            <tr key={l.orderId} className="border-b border-gray-100">
+                                <td className="px-2 py-1 whitespace-nowrap tabular-nums">{time(l.at)}</td>
+                                <td className="px-2 py-1 whitespace-nowrap">№<OrderNumberLink number={l.orderNumber} from="my-day" /></td>
+                                <td className={`px-2 py-1 whitespace-nowrap font-semibold ${l.doneBy ? 'text-green-700' : 'text-red-700'}`}>
+                                    {l.doneBy ? `обработана: ${l.doneBy}` : `ждёт ответа ${num(l.waitingMinutes ?? 0)} мин`}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
         </div>
     );
 }
