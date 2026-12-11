@@ -16,6 +16,7 @@ import { supabase } from '@/utils/supabase';
 import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
 import { formatRub } from '@/lib/format';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
+import { clientIdsByText } from '@/lib/orders-customer-search';
 
 /** Сколько заказов отдаём: список для разговора, а не выгрузка. */
 const MAX_ORDERS = 15;
@@ -88,6 +89,26 @@ export function plainLetters(value: string): string {
     return String(value).trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
 }
 
+/**
+ * Ядро названия клиента: без организационной формы и кавычек.
+ *
+ * Одно юрлицо записано по-разному: «АО " ИТЕКО Ресурс"», «АО «ИТЕКО Ресурс»».
+ * Человек спрашивает третьим способом — и подстрока с кавычками не совпадает
+ * ни с одной записью. Ищем по самому названию: «ИТЕКО Ресурс».
+ */
+export function clientNameCore(value: string): string {
+    const cleaned = String(value)
+        .replace(/[«»"'“”„`]/g, ' ')
+        .replace(/[,()]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    // \b с кириллицей в JS не работает — границу слова задаём пробелом.
+    const core = cleaned
+        .replace(/^(?:ооо|оао|зао|пао|ао|ип|нао|фгуп|муп|гуп|ано)(?:\s+|$)/i, '')
+        .trim();
+    return core || cleaned;
+}
+
 /** Менеджер работает только со своими заказами; ОКК, РОП и владелец видят весь отдел. */
 function seesWholeTeam(role?: string | null): boolean {
     return role === 'admin' || role === 'okk' || role === 'rop';
@@ -104,7 +125,25 @@ async function findOrders(args: any, ctx: AssistantToolContext): Promise<any> {
         .limit(MAX_ORDERS);
 
     if (args?.number) query = query.ilike('number', `${String(args.number).trim()}%`);
-    if (args?.client) query = query.ilike('customer->>nickName', `%${String(args.client).trim()}%`);
+    if (args?.client) {
+        /**
+         * Раньше фильтр шёл по `customer->>nickName` — полю внутри JSON без
+         * индекса: база перебирала все заказы и не укладывалась в таймаут
+         * («какие были заказы у АО "ИТЕКО Ресурс"», 11.12.2026). Теперь как в
+         * списке заказов: сначала карточки клиента по названию, затем заказы
+         * по номеру карточки и по названию покупателя и контрагента — всё по
+         * индексам, замер 13 мс.
+         */
+        const core = clientNameCore(args.client);
+        if (core.length < 2) {
+            return { available: false, reason: 'Назовите клиента хотя бы двумя буквами.' };
+        }
+        const ids = (await clientIdsByText(core)).filter((id) => /^\d+$/.test(id));
+        const like = `%${core}%`;
+        const conditions = [`customer_name.ilike.${like}`, `contragent_name.ilike.${like}`];
+        if (ids.length > 0) conditions.unshift(`customer_id.in.(${ids.join(',')})`);
+        query = query.or(conditions.join(','));
+    }
     if (args?.created_from) query = query.gte('createdAt', String(args.created_from));
     if (args?.created_to) query = query.lte('createdAt', `${String(args.created_to)}T23:59:59`);
 
