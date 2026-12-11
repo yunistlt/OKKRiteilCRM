@@ -38,7 +38,7 @@ function isInWindow(hour: number, { from, to }: { from: number; to: number }): b
 // Днём отдаём ТОЛЬКО свежие разговоры (моложе двух суток): они нужны ОКК и боту-РОПу
 // сегодня, и срочный звонок не должен ждать, пока сервер дожуёт архив. Хвост нужен для
 // последующего анализа, а не для работы прямо сейчас, поэтому его разбирает тот же воркер
-// ночью — самые старые первыми. Режим можно задать явно (?mode=backlog|fresh) — для
+// ночью — самые старые первыми; днём — только когда свежих нет. Режим можно задать явно (?mode=backlog|fresh) — для
 // ручного прогона и отладки.
 export async function GET(req: NextRequest) {
     if (!authorized(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -55,11 +55,24 @@ export async function GET(req: NextRequest) {
         backlog = isInWindow(hour, await backlogWindow());
     }
 
-    const { data, error } = await supabase.rpc('claim_calls_for_external_stt', {
+    let { data, error } = await supabase.rpc('claim_calls_for_external_stt', {
         p_limit: limit,
         p_backlog: backlog,
     });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    // Днём свежих нет — сервер не простаивает, а берёт хвост. Свежий звонок всё равно
+    // не ждёт: сервер берёт по одному (≈1 мин), и следующий запрос снова начнёт со свежих.
+    // Без этого днём сервер стоял, а 1 412 звонков хвоста разбирались бы только ночами
+    // (11.12.2026: ≈45 звонков в час против ≈300 за ночь).
+    if (!mode && !backlog && !(data || []).length) {
+        backlog = true;
+        ({ data, error } = await supabase.rpc('claim_calls_for_external_stt', {
+            p_limit: limit,
+            p_backlog: true,
+        }));
+        if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    }
 
     const calls = (data || []).map((r: any) => ({
         call_id: r.call_id,
