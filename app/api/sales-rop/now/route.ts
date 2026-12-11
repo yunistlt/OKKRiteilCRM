@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { addNowEvent, isEventKind, loadNow, moscowDate, resetPreview } from '@/lib/sales-rop/now';
+import { callLaterTimeError, moscowMinutes, parseClock } from '@/lib/sales-rop/now-rules';
 
 export const dynamic = 'force-dynamic';
 
@@ -100,7 +101,7 @@ export async function POST(request: Request) {
             return NextResponse.json({ ok: true });
         }
 
-        if (!isEventKind(b.kind) || b.kind === 'take' || b.kind === 'tender_batch') return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });
+        if (!isEventKind(b.kind) || b.kind === 'take' || b.kind === 'tender_batch' || b.kind === 'carry_over') return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });
         if (SIM_KINDS.includes(b.kind) && !who.preview) {
             return NextResponse.json({ error: 'Имитация есть только в режиме проверки' }, { status: 400 });
         }
@@ -111,10 +112,24 @@ export async function POST(request: Request) {
         if (b.kind === 'call_later') {
             const at = b.at ? new Date(b.at) : null;
             if (!at || !Number.isFinite(at.getTime())) return NextResponse.json({ error: 'Выберите время звонка' }, { status: 400 });
-            if (at.getTime() <= who.now.getTime()) return NextResponse.json({ error: 'Это время уже прошло — выберите позже' }, { status: 400 });
             if (moscowDate(at) !== moscowDate(who.now)) {
                 return NextResponse.json({ error: 'Перезвонить позже можно сегодня. На другой день поставьте дату следующего контакта' }, { status: 400 });
             }
+            // Только после попыток дозвониться по всем номерам клиента и только
+            // в рабочее время — наше и клиента (владелец 11.12.2026).
+            const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, peek: true });
+            const card = [day.current, ...day.queue].find((c) => c && c.orderId === b.orderId && c.kind === 'call');
+            if (card?.callLater && !card.callLater.allowed) {
+                return NextResponse.json({ error: card.callLater.hint ?? 'Сначала позвоните клиенту' }, { status: 400 });
+            }
+            const timeError = callLaterTimeError(
+                moscowMinutes(at),
+                moscowMinutes(who.now),
+                card?.callLater
+                    ? { from: parseClock(card.callLater.from), to: parseClock(card.callLater.to) }
+                    : { from: 0, to: 24 * 60 },
+            );
+            if (timeError) return NextResponse.json({ error: timeError }, { status: 400 });
         }
 
         await addNowEvent({

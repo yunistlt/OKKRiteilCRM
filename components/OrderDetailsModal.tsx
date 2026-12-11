@@ -20,7 +20,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { STANDARD_CONTRACT_TERMS } from '@/lib/legal/contract-terms';
 import { priceSourceLabel } from '@/lib/format';
 import { itemPriceWithDiscount, itemTotalWithDiscount, orderTotals } from '@/lib/own-crm/discount';
-import { uniquePhones } from '@/lib/own-crm/phones';
+import { orderPhonesOf } from '@/lib/own-crm/phones';
 
 /** Где помним, что менеджер свернул блок расчётов из калькулятора. */
 const CALC_HIDDEN_KEY = 'order-card:calc-hidden';
@@ -1221,22 +1221,20 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
         const customFields = (payload.customFields ?? {}) as Record<string, any>;
         const paymentSource = payload.payments ?? order.payments ?? {};
         const paymentEntries = toArray(paymentSource);
-        const contactPhones = (Array.isArray(contact.phones) ? contact.phones.map((p: any) => p.number).filter(Boolean) : []) as string[];
-        const storedPhones = (Array.isArray(order.customer_phones) ? order.customer_phones : []) as string[];
         // Телефоны: один и тот же номер приходит из нескольких мест (поле
         // заказа, колонка, контакт, карточка клиента) и записан по-разному —
         // «+7 (812) 670-23-03» и «+78126702303». Без склейки по цифрам все три
         // поля показывали рабочий номер, а мобильный не был виден вовсе
-        // (поймано 02.10.2026).
-        const normalizedPhones = uniquePhones([
-            payload.phone,
-            payload.additionalPhone,
-            order.phone,
-            ...(Array.isArray(contactPhones) ? contactPhones : []),
-            ...(Array.isArray(storedPhones) ? storedPhones : []),
-            customFields.dop_telefon2,
-            customFields.dop_telefon3,
-        ]);
+        // (поймано 02.10.2026). Тот же список проверяет «Мой день».
+        const normalizedPhones = orderPhonesOf({
+            payloadPhone: payload.phone,
+            additionalPhone: payload.additionalPhone,
+            phone: order.phone,
+            contactPhones: contact.phones,
+            customerPhones: order.customer_phones,
+            dop2: customFields.dop_telefon2,
+            dop3: customFields.dop_telefon3,
+        });
         const [primaryPhone, secondaryPhone, thirdPhone] = normalizedPhones;
         const segments = Array.isArray(contact.segments) ? contact.segments.map((segment: any) => segment.name).filter(Boolean).join(', ') : null;
         // Название компании: из заказа, а если его там нет — из карточки

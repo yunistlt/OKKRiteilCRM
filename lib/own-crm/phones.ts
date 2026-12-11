@@ -30,3 +30,25 @@ export function uniquePhones(list: Array<unknown>): string[] {
 
     return out;
 }
+
+/**
+ * Все телефоны заказа — те же источники и тот же порядок, что в карточке
+ * заказа: поле заказа, доп. телефон, колонка, контактное лицо, телефоны
+ * покупателя, доп. поля. Один читатель: карточка показывает эти номера, а
+ * «Мой день» требует набрать каждый из них.
+ */
+export function orderPhonesOf(src: {
+    payloadPhone?: unknown;
+    additionalPhone?: unknown;
+    phone?: unknown;
+    contactPhones?: unknown;
+    customerPhones?: unknown;
+    dop2?: unknown;
+    dop3?: unknown;
+}): string[] {
+    const contact = Array.isArray(src.contactPhones)
+        ? (src.contactPhones as any[]).map((p) => (typeof p === 'string' ? p : p?.number))
+        : [];
+    const stored = Array.isArray(src.customerPhones) ? (src.customerPhones as unknown[]) : [];
+    return uniquePhones([src.payloadPhone, src.additionalPhone, src.phone, ...contact, ...stored, src.dop2, src.dop3]);
+}

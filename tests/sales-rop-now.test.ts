@@ -10,6 +10,9 @@ import {
     isDone,
     doneChecklist,
     orderQueue,
+    callLaterGate,
+    callLaterWindow,
+    callLaterTimeError,
     pickCurrent,
     type QueueItem,
 } from '@/lib/sales-rop/now-rules';
@@ -68,6 +71,24 @@ describe('порядок очереди', () => {
         expect(q.map((x) => x.key)).toEqual(['n', 'p', 't']);
     });
 
+    it('новые — сразу после горячих, раньше заявок в работе', () => {
+        const q = orderQueue([
+            item({ key: 'w', block: 'work', amount: 9_000_000 }),
+            item({ key: 'n', block: 'new', amount: 10_000 }),
+            item({ key: 'h', block: 'hot' }),
+        ], at('10:00'), S);
+        expect(q.map((x) => x.key)).toEqual(['h', 'n', 'w']);
+    });
+
+    it('внутри блока — свежие по дате создания первыми, в один день — дороже', () => {
+        const q = orderQueue([
+            item({ key: 'old', block: 'work', amount: 9_000_000, createdDate: '2024-03-05' }),
+            item({ key: 'fresh', block: 'work', amount: 10_000, createdDate: '2026-12-10' }),
+            item({ key: 'fresh-big', block: 'work', amount: 500_000, createdDate: '2026-12-10' }),
+        ], at('10:00'), S);
+        expect(q.map((x) => x.key)).toEqual(['fresh-big', 'fresh', 'old']);
+    });
+
     it('до обеда звонки, после обеда документы; типовой счёт — сразу', () => {
         const list = [
             item({ key: 'call', block: 'hot' }),
@@ -113,8 +134,9 @@ describe('отработка', () => {
     it('перенос даты без разговора не закрывает', () => {
         expect(isDone(item({ key: 'x', parts: { action: false, note: false, step: true } }), S)).toBe(false);
     });
-    it('два недозвона закрывают', () => {
-        expect(isDone(item({ key: 'x', noAnswers: 2 }), S)).toBe(true);
+    it('три недозвона закрывают, два — ещё нет (владелец 11.12.2026)', () => {
+        expect(isDone(item({ key: 'x', noAnswers: 2 }), S)).toBe(false);
+        expect(isDone(item({ key: 'x', noAnswers: 3 }), S)).toBe(true);
     });
     it('документ закрывается письмом', () => {
         expect(isDone(item({ key: 'x', kind: 'doc', parts: { action: true, note: false, step: false } }), S)).toBe(true);
@@ -136,11 +158,23 @@ describe('текущий заказ не прыгает', () => {
         ], at('10:00'), S);
         expect(pickCurrent(q, 'mine', at('10:00'), S)?.key).toBe('next');
     });
-    it('остались только недозвоны — брать нечего', () => {
+    it('остались только отложенные — по кругу, с ближайшего по времени (владелец 11.12.2026)', () => {
         const q = orderQueue([
-            item({ key: 'na', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }),
+            item({ key: 'late', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }), // вернётся 11:50
+            item({ key: 'soon', callBackAt: at('10:30').toISOString() }), // перезвон в 10:30
+            item({ key: 'mid', noAnswers: 1, lastNoAnswerAt: at('09:00').toISOString() }), // вернётся 11:00
         ], at('10:00'), S);
-        expect(pickCurrent(q, null, at('10:00'), S)).toBeNull();
+        expect(pickCurrent(q, null, at('10:00'), S)?.key).toBe('soon');
+    });
+    it('взятый из круга остаётся на экране, пока не нажали «Дальше»', () => {
+        const q = orderQueue([
+            item({ key: 'a', noAnswers: 1, lastNoAnswerAt: at('09:00').toISOString() }),
+            item({ key: 'b', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }),
+        ], at('10:00'), S);
+        expect(pickCurrent(q, 'b', at('10:00'), S)?.key).toBe('b');
+    });
+    it('пусто — только когда в плане ничего не осталось', () => {
+        expect(pickCurrent([], null, at('10:00'), S)).toBeNull();
     });
 });
 
@@ -167,6 +201,11 @@ describe('недозвон по звонкам без ответа', () => {
     });
     it('второй — только после возврата заказа', () => {
         expect(countNoAnswers([at('10:00').toISOString(), at('12:05').toISOString()], S).count).toBe(2);
+    });
+    it('заказ выдан раньше времени (по кругу) — звонок после этого новая попытка', () => {
+        const r = countNoAnswers([at('10:00').toISOString(), at('10:31').toISOString()], S, [at('10:30').toISOString()]);
+        expect(r.count).toBe(2);
+        expect(countNoAnswers([at('10:00').toISOString(), at('10:01').toISOString()], S, [at('09:59').toISOString()]).count).toBe(1);
     });
 });
 
@@ -209,9 +248,9 @@ describe('перезвонить позже', () => {
         expect(pickCurrent(q, 'x', at('15:05'), S)?.key).toBe('x');
     });
 
-    it('остались только перезвоны на потом — брать нечего', () => {
+    it('остались только перезвоны на потом — берём ближайший, простоя нет', () => {
         const q = orderQueue([item({ key: 'cb', callBackAt: later('16:00') })], at('12:00'), S);
-        expect(pickCurrent(q, null, at('12:00'), S)).toBeNull();
+        expect(pickCurrent(q, null, at('12:00'), S)?.key).toBe('cb');
     });
 
     it('перезвон не закрывает заказ', () => {
@@ -231,7 +270,7 @@ describe('взятый заказ держится до «Дальше» — о�
     });
     it('после «Дальше» заказ отпускаем', () => {
         expect(heldOrderId([take(1, 900385), next(2, 900385)], new Set())).toBeNull();
-        expect(takenState([take(1, 900385), next(2, 900385)])).toEqual({ takenKey: 'order:900385', nextPressed: true });
+        expect(takenState([take(1, 900385), next(2, 900385)])).toMatchObject({ takenKey: 'order:900385', nextPressed: true });
     });
     it('«Дальше» по прошлому заказу не отпускает новый', () => {
         expect(heldOrderId([take(1, 1), next(2, 1), take(3, 2)], new Set())).toBe(2);
@@ -257,5 +296,51 @@ describe('doneChecklist — подсказка «до Дальше»', () => {
     });
     it('развитие: два пункта', () => {
         expect(doneChecklist({ kind: 'call', block: 'development', parts: { action: true, note: false, step: false } })).toHaveLength(2);
+    });
+});
+
+describe('«Перезвонить позже» — только после попыток по всем номерам', () => {
+    const keys = (...n: string[]) => new Set(n);
+    it('ни одного звонка — нельзя', () => {
+        const g = callLaterGate({ phones: ['+7 (927) 476-86-05'], dialedKeys: keys(), talked: false });
+        expect(g.allowed).toBe(false);
+        expect(g.hint).toContain('+7 (927) 476-86-05');
+    });
+    it('два номера, набран один — нельзя, видно какой не набран', () => {
+        const g = callLaterGate({ phones: ['8-8652-95-53-34', '8652-34-99-24'], dialedKeys: keys('8652955334'), talked: false });
+        expect(g.allowed).toBe(false);
+        expect(g.phones).toEqual([
+            { number: '8-8652-95-53-34', dialed: true },
+            { number: '8652-34-99-24', dialed: false },
+        ]);
+        expect(g.hint).toContain('8652-34-99-24');
+    });
+    it('набраны все номера — можно', () => {
+        const g = callLaterGate({ phones: ['79292133766', '+7 343 272-68-28'], dialedKeys: keys('9292133766', '3432726828'), talked: false });
+        expect(g.allowed).toBe(true);
+    });
+    it('был разговор — можно, даже если другие номера не набраны', () => {
+        const g = callLaterGate({ phones: ['79292133766', '+7 343 272-68-28'], dialedKeys: keys(), talked: true });
+        expect(g.allowed).toBe(true);
+    });
+});
+
+describe('«Перезвонить позже» — только в рабочее время', () => {
+    const m = (hhmm: string) => { const [h, mm] = hhmm.split(':').map(Number); return h * 60 + mm; };
+    it('пояс не известен — до конца нашего дня', () => {
+        const w = callLaterWindow(null, S);
+        expect(callLaterTimeError(m('17:30'), m('12:00'), w)).toBeNull();
+        expect(callLaterTimeError(m('19:00'), m('12:00'), w)).toContain('нерабочее время');
+    });
+    it('клиент на +4 к Москве: после 14:00 по Москве у него конец дня', () => {
+        const w = callLaterWindow(4, S);
+        expect(callLaterTimeError(m('13:30'), m('12:00'), w)).toBeNull();
+        expect(callLaterTimeError(m('15:00'), m('12:00'), w)).toContain('до 14:00');
+    });
+    it('прошедшее время — нельзя', () => {
+        expect(callLaterTimeError(m('11:00'), m('12:00'), callLaterWindow(null, S))).toContain('уже прошло');
+    });
+    it('у клиента день кончился — подсказка про дату следующего контакта', () => {
+        expect(callLaterTimeError(m('15:00'), m('14:30'), callLaterWindow(4, S))).toContain('дату следующего контакта');
     });
 });

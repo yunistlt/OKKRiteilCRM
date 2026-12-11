@@ -18,15 +18,16 @@ import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { Suspense } from 'react';
 import { formatRub } from '@/lib/format';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
-import type { DuplicateCandidate } from '@/lib/orders/duplicates';
+import { KIND_LABEL, type DuplicateCandidate } from '@/lib/orders/duplicates';
 import type { NowCard, NowDay } from '@/lib/sales-rop/now';
+import { publishNowDay } from '@/lib/sales-rop/now-day-store';
 import { doneChecklist } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
 import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
-const BLOCK_ORDER = ['hot', 'work', 'new', 'postponed', 'development', 'tender'] as const;
+const BLOCK_ORDER = ['hot', 'new', 'work', 'postponed', 'development', 'tender'] as const;
 
 function NowScreen() {
     const params = useSearchParams();
@@ -57,12 +58,15 @@ function NowScreen() {
             // Полоса-счётчик над экраном берёт числа отсюда, без своего запроса.
             // День в режиме проверки — чужой, счётчик не трогаем.
             if (!data.preview && Array.isArray(data.queue)) setDayProgress(dayProgressOf(data));
+            // Панель «План на день» показывает тот же день — без своего запроса.
+            if (Array.isArray(data.queue)) publishNowDay(data);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'День не загрузился');
         }
     }, [query]);
 
     useEffect(() => { load(); }, [load]);
+    useEffect(() => () => publishNowDay(null), []);
 
     // Вернулся из карточки заказа — пересчитать, что сделано.
     useEffect(() => {
@@ -71,7 +75,9 @@ function NowScreen() {
         return () => document.removeEventListener('visibilitychange', onVisible);
     }, [load]);
 
-    const act = useCallback(async (body: Record<string, unknown>) => {
+    // Возвращает текст ошибки: кнопка показывает его у себя, рядом с действием,
+    // а не только вверху экрана (владелец 11.12.2026: причина — подсказкой).
+    const act = useCallback(async (body: Record<string, unknown>): Promise<string | null> => {
         setBusy(true);
         setError(null);
         try {
@@ -83,8 +89,11 @@ function NowScreen() {
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Не сохранилось');
             await load();
+            return null;
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Не сохранилось');
+            const message = e instanceof Error ? e.message : 'Не сохранилось';
+            setError(message);
+            return message;
         } finally {
             setBusy(false);
         }
@@ -142,10 +151,35 @@ function NowScreen() {
             {!day.planRead ? (
                 <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} />
             ) : day.current ? (
-                <WorkArea card={day.current} busy={busy} act={act} onRefresh={load} />
+                <WorkArea card={day.current} date={day.date} busy={busy} act={act} onRefresh={load} />
             ) : (
-                <p className="p-6 text-sm text-gray-700">Заказов на сейчас нет.</p>
+                <Waiting day={day} />
             )}
+        </div>
+    );
+}
+
+/**
+ * Брать сейчас нечего. Если в дне остались заказы, показываем их и когда
+ * каждый вернётся (владелец 11.12.2026: «Заказов на сейчас нет» при 17
+ * оставшихся читалось как пустой день).
+ */
+function Waiting({ day }: { day: NowDay }) {
+    const left = day.queue;
+    if (!left.length) return <p className="p-6 text-sm text-gray-700">План дня отработан.</p>;
+    return (
+        <div className="p-6">
+            <p className="text-sm font-bold text-gray-900">Сейчас брать нечего. Остальные заказы дня ждут своего времени:</p>
+            <ul className="mt-2 divide-y divide-gray-200 border border-gray-200 bg-white">
+                {left.map((c) => (
+                    <li key={c.key} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2 text-sm">
+                        <span>
+                            №<OrderNumberLink number={c.orderNumber} className="font-bold text-blue-700 hover:underline" /> {c.client}
+                        </span>
+                        <span className="text-gray-700">{c.why ?? 'ждёт очереди'}</span>
+                    </li>
+                ))}
+            </ul>
         </div>
     );
 }
@@ -239,20 +273,48 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
  * и встаёт первым в это время (владелец 11.12.2026: после КП клиенту нужно
  * перезвонить сегодня, а дата следующего контакта — только на будущее).
  */
-function CallLater({ card, busy, act }: { card: NowCard; busy: boolean; act: (b: Record<string, unknown>) => Promise<void> }) {
+function CallLater({ card, date, busy, act }: { card: NowCard; date: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null> }) {
     const [open, setOpen] = useState(false);
     const [time, setTime] = useState('');
     const [note, setNote] = useState<string | null>(null);
+    const gate = card.callLater;
 
     const submit = () => {
         const m = /^(\d{1,2}):(\d{2})$/.exec(time);
         if (!m) { setNote('Выберите время'); return; }
-        const at = new Date();
-        at.setHours(Number(m[1]), Number(m[2]), 0, 0);
+        // Время — по Москве, а не по часам компьютера: у Матвеевой 11.12.2026
+        // часы компьютера шли не по Москве, и заказы уехали на 19–21 ч.
+        const hh = m[1].padStart(2, '0');
+        if (gate && (`${hh}:${m[2]}` < gate.from || `${hh}:${m[2]}` >= gate.to)) {
+            setNote(`Звонить можно с ${gate.from} до ${gate.to} по Москве`);
+            return;
+        }
+        const at = new Date(`${date}T${hh}:${m[2]}:00+03:00`);
         // Прошло ли время, проверяет сервер: у руководителя в проверке часы подвинуты.
         setNote(null);
-        act({ kind: 'call_later', orderId: card.orderId, at: at.toISOString() });
+        void act({ kind: 'call_later', orderId: card.orderId, at: at.toISOString() }).then((err) => { if (err) setNote(err); });
     };
+
+    // Кнопка — только после попыток по всем номерам клиента (владелец 11.12.2026).
+    if (gate && !gate.allowed) {
+        return (
+            <div className="flex max-w-md flex-col items-end gap-1 text-right">
+                <button type="button" disabled className="border border-gray-300 bg-white px-5 py-3 text-base font-bold text-gray-400">
+                    Перезвонить позже
+                </button>
+                <p className="text-xs text-gray-700">{gate.hint}</p>
+                {gate.phones.length > 1 && (
+                    <ul className="text-xs">
+                        {gate.phones.map((p) => (
+                            <li key={p.number} className={p.dialed ? 'text-green-800' : 'text-red-700'}>
+                                {p.dialed ? '✓' : '✗'} {p.number}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+        );
+    }
 
     if (!open) {
         return (
@@ -264,14 +326,15 @@ function CallLater({ card, busy, act }: { card: NowCard; busy: boolean; act: (b:
     return (
         <div className="flex flex-wrap items-center justify-end gap-2 border border-blue-700 bg-white px-3 py-2">
             <span className="text-sm font-bold text-gray-900">Перезвонить сегодня в</span>
-            <input type="time" value={time} autoFocus onChange={(e) => setTime(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} className="border border-gray-300 px-2 py-1 text-sm" />
+            <span className="text-xs text-gray-700">по Москве{gate ? `, с ${gate.from} до ${gate.to}` : ''}</span>
+            <input type="time" min={gate?.from} max={gate?.to} value={time} autoFocus onChange={(e) => setTime(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} className="border border-gray-300 px-2 py-1 text-sm" />
             <button type="button" disabled={busy || !time} onClick={submit} className="bg-blue-700 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
                 Назначить
             </button>
             <button type="button" onClick={() => { setOpen(false); setNote(null); }} className="px-2 py-1.5 text-sm text-gray-700 hover:underline">
                 Отмена
             </button>
-            {note && <span className="text-xs text-red-700">{note}</span>}
+            {note && <p className="w-full text-right text-sm font-semibold text-red-700">{note}</p>}
         </div>
     );
 }
@@ -304,8 +367,11 @@ function ToNext({ card }: { card: NowCard }) {
  * только когда ОКК увидел действия: разговор, итог, следующий шаг или недозвон
  * (решения владельца 10.12.2026). До этого — только «Перезвонить позже».
  */
-function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean; act: (b: Record<string, unknown>) => Promise<void>; onRefresh: () => void }) {
+function WorkArea({ card, date, busy, act, onRefresh }: { card: NowCard; date: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; onRefresh: () => void }) {
     const [height, setHeight] = useState<number>(600);
+    // Почему не вышло — подсказкой у самой кнопки.
+    const [nextError, setNextError] = useState<string | null>(null);
+    useEffect(() => { setNextError(null); }, [card.key]);
     const frameRef = useRef<HTMLDivElement | null>(null);
 
     // Замок на панель плана: перейти можно только в текущий заказ.
@@ -343,15 +409,16 @@ function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean
             {!card.ready && (
                 <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                     <ToNext card={card} />
-                    {card.kind === 'call' && <CallLater key={card.key} card={card} busy={busy} act={act} />}
+                    {card.kind === 'call' && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
                 </div>
             )}
             <DuplicatesBar list={duplicates} />
             {card.ready && (
-                <div className="mb-2 flex justify-end">
-                    <button type="button" disabled={busy} onClick={() => act({ kind: 'next', key: card.key })} className="bg-blue-700 px-8 py-3 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
+                <div className="mb-2 flex flex-col items-end gap-1">
+                    <button type="button" disabled={busy} onClick={() => { void act({ kind: 'next', key: card.key }).then(setNextError); }} className="bg-blue-700 px-8 py-3 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
                         Дальше
                     </button>
+                    {nextError && <p className="text-sm font-semibold text-red-700">{nextError}</p>}
                 </div>
             )}
             <div ref={frameRef} data-now-order-frame className="relative overflow-auto" style={{ height }}>
@@ -396,21 +463,33 @@ function useDuplicates(orderId: number | null): DuplicateCandidate[] {
  */
 function DuplicatesBar({ list }: { list: DuplicateCandidate[] }) {
     if (!list.length) return null;
-    const shown = list.slice(0, 5);
+    // Два вида дублей — отдельными блоками (владелец 11.12.2026): повтор заявки
+    // клиента и тендер, где разные организации просят одно и то же.
+    const groups = (['repeat', 'tender'] as const)
+        .map((kind) => ({ kind, items: list.filter((d) => d.kind === kind) }))
+        .filter((g) => g.items.length);
     return (
         <div className="mb-2 border-l-4 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-950">
             <p className="font-bold">Возможный дубль — проверьте, прежде чем браться за заявку</p>
-            <ul className="mt-1 space-y-0.5">
-                {shown.map((d) => (
-                    <li key={d.orderNumber}>
-                        №<OrderNumberLink number={d.orderNumber} newTab className="font-semibold text-blue-700 hover:underline" />
-                        {' '}— {d.matchedText} · {d.statusName}{d.manager ? ` · ${d.manager}` : ''}{d.client ? ` · ${d.client}` : ''}
-                    </li>
-                ))}
-            </ul>
-            {list.length > shown.length && (
-                <p className="mt-0.5 text-xs">И ещё {list.length - shown.length} — спросите Семёна: «проверь на дубль».</p>
-            )}
+            {groups.map((g) => {
+                const shown = g.items.slice(0, 5);
+                return (
+                    <div key={g.kind} className="mt-1">
+                        <p className="font-semibold">{KIND_LABEL[g.kind]}:</p>
+                        <ul className="space-y-0.5">
+                            {shown.map((d) => (
+                                <li key={d.orderNumber}>
+                                    №<OrderNumberLink number={d.orderNumber} newTab className="font-semibold text-blue-700 hover:underline" />
+                                    {' '}— {g.kind === 'tender' && d.matchedItems ? d.matchedItems : d.matchedText} · {d.statusName}{d.manager ? ` · ${d.manager}` : ''}{d.client ? ` · ${d.client}` : ''}
+                                </li>
+                            ))}
+                        </ul>
+                        {g.items.length > shown.length && (
+                            <p className="mt-0.5 text-xs">И ещё {g.items.length - shown.length} — спросите Семёна: «проверь на дубль».</p>
+                        )}
+                    </div>
+                );
+            })}
         </div>
     );
 }

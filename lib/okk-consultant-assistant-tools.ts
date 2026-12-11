@@ -18,7 +18,7 @@ import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
 import { formatRub } from '@/lib/format';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
 import { cardIdsForOrders, cardLabel, findClientCards } from '@/lib/okk-consultant-client-search';
-import { DUPLICATE_WINDOW_DAYS, loadDuplicateCandidates } from '@/lib/orders/duplicates';
+import { DUPLICATE_WINDOW_DAYS, KIND_LABEL, loadDuplicateCandidates } from '@/lib/orders/duplicates';
 
 /** Сколько заказов отдаём: список для разговора, а не выгрузка. */
 const MAX_ORDERS = 15;
@@ -262,7 +262,7 @@ async function findDuplicates(args: any): Promise<any> {
     return {
         available: true,
         order: number,
-        rule: `Похожими считаем незакрытые заказы за ${DUPLICATE_WINDOW_DAYS} дней до и после этого, у которых совпала карточка клиента, ИНН, почта, телефон или состав. Почта и телефон, общие для пяти и больше клиентов (номер 8-800, ящик посредника), не в счёт.`,
+        rule: `Ищем незакрытые заказы за ${DUPLICATE_WINDOW_DAYS} дней до и после этого, двух видов. Повтор заявки этого клиента — совпала карточка клиента, ИНН, почта или телефон. Возможный дубль на тендер — другая организация, но хотя бы одна позиция совпала по товару и количеству (доставку и монтаж не сравниваем). Почта и телефон, общие для пяти и больше клиентов (номер 8-800, ящик посредника), не в счёт.`,
         found: candidates.length,
         candidates: candidates.slice(0, MAX_ORDERS).map((c) => ({
             number: c.orderNumber,
@@ -270,7 +270,9 @@ async function findDuplicates(args: any): Promise<any> {
             status: c.statusName,
             manager: c.manager,
             createdAt: c.createdAt,
+            kind: KIND_LABEL[c.kind],
             matched: c.matchedText,
+            matchedItems: c.matchedItems ?? undefined,
         })),
         limited: candidates.length > MAX_ORDERS ? `Показаны первые ${MAX_ORDERS} из ${candidates.length}` : undefined,
         note: candidates.length === 0 ? 'Похожих незакрытых заказов не нашлось.' : undefined,

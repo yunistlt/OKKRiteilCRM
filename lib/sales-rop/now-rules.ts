@@ -22,7 +22,8 @@
 export type NowBlock = 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
 
 /** Блоки по порядку. «off» — не работа менеджера, в очередь не попадает. */
-export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['hot', 'work', 'new', 'postponed', 'development', 'tender'];
+/** Порядок блоков: новые — сразу после горячих (владелец 11.12.2026). */
+export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['hot', 'new', 'work', 'postponed', 'development', 'tender'];
 
 export const BLOCK_TITLES: Record<NowBlock, string> = {
     hot: 'Горячие — ближе всего к деньгам',
@@ -91,7 +92,7 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
     clientFrom: 9,
     clientTo: 18,
     noAnswerReturnMinutes: 120,
-    noAnswerLimit: 2,
+    noAnswerLimit: 3,
     overdueTendersPerDay: 20,
     dayEnd: '18:00',
 };
@@ -175,6 +176,8 @@ export type QueueItem = {
      * время он встаёт первым.
      */
     callBackAt?: string | null;
+    /** Дата создания заказа (ГГГГ-ММ-ДД): внутри блока свежие первыми. */
+    createdDate?: string | null;
 };
 
 /**
@@ -184,12 +187,17 @@ export type QueueItem = {
  * недозвон засчитывается только после того, как заказ вернулся (прошло время
  * возврата). Иначе два набора подряд закрывали бы заказ, не дав клиенту шанса.
  */
-export function countNoAnswers(times: string[], s: NowSettings): { count: number; last: string | null } {
+export function countNoAnswers(times: string[], s: NowSettings, takes: string[] = []): { count: number; last: string | null } {
     const sorted = times.map((t) => new Date(t).getTime()).filter(Number.isFinite).sort((a, b) => a - b);
+    // Заказ снова выдан на экран (в том числе раньше времени — по кругу
+    // отложенных): звонок после этого — новая попытка, даже если с прошлой
+    // прошло меньше времени возврата.
+    const takeTimes = takes.map((t) => new Date(t).getTime()).filter(Number.isFinite);
     let count = 0;
     let last: number | null = null;
     for (const t of sorted) {
-        if (last === null || t - last >= s.noAnswerReturnMinutes * 60e3) {
+        const reissued = last !== null && takeTimes.some((k) => k > (last as number) && k <= t);
+        if (last === null || reissued || t - last >= s.noAnswerReturnMinutes * 60e3) {
             count += 1;
             last = t;
         }
@@ -198,16 +206,17 @@ export function countNoAnswers(times: string[], s: NowSettings): { count: number
 }
 
 /** Событие «Моего дня» в том виде, в каком его читают правила. */
-export type NowEventLite = { id: number; kind: string; payload?: { key?: unknown } | null };
+export type NowEventLite = { id: number; kind: string; payload?: { key?: unknown } | null; created_at?: string | null };
 
-/** Последний взятый заказ и нажато ли по нему «Дальше». */
-export function takenState(ev: NowEventLite[]): { takenKey: string | null; nextPressed: boolean } {
+/** Последний взятый заказ, когда он выдан и нажато ли по нему «Дальше». */
+export function takenState(ev: NowEventLite[]): { takenKey: string | null; takenAt: string | null; nextPressed: boolean } {
     const lastTake = [...ev].reverse().find((e) => e.kind === 'take');
     const takenKey = lastTake ? String(lastTake.payload?.key ?? '') : null;
+    const takenAt = lastTake?.created_at ? String(lastTake.created_at) : null;
     const nextPressed = Boolean(
         lastTake && ev.some((e) => e.kind === 'next' && String(e.payload?.key ?? '') === takenKey && e.id > lastTake.id),
     );
-    return { takenKey, nextPressed };
+    return { takenKey, takenAt, nextPressed };
 }
 
 /**
@@ -312,6 +321,9 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
             || String(a.callBackAt ?? '').localeCompare(String(b.callBackAt ?? ''))
             || blockRank(a) - blockRank(b)
             || Number(b.clock.closesSoon) - Number(a.clock.closesSoon)
+            // Внутри блока — свежие заявки первыми (владелец 11.12.2026), в один
+            // день — дороже первым.
+            || String(b.createdDate ?? '').localeCompare(String(a.createdDate ?? ''))
             || b.amount - a.amount,
         );
 }
@@ -330,9 +342,26 @@ export function pickCurrent<T extends QueueItem>(ordered: T[], takenKey: string 
     }
     const first = ordered[0] ?? null;
     if (!first) return null;
-    // Всё, что осталось, ждёт своего времени (недозвон, перезвон): брать нечего.
-    if (waitingAfterNoAnswer(first, now, s) || waitingCallBack(first, now)) return null;
-    return first;
+    const waits = (x: T) => waitingAfterNoAnswer(x, now, s) || waitingCallBack(x, now);
+    if (!waits(first)) return first;
+    /**
+     * Всё, что осталось, ждёт своего времени (недозвон, перезвон). Простоя не
+     * держим: отложенные идут по кругу, с того, чьё время ближе (владелец
+     * 11.12.2026). Взятый из круга остаётся на экране, пока по нему не
+     * позвонили и не нажали «Дальше».
+     */
+    if (takenKey) {
+        const taken = ordered.find((x) => x.key === takenKey);
+        if (taken && waits(taken)) return taken;
+    }
+    return [...ordered].filter(waits).sort((a, b) => returnAt(a, s) - returnAt(b, s))[0] ?? null;
+}
+
+/** Когда отложенный заказ вернётся сам: позже из «недозвон + 2 часа» и «перезвонить в». */
+export function returnAt(item: Pick<QueueItem, 'lastNoAnswerAt' | 'callBackAt'>, s: NowSettings): number {
+    const noAnswer = item.lastNoAnswerAt ? new Date(item.lastNoAnswerAt).getTime() + s.noAnswerReturnMinutes * 60e3 : 0;
+    const callBack = item.callBackAt ? new Date(item.callBackAt).getTime() : 0;
+    return Math.max(noAnswer || 0, Number.isFinite(callBack) ? callBack : 0);
 }
 
 /** Причина, почему заказ стоит именно здесь, — человеческими словами. */
@@ -359,7 +388,7 @@ export function whyHere(item: QueueItem, now: Date, s: NowSettings): string | nu
 export const NOW_DONE_RULE =
     'Заказ отработан, когда есть разговор с клиентом, итог записан в заказ и стоит следующий шаг: '
     + 'дата следующего контакта, смена статуса или отказ с причиной. '
-    + 'Два недозвона за день тоже закрывают заказ.';
+    + 'Три недозвона за день тоже закрывают заказ.';
 
 /**
  * Просроченные тендеры — долгом по частям (владелец 10.12.2026): у Гордеевой
@@ -389,4 +418,58 @@ export function dayProgressOf(day: {
     const left = day.queue.filter((c) => !c.extra).length;
     const done = day.done.filter((c) => !c.extra).length;
     return { planRead: day.planRead, total: left + done, done, left };
+}
+
+/**
+ * «Перезвонить позже» — только после настоящих попыток (владелец 11.12.2026):
+ * либо сегодня уже был разговор с клиентом, либо сегодня набран каждый его
+ * номер. Без этого кнопкой откладывали заказы, не позвонив ни разу (Матвеева,
+ * 11.12.2026: 18 переносов, звонков по ним не было).
+ *
+ * Номер считается набранным, если сегодня был исходящий на него (по последним
+ * 10 цифрам), с ответом или без.
+ */
+export function callLaterGate(params: {
+    phones: string[];
+    dialedKeys: Set<string>;
+    talked: boolean;
+}): { allowed: boolean; phones: Array<{ number: string; dialed: boolean }>; hint: string | null } {
+    const key = (v: string) => v.replace(/\D/g, '').slice(-10);
+    const phones = params.phones.map((number) => ({ number, dialed: params.dialedKeys.has(key(number)) }));
+    if (params.talked) return { allowed: true, phones, hint: null };
+    if (phones.length === 0) return { allowed: true, phones, hint: null };
+    const left = phones.filter((p) => !p.dialed).map((p) => p.number);
+    if (left.length === 0) return { allowed: true, phones, hint: null };
+    return {
+        allowed: false,
+        phones,
+        hint: phones.length === 1
+            ? `Сначала позвоните клиенту: ${left[0]}`
+            : `Сначала наберите все номера клиента. Не набраны: ${left.join(', ')}`,
+    };
+}
+
+/**
+ * Окно для «Перезвонить позже», минуты от полуночи по Москве (владелец
+ * 11.12.2026: звонок в нерабочее время назначить нельзя). Нерабочее — и наше
+ * (после конца рабочего дня отдела), и клиента (вне его рабочих часов по его
+ * часовому поясу; пояс не известен — ограничивает только наш день).
+ */
+export function callLaterWindow(shift: number | null, s: NowSettings): { from: number; to: number } {
+    const dayEnd = parseClock(s.dayEnd);
+    if (shift === null) return { from: 0, to: dayEnd };
+    return {
+        from: Math.max(0, s.clientFrom * 60 - shift * 60),
+        to: Math.min(dayEnd, s.clientTo * 60 - shift * 60),
+    };
+}
+
+/** Почему это время не годится — или null, если годится. Время — по Москве. */
+export function callLaterTimeError(atMsk: number, nowMsk: number, w: { from: number; to: number }): string | null {
+    if (atMsk <= nowMsk) return 'Это время уже прошло — выберите позже';
+    if (w.to <= Math.max(w.from, nowMsk)) return 'Сегодня рабочее время для звонка этому клиенту закончилось. Поставьте дату следующего контакта';
+    if (atMsk < w.from || atMsk >= w.to) {
+        return `Это нерабочее время. Звонить можно с ${formatClock(Math.max(w.from, nowMsk))} до ${formatClock(w.to)} по Москве`;
+    }
+    return null;
 }

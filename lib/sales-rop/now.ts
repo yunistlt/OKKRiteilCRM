@@ -13,12 +13,15 @@
 import { supabase } from '@/utils/supabase';
 import { byStatusCode } from '@/lib/own-crm/status-code';
 import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { orderPhonesOf } from '@/lib/own-crm/phones';
 import {
     BLOCK_TITLES,
     DEFAULT_NOW_SETTINGS,
     DEFAULT_STATUS_BLOCKS,
     NOW_DONE_RULE,
     blockFor,
+    callLaterGate,
+    callLaterWindow,
     clientClock,
     countNoAnswers,
     formatClock,
@@ -58,10 +61,19 @@ export type NowCard = QueueItem & {
     /** Задача делается письмом: клиент написал, а ответа нет. */
     byMail: boolean;
     done: boolean;
-    /** Чем закрыт: «недозвон ×2», «разговор + итог + шаг», «письмо». */
+    /** Чем закрыт: «недозвон ×3», «разговор + итог + шаг», «письмо». */
     doneBy: string | null;
     /** Действия совершены — можно нажать «Дальше». */
     ready?: boolean;
+    /** «Перезвонить позже»: можно ли нажать и какие номера уже набраны сегодня. */
+    callLater?: {
+        allowed: boolean;
+        phones: Array<{ number: string; dialed: boolean }>;
+        hint: string | null;
+        /** Когда можно назначить звонок, по Москве «ЧЧ:ММ»: наш рабочий день ∩ рабочие часы клиента. */
+        from: string;
+        to: string;
+    };
     /** Сверх плана дня: следующая порция просроченных тендеров. */
     extra?: boolean;
     readyText?: string | null;
@@ -86,7 +98,7 @@ export type NowDay = {
 };
 
 const EVENT_KINDS = [
-    'plan_read', 'take', 'next', 'tender_batch', 'no_answer', 'cant_now', 'call_later', 'doc_needed', 'doc_sent',
+    'plan_read', 'take', 'next', 'tender_batch', 'carry_over', 'no_answer', 'cant_now', 'call_later', 'doc_needed', 'doc_sent',
     'sim_call', 'sim_note', 'sim_step', 'sim_email',
 ] as const;
 export type NowEventKind = (typeof EVENT_KINDS)[number];
@@ -137,15 +149,29 @@ type OrderRow = {
     legal_name: string | null;
     nick_name: string | null;
     first_name: string | null;
+    created_at: string | null;
+    payload_phone: string | null;
+    additional_phone: string | null;
+    contact_phones: unknown;
+    customer_phones: unknown;
+    dop2: string | null;
+    dop3: string | null;
 };
 
 const ORDER_COLUMNS = [
-    'order_id', 'number', 'status', 'totalsumm', 'phone',
+    'order_id', 'number', 'status', 'totalsumm', 'phone', 'created_at',
     'region:raw_payload->delivery->address->>region',
     'contact_date:raw_payload->customFields->>data_kontakta',
     'legal_name:raw_payload->contragent->>legalName',
     'nick_name:raw_payload->customer->>nickName',
     'first_name:raw_payload->>firstName',
+    // Все телефоны заказа — для «Перезвонить позже» (см. orderPhonesOf).
+    'customer_phones',
+    'payload_phone:raw_payload->>phone',
+    'additional_phone:raw_payload->>additionalPhone',
+    'contact_phones:raw_payload->contact->phones',
+    'dop2:raw_payload->customFields->>dop_telefon2',
+    'dop3:raw_payload->customFields->>dop_telefon3',
 ].join(', ');
 
 export async function loadNow(params: {
@@ -161,6 +187,7 @@ export async function loadNow(params: {
     const from = new Date(`${date}T00:00:00+03:00`).toISOString();
     const to = new Date(`${date}T23:59:59+03:00`).toISOString();
     const { s, blocks } = await loadNowSettings();
+    if (!params.peek && !params.preview) await ensureCarryOver(params.managerId, date);
 
     /**
      * Состав дня (владелец 10.12.2026): три источника, больше ничего.
@@ -207,10 +234,12 @@ export async function loadNow(params: {
             supabase.from('crm_statuses').select('code, external_code, name'),
             supabase
                 .from('order_tasks')
-                .select('order_number, title, due_time')
-                .eq('due_date', date)
+                .select('order_number, title, due_date, due_time')
+                // Несделанная задача из карточки не сгорает: просроченная
+                // остаётся в плане, пока её не отметят (владелец 11.12.2026).
+                .lte('due_date', date)
                 .eq('done', false)
-                .limit(500),
+                .limit(2000),
         ]);
 
     // Просроченные — только живая работа менеджера. Заказы не для менеджера
@@ -232,7 +261,9 @@ export async function loadNow(params: {
     for (const t of ((dueTasks ?? []) as any[])) {
         const n = String(t.order_number ?? '');
         if (!n) continue;
-        dueByNumber.set(n, [...(dueByNumber.get(n) ?? []), `${t.due_time ? `${String(t.due_time).slice(0, 5)} ` : ''}${t.title ?? 'задача'}`]);
+        const due = String(t.due_date ?? '').slice(0, 10);
+        const late = due && due < date ? `просрочена с ${due.split('-').reverse().slice(0, 2).join('.')}: ` : '';
+        dueByNumber.set(n, [...(dueByNumber.get(n) ?? []), `${late}${t.due_time && !late ? `${String(t.due_time).slice(0, 5)} ` : ''}${t.title ?? 'задача'}`]);
     }
     const { data: taskedOrders } = dueByNumber.size
         ? await supabase
@@ -287,7 +318,7 @@ export async function loadNow(params: {
      * на следующий заказ без разговора. Заказ из утреннего плана при том же
      * переносе оставался. Теперь взятый заказ подтягиваем отдельно.
      */
-    const { takenKey, nextPressed } = takenState(ev);
+    const { takenKey, takenAt, nextPressed } = takenState(ev);
     const dayIds = new Set<number>([
         ...((tasks ?? []) as any[]).map((t) => Number(t.order_id)),
         ...datedRows.map((o) => Number(o.order_id)),
@@ -315,7 +346,7 @@ export async function loadNow(params: {
     const allIds = Array.from(orderById.keys());
 
     // Что сегодня было по этим заказам: комментарий, статус, дата, письма, разговоры.
-    const [{ data: history }, { data: emails }, { data: calls }, { data: advices }] = await Promise.all([
+    const [{ data: history }, { data: emails }, { data: calls }, { data: advices }, { data: dialedRows }] = await Promise.all([
         allIds.length
             ? supabase
                 .from('order_history_log')
@@ -337,7 +368,21 @@ export async function loadNow(params: {
         taskOrderIds.length
             ? supabase.from('sales_task_advice').select('order_id, reason_code, action, why, offer').in('order_id', taskOrderIds)
             : Promise.resolve({ data: [] as any[] }),
+        // Какие номера сегодня набирали — «Перезвонить позже» только после
+        // попытки по каждому номеру клиента. Исходящих за день — около сотни.
+        allIds.length
+            ? supabase
+                .from('raw_telphin_calls')
+                .select('to_number_normalized')
+                .eq('direction', 'outgoing')
+                .gte('started_at', from)
+                .lte('started_at', to)
+                .limit(5000)
+            : Promise.resolve({ data: [] as any[] }),
     ]);
+    const dialedKeys = new Set<string>(((dialedRows ?? []) as any[])
+        .map((r) => String(r.to_number_normalized ?? '').replace(/\D/g, '').slice(-10))
+        .filter((k) => k.length >= 6));
 
     /**
      * Итог по развитию клиента (владелец 10.12.2026) — одно из трёх, сегодня:
@@ -504,6 +549,7 @@ export async function loadNow(params: {
         const noAns = countNoAnswers(
             [...(unanswered.get(p.orderId) ?? []), ...evBy('no_answer', p.orderId).map((e) => String(e.created_at))],
             s,
+            evBy('take', p.orderId).map((e) => String(e.created_at)),
         );
         const cant = evBy('cant_now', p.orderId);
         // «Не могу сейчас» действует, пока после него с заказом ничего не случилось.
@@ -523,6 +569,23 @@ export async function loadNow(params: {
             deferred: Boolean(lastCant),
             deferReason: lastCant ? String(lastCant.payload?.reason ?? '') : null,
             callBackAt,
+            createdDate: p.o?.created_at ? String(p.o.created_at).slice(0, 10) : null,
+            callLater: (() => {
+                const w = callLaterWindow(clockFor(p.o).shift, s);
+                return { ...callLaterGate({
+                phones: p.o ? orderPhonesOf({
+                    payloadPhone: p.o.payload_phone,
+                    additionalPhone: p.o.additional_phone,
+                    phone: p.o.phone,
+                    contactPhones: p.o.contact_phones,
+                    customerPhones: p.o.customer_phones,
+                    dop2: p.o.dop2,
+                    dop3: p.o.dop3,
+                }) : [],
+                dialedKeys,
+                talked: parts.action,
+            }), from: formatClock(w.from), to: formatClock(w.to) };
+            })(),
             clock: clockFor(p.o),
             orderId: p.orderId,
             orderNumber: p.orderNumber,
@@ -562,7 +625,7 @@ export async function loadNow(params: {
             reason: [
                 String(t.reason_text ?? ''),
                 (dueByNumber.get(String(t.order_number ?? o?.number ?? '')) ?? []).length
-                    ? `Задача на сегодня: ${(dueByNumber.get(String(t.order_number ?? o?.number ?? '')) ?? []).join('; ')}`
+                    ? `Задача в карточке: ${(dueByNumber.get(String(t.order_number ?? o?.number ?? '')) ?? []).join('; ')}`
                     : null,
             ].filter(Boolean).join('\n'),
             fallbackStatusName: String(t.status_name ?? ''),
@@ -588,7 +651,7 @@ export async function loadNow(params: {
             reason: [
                 isDated ? 'Дата следующего контакта — сегодня' : null,
                 overdue ? `Дата следующего контакта прошла: ${contact.split('-').reverse().join('.')} — не связались` : null,
-                due.length ? `Задача на сегодня: ${due.join('; ')}` : null,
+                due.length ? `Задача в карточке: ${due.join('; ')}` : null,
                 !isDated && !overdue && !due.length ? 'Заказ взят в работу — доведите до конца' : null,
             ].filter(Boolean).join('. '),
             fallbackStatusName: '',
@@ -667,7 +730,12 @@ export async function loadNow(params: {
     const taken = takenKey ? cards.find((c) => c.key === takenKey) ?? null : null;
     let current: NowCard | null = null;
     if (planRead) {
-        if (taken && !nextPressed && (taken.done || waitingAfterNoAnswer(taken, now, s))) {
+        // Недозвон делает заказ готовым к «Дальше», только если звонили после
+        // того, как заказ выдан: взятый из круга отложенных раньше времени
+        // ждёт нового звонка, а не открывает «Дальше» сразу.
+        const freshNoAnswer = waitingAfterNoAnswer(taken ?? { noAnswers: 0, lastNoAnswerAt: null }, now, s)
+            && (!takenAt || new Date(String(taken?.lastNoAnswerAt ?? 0)).getTime() >= new Date(takenAt).getTime());
+        if (taken && !nextPressed && (taken.done || freshNoAnswer)) {
             current = {
                 ...taken,
                 ready: true,
@@ -710,12 +778,86 @@ export async function loadNow(params: {
         excluded,
         rule: NOW_DONE_RULE,
         stubs: [
-            'Второй недозвон пока не отправляет клиенту письмо и не ставит дату на завтра — только закрывает заказ на сегодня.',
+            'Третий недозвон пока не отправляет клиенту письмо и не ставит дату на завтра — только закрывает заказ на сегодня.',
             'Документ после разговора (счёт, КП, договор) пока отдельной задачей не встаёт.',
             'Предварительный разбор новой заявки ОКК и письмо клиенту «заявка в работе» пока не подключены.',
             'Входящий звонок по рекламации и срокам пока не переводится на Нану и Симонову.',
         ],
     };
+}
+
+/**
+ * Несделанные задачи ИИ-РОПа переносятся на следующий рабочий день (владелец
+ * 11.12.2026: «переносить всё»). Раз в день, при первом открытии дня: берём
+ * последний день с планом, считаем его тем же правилом, что «Мой день» (что
+ * осталось в очереди — не сделано), и кладём в сегодняшний план. Задача уже
+ * в плане ИИ-РОПа на сегодня — не дублируем. Заказ ушёл в статус не для
+ * менеджера — в очереди его нет, и он не переносится.
+ *
+ * Заказы с датой контакта и задачи в карточках переносить не нужно: прошедшая
+ * дата и просроченная задача сами попадают в план.
+ */
+async function ensureCarryOver(managerId: number, date: string): Promise<void> {
+    const { data: mark } = await supabase
+        .from('sales_rop_now_event')
+        .select('id')
+        .eq('manager_id', managerId)
+        .eq('plan_date', date)
+        .eq('preview', false)
+        .eq('kind', 'carry_over')
+        .limit(1);
+    if ((mark ?? []).length) return;
+
+    const { data: last } = await supabase
+        .from('sales_rop_task')
+        .select('plan_date')
+        .eq('manager_id', managerId)
+        .lt('plan_date', date)
+        .order('plan_date', { ascending: false })
+        .limit(1);
+    const prev = (last ?? [])[0]?.plan_date ? String((last as any[])[0].plan_date).slice(0, 10) : null;
+
+    let carried = 0;
+    if (prev) {
+        const [{ data: prevTasks }, prevDay] = await Promise.all([
+            supabase
+                .from('sales_rop_task')
+                .select('order_id, order_number, client, status_code, status_name, amount, reason_code, reason_text, weight, task_key, client_card_id')
+                .eq('manager_id', managerId)
+                .eq('plan_date', prev),
+            loadNow({ managerId, preview: false, now: new Date(`${prev}T23:00:00+03:00`), peek: true }),
+        ]);
+        const left = new Set(prevDay.queue.filter((c) => c.kind === 'call').map((c) => c.orderId));
+        const ddmm = prev.split('-').reverse().slice(0, 2).join('.');
+        const rows = ((prevTasks ?? []) as any[])
+            .filter((t) => t.task_key && left.has(Number(t.order_id)))
+            .map((t) => ({
+                plan_date: date,
+                manager_id: managerId,
+                order_id: t.order_id,
+                order_number: t.order_number,
+                client: t.client,
+                status_code: t.status_code,
+                status_name: t.status_name,
+                amount: t.amount,
+                reason_code: t.reason_code,
+                reason_text: `Перенесено с ${ddmm}, не сделано. ${String(t.reason_text ?? '').replace(/^Перенесено с \d\d\.\d\d, не сделано\. /, '')}`,
+                weight: t.weight,
+                task_key: t.task_key,
+                client_card_id: t.client_card_id,
+            }));
+        if (rows.length) {
+            const { error } = await supabase
+                .from('sales_rop_task')
+                .upsert(rows, { onConflict: 'plan_date,task_key', ignoreDuplicates: true });
+            if (error) throw new Error(error.message);
+            carried = rows.length;
+        }
+    }
+    await supabase.from('sales_rop_now_event').insert({
+        manager_id: managerId, plan_date: date, kind: 'carry_over',
+        payload: { from: prev, carried }, preview: false, created_by: null,
+    });
 }
 
 export async function addNowEvent(params: {
