@@ -102,7 +102,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
             : { data: null };
         if (Number((current as any)?.manager_id) !== Number(parsed.data.managerId)) {
             return NextResponse.json(
-                { error: 'Сменить менеджера можно только через Семёна: кнопка «Попросить перевести» в карточке заказа' },
+                { error: 'Сменить менеджера можно только через Семёна: «Передать» у поля «Менеджер» в карточке заказа' },
                 { status: 403 },
             );
         }

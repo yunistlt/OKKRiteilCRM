@@ -57,9 +57,10 @@ type OrderRow = {
 
 const ORDER_FIELDS = 'id, order_id, number, manager_id, email, phone_tail7, created_at, inn:contragent->>INN, cust:customer->>id';
 
-const RULES_TEXT = 'Перевожу, когда в базе видно одно из трёх: клиент раньше покупал у того, кому переводите; '
-    + 'заказ — дубль или продолжение другого заказа этого клиента у него (напишите номер); '
-    + 'он уже разговаривал с этим клиентом. «По очереди» не принимаю — очереди в базе нет.';
+/** Отказ — одной фразой, как сказал владелец: не согласовано, заказ остаётся за вами. */
+function notAgreed(why: string): string {
+    return `Обоснование не согласовано: ${why}. Заказ остаётся за вами.`;
+}
 
 // --- Что за причину написали -----------------------------------------------
 
@@ -195,10 +196,10 @@ export async function reviewTransferRequest(params: {
     const claimed = Array.from(new Set([...(byAi ?? []), ...byWords.claimed]));
 
     if (!claimed.length) {
-        const head = byWords.queue
-            ? 'Не перевёл: «по очереди» проверить нечем.'
-            : 'Не перевёл: не понял, чем подтвердить перевод.';
-        return { accepted: false, answer: `${head} ${RULES_TEXT}`, claimed, evidence: { queue: byWords.queue }, order };
+        const why = byWords.queue
+            ? '«по очереди» проверить нечем'
+            : 'не понял, чем подтвердить перевод';
+        return { accepted: false, answer: notAgreed(why), claimed, evidence: { queue: byWords.queue }, order };
     }
 
     const { orders: history, customerIds } = await clientOrders(order);
@@ -263,11 +264,11 @@ export async function reviewTransferRequest(params: {
     }
 
     if (confirmed.length) {
-        return { accepted: true, answer: `Перевёл, теперь заказ ведёт ${targetName}. Основание: ${confirmed.join('; ')}.`, claimed, evidence, order };
+        return { accepted: true, answer: `Обоснование согласовано: ${confirmed.join('; ')}. Заказ передан менеджеру ${targetName}.`, claimed, evidence, order };
     }
     return {
         accepted: false,
-        answer: `Не перевёл: ${refused.join('; ')}. ${RULES_TEXT}`,
+        answer: notAgreed(refused.join('; ')),
         claimed,
         evidence,
         order,

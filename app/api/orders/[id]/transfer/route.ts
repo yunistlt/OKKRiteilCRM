@@ -80,7 +80,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
             actorName: 'Семён (ИИ)',
         });
         if (result.ok) transferred = true;
-        else answer = `Обоснование принял, но перевести не вышло: ${result.reason}`;
+        else answer = `Обоснование согласовано, но перевести не вышло: ${result.reason}. Заказ остаётся за вами.`;
     }
 
     if (order) {
