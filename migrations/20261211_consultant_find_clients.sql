@@ -113,13 +113,25 @@ BEGIN
         SELECT * FROM exact
         UNION ALL
         SELECT * FROM alike
+    ),
+    /**
+     * Слитая карточка (merged_into) подменяется главной: заказы после
+     * объединения живут там, а дубль с нулём заказов в ответе только путает.
+     * Одна главная — одна строка, с лучшей оценкой из её дублей.
+     */
+    main_cards AS (
+        SELECT DISTINCT ON (coalesce(d.merged_into, d.id))
+               coalesce(d.merged_into, d.id) AS id, f.score, f.match
+        FROM found f
+        JOIN public.clients d ON d.id = f.id
+        ORDER BY coalesce(d.merged_into, d.id), f.score DESC
     )
     SELECT c.id::bigint, c.company_name, c.contact_name, c.inn,
-           c.merged_into::bigint, f.score, f.match
-    FROM found f
-    JOIN public.clients c ON c.id = f.id
+           c.merged_into::bigint, m.score, m.match
+    FROM main_cards m
+    JOIN public.clients c ON c.id = m.id
     -- Точные выше похожих; среди равных — тот, у кого больше заказов.
-    ORDER BY f.score DESC, c.orders_count DESC NULLS LAST, c.id DESC
+    ORDER BY m.score DESC, c.orders_count DESC NULLS LAST, c.id DESC
     LIMIT max_rows;
 END;
 $function$;
