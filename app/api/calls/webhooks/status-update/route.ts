@@ -4,6 +4,7 @@ import { bestEffortUpdateLegacyCallStatus } from '@/lib/telphin-legacy-compat';
 import { syncCanonicalTelphinCallFromWebhook } from '@/lib/telphin-webhook-sync';
 import { broadcastCallEvent } from '@/lib/call-broadcast';
 import { NextRequest, NextResponse } from 'next/server';
+import { whereCallId } from '@/lib/call-order-link';
 
 export const dynamic = 'force-dynamic';
 
@@ -122,10 +123,9 @@ export async function POST(req: NextRequest) {
       // RetailCRM, — угадывать нечего. Проверяем по общей связи: раньше
       // смотрели только в свою таблицу и запускали матчинг даже там, где CRM
       // уже всё знает.
-      const { count: existingLinks } = await supabase
+      const { count: existingLinks } = await whereCallId(supabase
         .from('call_order_link')
-        .select('telphin_call_id', { count: 'exact', head: true })
-        .eq('telphin_call_id', call_id);
+        .select('telphin_call_id', { count: 'exact', head: true }), call_id);
 
       shouldEnqueueCallMatch = !existingLinks;
       if (shouldEnqueueCallMatch) {

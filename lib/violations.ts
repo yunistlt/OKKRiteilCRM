@@ -1,6 +1,7 @@
 // @ts-nocheck
 // ОТВЕТСТВЕННЫЙ: МАКСИМ (Аудитор) — Детекция нарушений регламентов и скриптов.
 import { supabase } from '@/utils/supabase';
+import { whereCallIds } from '@/lib/call-order-link';
 
 export type ViolationType =
     | 'short_call'
@@ -87,10 +88,9 @@ export async function detectViolations(startDate: string, endDate: string) {
         const ids = ((calls ?? []) as any[]).map((c) => String(c.id)).filter(Boolean);
         const orderByCall = new Map<string, number>();
         for (let i = 0; i < ids.length; i += 300) {
-            const { data: links } = await supabase
+            const { data: links } = await whereCallIds(supabase
                 .from('call_order_link')
-                .select('telphin_call_id, order_id')
-                .in('telphin_call_id', ids.slice(i, i + 300));
+                .select('telphin_call_id, order_id'), ids.slice(i, i + 300));
             for (const l of ((links ?? []) as any[])) {
                 if (!orderByCall.has(String(l.telphin_call_id))) orderByCall.set(String(l.telphin_call_id), Number(l.order_id));
             }

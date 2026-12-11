@@ -1,4 +1,5 @@
 import { supabase } from '@/utils/supabase';
+import { whereCallId } from '@/lib/call-order-link';
 
 /**
  * Звонки по заказу — одно место на весь проект.
@@ -124,10 +125,9 @@ export async function orderOfCall(telphinCallId: string): Promise<{ orderId: num
     // Развилка «CRM или матчинг» разрешена в представлении, и порядок там же:
     // строка из CRM идёт первой, наша догадка подставляется, только если CRM
     // про этот заказ промолчала.
-    const { data } = await supabase
+    const { data } = await whereCallId(supabase
         .from('call_order_link')
-        .select('order_id, source')
-        .eq('telphin_call_id', telphinCallId)
+        .select('order_id, source'), telphinCallId)
         .limit(5);
 
     // Порядок по точности, а не по алфавиту: набранный из карточки заказа —

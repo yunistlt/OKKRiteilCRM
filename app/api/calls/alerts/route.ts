@@ -13,6 +13,7 @@ import { alertAudience } from '@/lib/alerts/audience';
 import { supabase } from '@/utils/supabase';
 import { clientByPhone } from '@/lib/call-binding';
 import { keepUnseen } from '@/lib/alerts/seen';
+import { whereCallId } from '@/lib/call-order-link';
 
 export const dynamic = 'force-dynamic';
 
@@ -87,10 +88,9 @@ export async function GET(req: Request) {
          * если звонят по другому. Угадывать мы перестали (решение владельца
          * 05.10.2026) — если привязки нет, менеджер указывает заказ сам.
          */
-        const { data: link } = await supabase
+        const { data: link } = await whereCallId(supabase
             .from('call_order_link')
-            .select('order_id')
-            .eq('telphin_call_id', call.telphin_call_id)
+            .select('order_id'), call.telphin_call_id)
             .limit(1);
 
         const linkedId = ((link ?? []) as any[])[0]?.order_id ?? null;

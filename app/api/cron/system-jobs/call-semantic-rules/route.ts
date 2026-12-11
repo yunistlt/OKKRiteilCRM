@@ -11,6 +11,7 @@ import {
 import { runRuleEngine } from '@/lib/rule-engine';
 import { recordWorkerFailure, recordWorkerSuccess } from '@/lib/system-worker-state';
 import { supabase } from '@/utils/supabase';
+import { whereCallId } from '@/lib/call-order-link';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -65,10 +66,9 @@ export async function GET(req: NextRequest) {
           // Заказ звонка — через общую связь: привязка из RetailCRM основная,
           // наш матчинг запасной. Сортировка по времени разговора, а не по
           // времени сопоставления (оно отстаёт, иногда на несколько суток).
-          supabase
+          whereCallId(supabase
             .from('call_order_link')
-            .select('order_id')
-            .eq('telphin_call_id', callId)
+            .select('order_id'), callId)
             .order('started_at', { ascending: false })
             .limit(1)
             .single(),

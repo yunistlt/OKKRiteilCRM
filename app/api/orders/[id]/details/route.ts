@@ -37,75 +37,91 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
         if (orderError) throw orderError;
 
-        // 2. Звонки заказа — все разговоры, о которых знаем: см. lib/own-crm/order-calls.ts.
-        const calls = await loadOrderCalls({
-            orderNumber: String(order.number ?? order.order_id),
-            orderRowId: Number(order.id),
-        });
-
-        // 3. Коммуникации (письма, сообщения, комментарии) — из истории заказа
-        //    (order_history_log; raw_order_events заморожена, см. lib/order-events.ts)
-        const { data: events } = await supabase
-            .from('order_history_log')
-            .select('field, old_value, new_value, occurred_at')
-            .eq('retailcrm_order_id', order.order_id)
-            .or(MAIL_FEED_FIELD_PATTERNS.map((p) => `field.ilike.${p}`).join(','))
-            .order('occurred_at', { ascending: false })
-            .limit(10);
-
-        // Лента «Письма и сообщения»: настоящая переписка из своих таблиц
-        // (входящие Катерины и письма, отправленные из карточки) плюс
-        // email-события истории RetailCRM. Комментарии менеджера сюда не
-        // попадают — у них своё поле (замечания Евгении 02.10.2026).
-        const fieldLabel = await buildFieldLabelResolver();
-        const mail = await loadOrderMail({
-            orderNumber: String(order.number ?? order.order_id),
-            orderId: order.order_id,
-        });
-
         /**
-         * Советы бота-РОПа по заказу: текст лежит в задаче дня, отдельной
-         * таблицы под них нет и не нужно. Карточка показывает их своим окном
-         * рядом с комментарием менеджера (решение владельца 05.10.2026).
+         * Всё остальное зависит только от самого заказа и друг от друга не
+         * зависит — берём разом. По очереди эти ~15 запросов складывались в
+         * ~1 с на каждое открытие карточки (замер на проде 10.12.2026).
          */
-        const { data: ropTasks } = await supabase
-            .from('sales_rop_task')
-            .select('plan_date, reason_text, note_written_at')
-            .eq('order_id', order.order_id)
-            .not('reason_text', 'is', null)
-            .order('plan_date', { ascending: false })
-            .limit(10);
+        const customerId = (order as any).raw_payload?.customer?.id ?? (order as any).customer?.id ?? null;
+        const [
+            calls,
+            { data: events },
+            fieldLabel,
+            mail,
+            { data: ropTasks },
+            clientInfo,
+            historyInfo,
+            [{ data: ownStatusRows }, { data: ownGroupRows }],
+            { data: priority },
+            { data: metrics },
+            statusPaletteMap,
+        ] = await Promise.all([
+            // 2. Звонки заказа — все разговоры, о которых знаем: см. lib/own-crm/order-calls.ts.
+            loadOrderCalls({
+                orderNumber: String(order.number ?? order.order_id),
+                orderRowId: Number(order.id),
+            }),
+            // 3. Коммуникации (письма, сообщения, комментарии) — из истории заказа
+            //    (order_history_log; raw_order_events заморожена, см. lib/order-events.ts)
+            supabase
+                .from('order_history_log')
+                .select('field, old_value, new_value, occurred_at')
+                .eq('retailcrm_order_id', order.order_id)
+                .or(MAIL_FEED_FIELD_PATTERNS.map((p) => `field.ilike.${p}`).join(','))
+                .order('occurred_at', { ascending: false })
+                .limit(10),
+            // Лента «Письма и сообщения»: настоящая переписка из своих таблиц
+            // (входящие Катерины и письма, отправленные из карточки) плюс
+            // email-события истории RetailCRM. Комментарии менеджера сюда не
+            // попадают — у них своё поле (замечания Евгении 02.10.2026).
+            buildFieldLabelResolver(),
+            loadOrderMail({
+                orderNumber: String(order.number ?? order.order_id),
+                orderId: order.order_id,
+            }),
+            /**
+             * Советы бота-РОПа по заказу: текст лежит в задаче дня, отдельной
+             * таблицы под них нет и не нужно. Карточка показывает их своим окном
+             * рядом с комментарием менеджера (решение владельца 05.10.2026).
+             */
+            supabase
+                .from('sales_rop_task')
+                .select('plan_date, reason_text, note_written_at')
+                .eq('order_id', order.order_id)
+                .not('reason_text', 'is', null)
+                .order('plan_date', { ascending: false })
+                .limit(10),
+            loadClientInfo(customerId),
+            loadHistory(order.order_id),
+            // Статусы в истории лежат кодами ('novyi-1'). Человеку нужен их русский
+            // вид и цвет: имя — с доски «Статусы и переходы», цвет — её группы
+            // (закон «в интерфейсе только человеческий язык»).
+            Promise.all([
+                supabase.from('crm_statuses').select('code, external_code, name, group_id'),
+                supabase.from('crm_status_groups').select('id, color'),
+            ]),
+            // 5. Fetch AI Priority Analysis
+            supabase
+                .from('order_priorities')
+                .select('*')
+                .eq('order_id', order.id)
+                .maybeSingle(),
+            // 6. Fetch Anna's Insights
+            supabase
+                .from('order_metrics')
+                .select('insights')
+                .eq('retailcrm_order_id', order.order_id)
+                .maybeSingle(),
+            // Имя, цвет и этап статуса — одна функция на проект: цвета назначены
+            // людьми на экране статусов, выдумывать свои нельзя.
+            loadStatusPalette(),
+        ]);
+        const { clientCardId, clientCompanyName } = clientInfo;
+        const { rawHistory, userNames } = historyInfo;
 
         const ropNotes = ((ropTasks ?? []) as any[])
             .filter((row) => String(row.reason_text ?? '').trim())
             .map((row) => ({ date: row.plan_date, text: String(row.reason_text).trim() }));
-
-        /**
-         * Название компании заказчика. В заказе `customer` часто лежит одним
-         * идентификатором — у своих заявок там только `{id, type}`, — и поле
-         * «Компания» в карточке показывало прочерк, хотя карточка клиента
-         * заполнена (Лена Парфёнова 05.10.2026, заказ 900048). Берём название
-         * оттуда, где оно живёт, — из карточки клиента.
-         */
-        const customerId = (order as any).raw_payload?.customer?.id ?? (order as any).customer?.id ?? null;
-        /**
-         * Какую карточку открывать по кнопкам «карточка заказчика» и «править в
-         * карточке клиента». Заказ бывает заведён на живого человека, а не на
-         * компанию — тогда это компания, где он контактное лицо (см.
-         * lib/own-crm/clients.ts). Нет и её — отдаём null, карточка объясняет
-         * менеджеру, что завести.
-         */
-        const clientCardId = await clientCardIdForOrder(customerId);
-        let clientCompanyName: string | null = null;
-        if (clientCardId) {
-            const { data: client } = await supabase
-                .from('clients')
-                .select('company_name, "legalName", full_name')
-                .eq('id', String(clientCardId))
-                .maybeSingle();
-            const row = client as any;
-            clientCompanyName = row?.company_name || row?.legalName || row?.full_name || null;
-        }
 
         const emails = [
             ...mail.map((entry) => ({
@@ -142,42 +158,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
             }))),
         ].sort((left, right) => String(right.date ?? '').localeCompare(String(left.date ?? '')));
 
-        // 4. История изменений заказа — канонический order_history_log
-        const { data: rawHistory } = await supabase
-            .from('order_history_log')
-            .select('field, old_value, new_value, occurred_at, user_data')
-            .eq('retailcrm_order_id', order.order_id)
-            .order('occurred_at', { ascending: false });
-
-        // Автора изменения CRM отдаёт как {id}; имя подставляем из справочника
-        // менеджеров, иначе в интерфейсе будет голый код (закон: только
-        // человеческий язык).
-        const historyUserIds = Array.from(
-            new Set(((rawHistory as any[]) ?? [])
-                .map((h) => h.user_data?.id)
-                .filter((id: any) => id != null)
-                .map(Number)),
-        );
-        const userNames = new Map<number, { firstName: string; lastName: string }>();
-        if (historyUserIds.length) {
-            const { data: mgrs } = await supabase
-                .from('managers')
-                .select('id, first_name, last_name')
-                .in('id', historyUserIds);
-            for (const m of (mgrs as any[]) ?? []) {
-                userNames.set(Number(m.id), { firstName: m.first_name || '', lastName: m.last_name || '' });
-            }
-        }
-
-
-        // Статусы в истории лежат кодами ('novyi-1'). Человеку нужен их русский
-        // вид и цвет: имя — с доски «Статусы и переходы», цвет — её группы
-        // (закон «в интерфейсе только человеческий язык»).
-        const [{ data: ownStatusRows }, { data: ownGroupRows }] = await Promise.all([
-            supabase.from('crm_statuses').select('code, external_code, name, group_id'),
-            supabase.from('crm_status_groups').select('id, color'),
-        ]);
-
         const groupColor = new Map<string, string | null>(
             ((ownGroupRows as any[]) ?? []).map((g) => [String(g.id), g.color || null]),
         );
@@ -210,23 +190,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
             occurred_at: h.occurred_at,
         }));
 
-        // 5. Fetch AI Priority Analysis
-        const { data: priority } = await supabase
-            .from('order_priorities')
-            .select('*')
-            .eq('order_id', order.id) // This is the internal UUID (orders.id), check if table uses internal id
-            .maybeSingle();
-
-        // 6. Fetch Anna's Insights
-        const { data: metrics } = await supabase
-            .from('order_metrics')
-            .select('insights')
-            .eq('retailcrm_order_id', order.order_id)
-            .maybeSingle();
-
-        // Имя, цвет и этап статуса — одна функция на проект: цвета назначены
-        // людьми на экране статусов, выдумывать свои нельзя.
-        const statusRow = (await loadStatusPalette()).get(String(order.status)) ?? null;
+        const statusRow = statusPaletteMap.get(String(order.status)) ?? null;
 
         // Return structured data
         return NextResponse.json({
@@ -254,4 +218,64 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         console.error('Order Details Error:', e);
         return NextResponse.json({ error: e.message }, { status: 500 });
     }
+}
+
+/**
+ * Карточка клиента заказа и название компании.
+ *
+ * Название компании заказчика. В заказе `customer` часто лежит одним
+ * идентификатором — у своих заявок там только `{id, type}`, — и поле
+ * «Компания» в карточке показывало прочерк, хотя карточка клиента
+ * заполнена (Лена Парфёнова 05.10.2026, заказ 900048). Берём название
+ * оттуда, где оно живёт, — из карточки клиента.
+ *
+ * Какую карточку открывать по кнопкам «карточка заказчика» и «править в
+ * карточке клиента». Заказ бывает заведён на живого человека, а не на
+ * компанию — тогда это компания, где он контактное лицо (см.
+ * lib/own-crm/clients.ts). Нет и её — отдаём null, карточка объясняет
+ * менеджеру, что завести.
+ */
+async function loadClientInfo(customerId: unknown): Promise<{ clientCardId: any; clientCompanyName: string | null }> {
+    const clientCardId = await clientCardIdForOrder(customerId as any);
+    let clientCompanyName: string | null = null;
+    if (clientCardId) {
+        const { data: client } = await supabase
+            .from('clients')
+            .select('company_name, "legalName", full_name')
+            .eq('id', String(clientCardId))
+            .maybeSingle();
+        const row = client as any;
+        clientCompanyName = row?.company_name || row?.legalName || row?.full_name || null;
+    }
+    return { clientCardId, clientCompanyName };
+}
+
+/** 4. История изменений заказа — канонический order_history_log, с именами авторов. */
+async function loadHistory(orderId: unknown) {
+    const { data: rawHistory } = await supabase
+        .from('order_history_log')
+        .select('field, old_value, new_value, occurred_at, user_data')
+        .eq('retailcrm_order_id', orderId)
+        .order('occurred_at', { ascending: false });
+
+    // Автора изменения CRM отдаёт как {id}; имя подставляем из справочника
+    // менеджеров, иначе в интерфейсе будет голый код (закон: только
+    // человеческий язык).
+    const historyUserIds = Array.from(
+        new Set(((rawHistory as any[]) ?? [])
+            .map((h) => h.user_data?.id)
+            .filter((id: any) => id != null)
+            .map(Number)),
+    );
+    const userNames = new Map<number, { firstName: string; lastName: string }>();
+    if (historyUserIds.length) {
+        const { data: mgrs } = await supabase
+            .from('managers')
+            .select('id, first_name, last_name')
+            .in('id', historyUserIds);
+        for (const m of (mgrs as any[]) ?? []) {
+            userNames.set(Number(m.id), { firstName: m.first_name || '', lastName: m.last_name || '' });
+        }
+    }
+    return { rawHistory, userNames };
 }
