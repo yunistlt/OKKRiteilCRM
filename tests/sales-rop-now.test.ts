@@ -68,6 +68,24 @@ describe('порядок очереди', () => {
         expect(q.map((x) => x.key)).toEqual(['n', 'p', 't']);
     });
 
+    it('новые — сразу после горячих, раньше заявок в работе', () => {
+        const q = orderQueue([
+            item({ key: 'w', block: 'work', amount: 9_000_000 }),
+            item({ key: 'n', block: 'new', amount: 10_000 }),
+            item({ key: 'h', block: 'hot' }),
+        ], at('10:00'), S);
+        expect(q.map((x) => x.key)).toEqual(['h', 'n', 'w']);
+    });
+
+    it('внутри блока — свежие по дате создания первыми, в один день — дороже', () => {
+        const q = orderQueue([
+            item({ key: 'old', block: 'work', amount: 9_000_000, createdDate: '2024-03-05' }),
+            item({ key: 'fresh', block: 'work', amount: 10_000, createdDate: '2026-12-10' }),
+            item({ key: 'fresh-big', block: 'work', amount: 500_000, createdDate: '2026-12-10' }),
+        ], at('10:00'), S);
+        expect(q.map((x) => x.key)).toEqual(['fresh-big', 'fresh', 'old']);
+    });
+
     it('до обеда звонки, после обеда документы; типовой счёт — сразу', () => {
         const list = [
             item({ key: 'call', block: 'hot' }),

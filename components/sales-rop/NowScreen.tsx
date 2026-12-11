@@ -26,7 +26,7 @@ import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMod
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
-const BLOCK_ORDER = ['hot', 'work', 'new', 'postponed', 'development', 'tender'] as const;
+const BLOCK_ORDER = ['hot', 'new', 'work', 'postponed', 'development', 'tender'] as const;
 
 function NowScreen() {
     const params = useSearchParams();

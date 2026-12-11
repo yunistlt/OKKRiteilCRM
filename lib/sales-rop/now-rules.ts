@@ -22,7 +22,8 @@
 export type NowBlock = 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
 
 /** Блоки по порядку. «off» — не работа менеджера, в очередь не попадает. */
-export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['hot', 'work', 'new', 'postponed', 'development', 'tender'];
+/** Порядок блоков: новые — сразу после горячих (владелец 11.12.2026). */
+export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['hot', 'new', 'work', 'postponed', 'development', 'tender'];
 
 export const BLOCK_TITLES: Record<NowBlock, string> = {
     hot: 'Горячие — ближе всего к деньгам',
@@ -175,6 +176,8 @@ export type QueueItem = {
      * время он встаёт первым.
      */
     callBackAt?: string | null;
+    /** Дата создания заказа (ГГГГ-ММ-ДД): внутри блока свежие первыми. */
+    createdDate?: string | null;
 };
 
 /**
@@ -312,6 +315,9 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
             || String(a.callBackAt ?? '').localeCompare(String(b.callBackAt ?? ''))
             || blockRank(a) - blockRank(b)
             || Number(b.clock.closesSoon) - Number(a.clock.closesSoon)
+            // Внутри блока — свежие заявки первыми (владелец 11.12.2026), в один
+            // день — дороже первым.
+            || String(b.createdDate ?? '').localeCompare(String(a.createdDate ?? ''))
             || b.amount - a.amount,
         );
 }

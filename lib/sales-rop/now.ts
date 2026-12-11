@@ -137,10 +137,11 @@ type OrderRow = {
     legal_name: string | null;
     nick_name: string | null;
     first_name: string | null;
+    created_at: string | null;
 };
 
 const ORDER_COLUMNS = [
-    'order_id', 'number', 'status', 'totalsumm', 'phone',
+    'order_id', 'number', 'status', 'totalsumm', 'phone', 'created_at',
     'region:raw_payload->delivery->address->>region',
     'contact_date:raw_payload->customFields->>data_kontakta',
     'legal_name:raw_payload->contragent->>legalName',
@@ -523,6 +524,7 @@ export async function loadNow(params: {
             deferred: Boolean(lastCant),
             deferReason: lastCant ? String(lastCant.payload?.reason ?? '') : null,
             callBackAt,
+            createdDate: p.o?.created_at ? String(p.o.created_at).slice(0, 10) : null,
             clock: clockFor(p.o),
             orderId: p.orderId,
             orderNumber: p.orderNumber,
