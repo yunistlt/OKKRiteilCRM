@@ -17,7 +17,19 @@ import { supabase } from '@/utils/supabase';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 const WORKER_KEY = 'system_jobs.call_match';
-const MAX_CALL_MATCH_CONCURRENCY = 1;
+/**
+ * Сколько звонков привязываем за один проход крона (раз в минуту).
+ *
+ * Было 1 — очередь шла по звонку в минуту, а звонков днём 35–40 в час, и
+ * каждый ставится дважды (сверка Телфина и подхват пропущенных). Задание
+ * ждало 4–12 минут, хотя само выполняется за полсекунды. Из-за этого «Мой
+ * день» узнавал о разговоре с опозданием и кнопка «Дальше» появлялась через
+ * 5 минут после звонка (Матвеева, заказ 54662, 11.12.2026).
+ *
+ * Нагрузка не растёт: заданий столько же, они просто разбираются сразу.
+ * Проходы по-прежнему не идут параллельно — замок concurrencyKey.
+ */
+const CALL_MATCH_BATCH = 10;
 
 function ensureAuthorized(req: NextRequest) {
   if (!isCronHeaderAuthorized(req)) {
@@ -44,9 +56,9 @@ export async function GET(req: NextRequest) {
     const claimed = await claimSystemJobs({
       workerId,
       jobTypes: ['call_match'],
-      limit: MAX_CALL_MATCH_CONCURRENCY,
+      limit: CALL_MATCH_BATCH,
       lockSeconds: 180,
-      maxProcessing: MAX_CALL_MATCH_CONCURRENCY,
+      maxProcessing: CALL_MATCH_BATCH,
       concurrencyKey: 'system_jobs.call_match',
     });
 
