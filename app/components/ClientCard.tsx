@@ -543,6 +543,18 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                 <div className="flex items-baseline gap-3">
                     <h1 className="text-xl font-bold text-gray-900">{client?.company_name || 'Клиент без названия'}</h1>
                     <a href="/clients" className="text-xs font-semibold text-gray-500 hover:text-gray-900">← К списку клиентов</a>
+                    {/* Новый заказ прямо из карточки (Андрей 11.12.2026): при работе
+                        по Моему дню раздел «Заказы» закрыт, а развитие клиента
+                        закрывается и новым заказом. Новая вкладка — «Мой день»
+                        остаётся открытым. */}
+                    <a
+                        href={`/orders/new?client=${encodeURIComponent(String(clientId))}`}
+                        target="_blank"
+                        rel="noopener"
+                        className="bg-blue-600 px-3 py-1.5 text-xs font-black uppercase tracking-widest text-white hover:bg-blue-700"
+                    >
+                        + Новый заказ
+                    </a>
                 </div>
                 <div className="flex gap-px bg-gray-200 text-xs">
                     <div className="bg-white px-3 py-2">

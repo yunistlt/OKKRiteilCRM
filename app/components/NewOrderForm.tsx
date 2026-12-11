@@ -4,7 +4,7 @@
 // своей копии товаров у нас нет. Если каталог не отвечает, позицию можно
 // вписать руками: заказ важнее подсказки.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { formatRub, priceSourceLabel } from '@/lib/format';
 import { NumberInput } from '@/components/ui/NumberInput';
 import { FormError } from '@/components/ui/FormError';
@@ -28,6 +28,13 @@ type Row = {
 
 export default function NewOrderForm() {
     const router = useRouter();
+    /**
+     * Заказ из карточки клиента (`?client=`): клиент уже известен — заказ
+     * привязывается к его карточке, название, ИНН, телефон и почта подставлены
+     * (Андрей 11.12.2026).
+     */
+    const fromClient = Number(useSearchParams().get('client') ?? 0) || null;
+    const [clientNote, setClientNote] = useState<string | null>(null);
     const [contactName, setContactName] = useState('');
     const [companyName, setCompanyName] = useState('');
     const [inn, setInn] = useState('');
@@ -87,6 +94,30 @@ export default function NewOrderForm() {
     }, []);
 
     useEffect(() => {
+        if (!fromClient) return;
+        let alive = true;
+        Promise.all([
+            fetch(`/api/clients/${fromClient}`).then((r) => r.json()),
+            fetch(`/api/clients/${fromClient}/requisites`).then((r) => r.json()).catch(() => null),
+        ])
+            .then(([card, req]) => {
+                if (!alive) return;
+                const c = card?.client;
+                if (!c) { setClientNote('Карточка клиента не загрузилась — заполните данные руками'); return; }
+                const name = String(c.company_name ?? '').trim();
+                if (name) setCompanyName((v) => v || name);
+                const innValue = String(req?.requisites?.inn ?? '').trim();
+                if (innValue) setInn((v) => v || innValue);
+                const firstPhone = Array.isArray(c.phones) ? c.phones.map((p: any) => (typeof p === 'string' ? p : p?.number)).find(Boolean) : null;
+                if (firstPhone) setPhone((v) => v || String(firstPhone));
+                if (c.email) setEmail((v) => v || String(c.email));
+                setClientNote(`Заказ заводится в карточку клиента «${name || 'без названия'}»${innValue ? `, ИНН ${innValue}` : ''}`);
+            })
+            .catch(() => { if (alive) setClientNote('Карточка клиента не загрузилась — заполните данные руками'); });
+        return () => { alive = false; };
+    }, [fromClient]);
+
+    useEffect(() => {
         if (timer.current) clearTimeout(timer.current);
         timer.current = setTimeout(() => search(query), 400);
         return () => { if (timer.current) clearTimeout(timer.current); };
@@ -112,6 +143,7 @@ export default function NewOrderForm() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                    customerId: fromClient,
                     contactName: contactName || null,
                     companyName: companyName || null,
                     inn: inn || null,
@@ -145,8 +177,9 @@ export default function NewOrderForm() {
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
                 <div className="flex items-baseline gap-3">
                     <h1 className="text-xl font-bold text-gray-900">Новый заказ</h1>
-                    <a href="/orders" className="text-xs font-semibold text-gray-500 hover:text-gray-900">← К заказам</a>
+                    {!fromClient && <a href="/orders" className="text-xs font-semibold text-gray-500 hover:text-gray-900">← К заказам</a>}
                 </div>
+                {clientNote && <p className="w-full text-sm font-semibold text-blue-800">{clientNote}</p>}
                 <div className="flex items-center gap-3 text-xs">
                     <span className="text-gray-500">Итого</span>
                     <span className="text-base font-bold text-gray-900">{formatRub(total)}</span>
