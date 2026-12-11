@@ -8,6 +8,7 @@ import {
     takenState,
     pickOverdueTenders,
     isDone,
+    doneChecklist,
     orderQueue,
     pickCurrent,
     type QueueItem,
@@ -237,5 +238,24 @@ describe('взятый заказ держится до «Дальше» — о�
     });
     it('ничего не взято — держать нечего', () => {
         expect(heldOrderId([{ id: 1, kind: 'plan_read', payload: {} }], new Set())).toBeNull();
+    });
+});
+
+describe('doneChecklist — подсказка «до Дальше»', () => {
+    it('звонок: видно, что не хватает только комментария (заказ 53362)', () => {
+        const list = doneChecklist({ kind: 'call', block: 'work', parts: { action: true, note: false, step: true } });
+        expect(list.map((x) => x.ok)).toEqual([true, false, true]);
+        expect(list[1].label).toBe('Комментарий в заказе');
+    });
+    it('совпадает с isDone: всё отмечено — заказ отработан', () => {
+        const parts = { action: true, note: true, step: true };
+        expect(doneChecklist({ kind: 'call', block: 'work', parts }).every((x) => x.ok)).toBe(true);
+    });
+    it('письмо и документ — свои подписи', () => {
+        expect(doneChecklist({ kind: 'call', block: 'work', byMail: true, parts: { action: false, note: false, step: false } })[0].label).toBe('Письмо клиенту');
+        expect(doneChecklist({ kind: 'doc', block: 'work', parts: { action: false, note: true, step: true } })).toHaveLength(1);
+    });
+    it('развитие: два пункта', () => {
+        expect(doneChecklist({ kind: 'call', block: 'development', parts: { action: true, note: false, step: false } })).toHaveLength(2);
     });
 });

@@ -234,6 +234,26 @@ export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers'>, s:
     return item.parts.action && item.parts.note && item.parts.step;
 }
 
+/**
+ * Что нужно сделать до кнопки «Дальше» — для подсказки менеджеру на экране.
+ * Те же условия, что в isDone: менеджер видит, что уже засчитано, а чего нет
+ * (11.12.2026: менеджер «застряла», не зная, что не хватает комментария).
+ */
+export function doneChecklist(
+    item: Pick<QueueItem, 'kind' | 'block' | 'parts'> & { byMail?: boolean },
+): Array<{ label: string; ok: boolean }> {
+    if (item.kind === 'doc') return [{ label: 'Документ отправлен клиенту', ok: item.parts.action }];
+    const action = { label: item.byMail ? 'Письмо клиенту' : 'Разговор с клиентом', ok: item.parts.action };
+    if (item.block === 'development') {
+        return [action, { label: 'Итог: задача с датой, новый заказ или дата следующего контакта', ok: item.parts.step }];
+    }
+    return [
+        action,
+        { label: 'Комментарий в заказе', ok: item.parts.note },
+        { label: 'Следующий шаг: дата следующего контакта позже сегодня или новый статус', ok: item.parts.step },
+    ];
+}
+
 /** Ушёл ли заказ «подождать» после недозвона. */
 export function waitingAfterNoAnswer(
     item: Pick<QueueItem, 'noAnswers' | 'lastNoAnswerAt'>,
