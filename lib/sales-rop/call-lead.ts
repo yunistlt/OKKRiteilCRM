@@ -22,7 +22,7 @@ import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { cutForAi } from '@/lib/email/classify';
 import { findOrdersByPhone, phoneTail7 } from '@/lib/orders-by-phone';
-import { bindCallToOrder, existingBinding } from '@/lib/call-binding';
+import { bindCallToOrder, existingBinding, pendingOrderChoice } from '@/lib/call-binding';
 import { createCallLead } from '@/lib/retailcrm/leads';
 
 export const CALL_LEAD_PROMPT_KEY = 'sales_call_lead';
@@ -139,6 +139,12 @@ export async function skipBeforeAi(call: CallCandidate): Promise<{ category: str
     const bound = await existingBinding(call.callId);
     if (bound) {
         return { category: 'bound', reason: `Звонок уже привязан к заказу (${bound.method}).` };
+    }
+
+    // Заказ назвали в окне звонка, а в привязку он ещё не перенесён.
+    const chosen = await pendingOrderChoice(call.callId);
+    if (chosen) {
+        return { category: 'bound', reason: 'Заказ указал менеджер во время разговора.' };
     }
 
     return null;
