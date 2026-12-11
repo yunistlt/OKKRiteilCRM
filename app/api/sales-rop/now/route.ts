@@ -3,7 +3,7 @@
  *
  * GET — день менеджера: прочитан ли план, текущий заказ, очередь.
  * POST — действие по карточке: план прочитан, недозвон, «не могу сейчас»,
- * нужен документ; в режиме проверки ещё и имитация разговора, итога, шага.
+ * «перезвонить позже» (время — сегодня), нужен документ; в режиме проверки ещё и имитация разговора, итога, шага.
  *
  * Менеджер видит только свой день. Руководитель открывает день любого
  * менеджера (?as=<id>) — всегда в режиме проверки: его нажатия пишутся
@@ -81,6 +81,8 @@ const Body = z.object({
     urgent: z.boolean().optional(),
     docEventId: z.number().int().positive().optional(),
     key: z.string().max(100).optional(),
+    /** «Перезвонить позже»: момент звонка, ISO. Время выбирает менеджер по своим часам. */
+    at: z.string().datetime({ offset: true }).optional(),
 });
 
 export async function POST(request: Request) {
@@ -106,6 +108,14 @@ export async function POST(request: Request) {
         if (b.kind !== 'plan_read' && b.kind !== 'next' && !b.orderId) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
         if (b.kind === 'cant_now' && !b.reason) return NextResponse.json({ error: 'Напишите причину' }, { status: 400 });
         if (b.kind === 'doc_needed' && !b.what) return NextResponse.json({ error: 'Какой документ?' }, { status: 400 });
+        if (b.kind === 'call_later') {
+            const at = b.at ? new Date(b.at) : null;
+            if (!at || !Number.isFinite(at.getTime())) return NextResponse.json({ error: 'Выберите время звонка' }, { status: 400 });
+            if (at.getTime() <= who.now.getTime()) return NextResponse.json({ error: 'Это время уже прошло — выберите позже' }, { status: 400 });
+            if (moscowDate(at) !== moscowDate(who.now)) {
+                return NextResponse.json({ error: 'Перезвонить позже можно сегодня. На другой день поставьте дату следующего контакта' }, { status: 400 });
+            }
+        }
 
         await addNowEvent({
             managerId: who.managerId,
@@ -118,6 +128,7 @@ export async function POST(request: Request) {
                 ...(b.urgent !== undefined ? { urgent: b.urgent } : {}),
                 ...(b.docEventId ? { docEventId: b.docEventId } : {}),
                 ...(b.key ? { key: b.key } : {}),
+                ...(b.kind === 'call_later' && b.at ? { at: new Date(b.at).toISOString() } : {}),
             },
             actor: who.actor,
             now: who.now,

@@ -169,6 +169,12 @@ export type QueueItem = {
     clock: ClientClock;
     /** Документ, который нужно отправить сразу (типовой счёт без расчёта). */
     urgentDoc?: boolean;
+    /**
+     * «Перезвонить позже»: время, ISO, на которое менеджер сам назначил звонок
+     * (после КП, «перезвоните через час»). До него заказа в работе нет, в это
+     * время он встаёт первым.
+     */
+    callBackAt?: string | null;
 };
 
 /**
@@ -209,22 +215,36 @@ export function waitingAfterNoAnswer(
     return back > now.getTime();
 }
 
+/** Ждёт назначенного перезвона: время ещё не пришло. */
+export function waitingCallBack(item: Pick<QueueItem, 'callBackAt'>, now: Date): boolean {
+    if (!item.callBackAt) return false;
+    const at = new Date(item.callBackAt).getTime();
+    return Number.isFinite(at) && at > now.getTime();
+}
+
+/** Время назначенного перезвона пришло. */
+export function callBackDue(item: Pick<QueueItem, 'callBackAt'>, now: Date): boolean {
+    return Boolean(item.callBackAt) && !waitingCallBack(item, now);
+}
+
 /**
  * Очередь: в каком порядке брать заказы прямо сейчас.
  *
  * Ярусы сверху вниз:
+ *  −1 — пришло время перезвона, который менеджер назначил сам (обещан клиенту);
  *   0 — счёт на типовой товар (сразу, в любое время);
  *   1 — основная работа текущей части дня (до обеда звонки, после — документы);
  *   2 — вторая часть (после обеда звонки, до обеда документы);
  *   3 — звонки, которым сейчас нельзя: у клиента нерабочее время;
  *   4 — «не могу сейчас»;
- *   5 — ждут возврата после недозвона.
+ *   5 — ждут возврата после недозвона или назначенного перезвона.
  * Внутри яруса — блок, потом «у клиента скоро конец дня», потом сумма.
  */
 export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSettings): T[] {
     const afterLunch = moscowMinutes(now) >= parseClock(s.callsUntil);
     const tier = (x: T): number => {
-        if (waitingAfterNoAnswer(x, now, s)) return 5;
+        if (waitingAfterNoAnswer(x, now, s) || waitingCallBack(x, now)) return 5;
+        if (callBackDue(x, now)) return -1;
         if (x.deferred) return 4;
         if (x.kind === 'doc') {
             if (x.urgentDoc) return 0;
@@ -238,6 +258,8 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
         .filter((x) => !isDone(x, s))
         .sort((a, b) =>
             tier(a) - tier(b)
+            // Перезвоны — по назначенному времени: раньше обещали — раньше звоним.
+            || String(a.callBackAt ?? '').localeCompare(String(b.callBackAt ?? ''))
             || blockRank(a) - blockRank(b)
             || Number(b.clock.closesSoon) - Number(a.clock.closesSoon)
             || b.amount - a.amount,
@@ -249,17 +271,17 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
  *
  * Взятый заказ не меняется, пока не отработан: иначе карточка прыгала бы при
  * каждом обновлении, и человек бросал бы разговор на середине. Исключения —
- * недозвон и «не могу сейчас»: их менеджер нажал сам.
+ * недозвон, «не могу сейчас» и «перезвонить позже»: их менеджер нажал сам.
  */
 export function pickCurrent<T extends QueueItem>(ordered: T[], takenKey: string | null, now: Date, s: NowSettings): T | null {
     if (takenKey) {
         const taken = ordered.find((x) => x.key === takenKey);
-        if (taken && !taken.deferred && !waitingAfterNoAnswer(taken, now, s)) return taken;
+        if (taken && !taken.deferred && !waitingAfterNoAnswer(taken, now, s) && !waitingCallBack(taken, now)) return taken;
     }
     const first = ordered[0] ?? null;
     if (!first) return null;
-    // Всё, что осталось, — ждёт возврата после недозвона: брать нечего.
-    if (waitingAfterNoAnswer(first, now, s)) return null;
+    // Всё, что осталось, ждёт своего времени (недозвон, перезвон): брать нечего.
+    if (waitingAfterNoAnswer(first, now, s) || waitingCallBack(first, now)) return null;
     return first;
 }
 
@@ -268,6 +290,12 @@ export function whyHere(item: QueueItem, now: Date, s: NowSettings): string | nu
     if (waitingAfterNoAnswer(item, now, s)) {
         const back = new Date(new Date(item.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3);
         return `Недозвон — вернётся в ${formatClock(moscowMinutes(back))}`;
+    }
+    if (item.callBackAt && (waitingCallBack(item, now) || callBackDue(item, now))) {
+        const at = formatClock(moscowMinutes(new Date(item.callBackAt)));
+        return waitingCallBack(item, now)
+            ? `Перезвонить позже — вернётся в ${at} по Москве`
+            : `Перезвон назначен на ${at} по Москве`;
     }
     if (item.deferred) return 'Отложен вами «не могу сейчас» — в конце очереди';
     if (item.kind === 'call' && !item.clock.open) {
