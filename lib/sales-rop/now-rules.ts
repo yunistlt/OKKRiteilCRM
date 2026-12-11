@@ -352,3 +352,21 @@ export function pickOverdueTenders<T extends { contact_date?: string | null; tot
         .sort((a, b) => String(a.contact_date ?? '').localeCompare(String(b.contact_date ?? '')) || Number(b.totalsumm ?? 0) - Number(a.totalsumm ?? 0))
         .slice(0, Math.max(0, perDay));
 }
+
+/**
+ * Счётчик дня в полосе над экраном (просьба ОП 11.12.2026: «сколько на
+ * сегодня, сколько сделано, сколько осталось — чтобы понимать, когда откроются
+ * Заказы»). Считаем ровно то, по чему открываются «Заказы»: порции
+ * просроченных тендеров сверх плана (extra) — бонус и в счёт не идут.
+ */
+export type DayProgress = { planRead: boolean; total: number; done: number; left: number };
+
+export function dayProgressOf(day: {
+    planRead: boolean;
+    queue: Array<{ extra?: boolean }>;
+    done: Array<{ extra?: boolean }>;
+}): DayProgress {
+    const left = day.queue.filter((c) => !c.extra).length;
+    const done = day.done.filter((c) => !c.extra).length;
+    return { planRead: day.planRead, total: left + done, done, left };
+}
