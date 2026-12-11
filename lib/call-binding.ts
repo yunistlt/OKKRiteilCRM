@@ -24,6 +24,7 @@ import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { cachedAiResult } from '@/lib/ai-cache';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { cutForAi } from '@/lib/email/classify';
+import { isCallBoundToClient } from '@/lib/client-contact';
 
 export type BindMethod = 'okk_card' | 'okk_auto' | 'manual' | 'ai_suggested';
 
@@ -185,6 +186,9 @@ async function workingStatuses(): Promise<Set<string>> {
 export async function autoBindCall(callId: string, phone: string): Promise<OrderChoice | null> {
     const already = await existingBinding(callId);
     if (already) return null;
+    // Набран из карточки клиента — разговор с компанией, а не по заказу
+    // (Андрей 11.12.2026): к заказу не цепляем.
+    if (await isCallBoundToClient(callId)) return null;
 
     const orders = await ordersByPhone(phone, 50);
     if (!orders.length) return null;
