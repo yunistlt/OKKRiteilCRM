@@ -177,3 +177,41 @@ describe('просроченные тендеры — порцией', () => {
         expect(pickOverdueTenders(rows, 2).map((r) => r.n)).toEqual(['b', 'a']);
     });
 });
+
+describe('перезвонить позже', () => {
+    const later = (hhmm: string) => at(hhmm).toISOString();
+
+    it('до назначенного времени заказ ждёт, его не берут', () => {
+        const q = orderQueue([
+            item({ key: 'a', block: 'hot', amount: 9_000_000, callBackAt: later('15:00') }),
+            item({ key: 'b', block: 'tender', amount: 100 }),
+        ], at('11:00'), S);
+        expect(q.map((x) => x.key)).toEqual(['b', 'a']);
+        expect(pickCurrent(q, 'a', at('11:00'), S)?.key).toBe('b');
+    });
+
+    it('в назначенное время встаёт первым — раньше горячих', () => {
+        const q = orderQueue([
+            item({ key: 'hot', block: 'hot', amount: 9_000_000 }),
+            item({ key: 'cb', block: 'tender', amount: 100, callBackAt: later('15:00') }),
+        ], at('15:00'), S);
+        expect(q[0].key).toBe('cb');
+    });
+
+    it('взятый заказ не перебивается, даже когда пришло время перезвона', () => {
+        const q = orderQueue([
+            item({ key: 'x' }),
+            item({ key: 'cb', callBackAt: later('15:00') }),
+        ], at('15:05'), S);
+        expect(pickCurrent(q, 'x', at('15:05'), S)?.key).toBe('x');
+    });
+
+    it('остались только перезвоны на потом — брать нечего', () => {
+        const q = orderQueue([item({ key: 'cb', callBackAt: later('16:00') })], at('12:00'), S);
+        expect(pickCurrent(q, null, at('12:00'), S)).toBeNull();
+    });
+
+    it('перезвон не закрывает заказ', () => {
+        expect(isDone(item({ key: 'cb', parts: { action: true, note: true, step: false }, callBackAt: later('15:00') }), S)).toBe(false);
+    });
+});

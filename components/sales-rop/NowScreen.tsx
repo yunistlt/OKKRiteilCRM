@@ -227,9 +227,51 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
 }
 
 /**
- * Рабочая область: сразу открытая карточка заказа. Кнопка одна — «Дальше», и
- * появляется только когда ОКК увидел действия: разговор, итог, следующий шаг
- * или недозвон (решения владельца 10.12.2026). Других элементов нет.
+ * «Перезвонить позже»: менеджер выбирает время по своим часам, заказ уходит
+ * и встаёт первым в это время (владелец 11.12.2026: после КП клиенту нужно
+ * перезвонить сегодня, а дата следующего контакта — только на будущее).
+ */
+function CallLater({ card, busy, act }: { card: NowCard; busy: boolean; act: (b: Record<string, unknown>) => Promise<void> }) {
+    const [open, setOpen] = useState(false);
+    const [time, setTime] = useState('');
+    const [note, setNote] = useState<string | null>(null);
+
+    const submit = () => {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(time);
+        if (!m) { setNote('Выберите время'); return; }
+        const at = new Date();
+        at.setHours(Number(m[1]), Number(m[2]), 0, 0);
+        // Прошло ли время, проверяет сервер: у руководителя в проверке часы подвинуты.
+        setNote(null);
+        act({ kind: 'call_later', orderId: card.orderId, at: at.toISOString() });
+    };
+
+    if (!open) {
+        return (
+            <button type="button" disabled={busy} onClick={() => setOpen(true)} className="border border-blue-700 bg-white px-5 py-3 text-base font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
+                Перезвонить позже
+            </button>
+        );
+    }
+    return (
+        <div className="flex flex-wrap items-center justify-end gap-2 border border-blue-700 bg-white px-3 py-2">
+            <span className="text-sm font-bold text-gray-900">Перезвонить сегодня в</span>
+            <input type="time" value={time} autoFocus onChange={(e) => setTime(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} className="border border-gray-300 px-2 py-1 text-sm" />
+            <button type="button" disabled={busy || !time} onClick={submit} className="bg-blue-700 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
+                Назначить
+            </button>
+            <button type="button" onClick={() => { setOpen(false); setNote(null); }} className="px-2 py-1.5 text-sm text-gray-700 hover:underline">
+                Отмена
+            </button>
+            {note && <span className="text-xs text-red-700">{note}</span>}
+        </div>
+    );
+}
+
+/**
+ * Рабочая область: сразу открытая карточка заказа. Кнопка «Дальше» появляется
+ * только когда ОКК увидел действия: разговор, итог, следующий шаг или недозвон
+ * (решения владельца 10.12.2026). До этого — только «Перезвонить позже».
  */
 function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean; act: (b: Record<string, unknown>) => Promise<void>; onRefresh: () => void }) {
     const [height, setHeight] = useState<number>(600);
@@ -263,6 +305,11 @@ function WorkArea({ card, busy, act, onRefresh }: { card: NowCard; busy: boolean
 
     return (
         <div>
+            {!card.ready && card.kind === 'call' && (
+                <div className="mb-2 flex justify-end">
+                    <CallLater key={card.key} card={card} busy={busy} act={act} />
+                </div>
+            )}
             {card.ready && (
                 <div className="mb-2 flex justify-end">
                     <button type="button" disabled={busy} onClick={() => act({ kind: 'next', key: card.key })} className="bg-blue-700 px-8 py-3 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">

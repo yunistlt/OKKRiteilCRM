@@ -7,7 +7,8 @@
  * действия — фонового опроса нет (ЗАКОН о нагрузке).
  *
  * Своё пишем только в `sales_rop_now_event`: прочитан ли план, какой заказ
- * взят, недозвон, «не могу сейчас», нужен ли документ.
+ * взят, недозвон, «не могу сейчас», «перезвонить позже» со временем, нужен ли
+ * документ.
  */
 import { supabase } from '@/utils/supabase';
 import { byStatusCode } from '@/lib/own-crm/status-code';
@@ -81,7 +82,7 @@ export type NowDay = {
 };
 
 const EVENT_KINDS = [
-    'plan_read', 'take', 'next', 'tender_batch', 'no_answer', 'cant_now', 'doc_needed', 'doc_sent',
+    'plan_read', 'take', 'next', 'tender_batch', 'no_answer', 'cant_now', 'call_later', 'doc_needed', 'doc_sent',
     'sim_call', 'sim_note', 'sim_step', 'sim_email',
 ] as const;
 export type NowEventKind = (typeof EVENT_KINDS)[number];
@@ -443,6 +444,9 @@ export async function loadNow(params: {
         const cant = evBy('cant_now', p.orderId);
         // «Не могу сейчас» действует, пока после него с заказом ничего не случилось.
         const lastCant = cant[cant.length - 1] ?? null;
+        // «Перезвонить позже»: действует последнее назначенное время.
+        const later = evBy('call_later', p.orderId);
+        const callBackAt = later.length ? String(later[later.length - 1].payload?.at ?? '') || null : null;
         const card: NowCard = {
             key: `order:${p.orderId}`,
             kind: 'call',
@@ -454,6 +458,7 @@ export async function loadNow(params: {
             lastNoAnswerAt: noAns.last,
             deferred: Boolean(lastCant),
             deferReason: lastCant ? String(lastCant.payload?.reason ?? '') : null,
+            callBackAt,
             clock: clockFor(p.o),
             orderId: p.orderId,
             orderNumber: p.orderNumber,
@@ -544,6 +549,8 @@ export async function loadNow(params: {
             lastNoAnswerAt: null,
             deferred: false,
             deferReason: null,
+            // Перезвон — про звонок; документ живёт своим временем.
+            callBackAt: null,
             clock: base?.clock ?? clientClock(null, nowMsk, s),
             urgentDoc: Boolean(d.payload?.urgent),
             orderId,
