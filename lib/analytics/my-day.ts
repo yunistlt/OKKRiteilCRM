@@ -465,7 +465,10 @@ export async function loadQueue(managerId: number, today: Date): Promise<NextAct
                 if (!list?.length) continue;
                 action.duplicates = list.slice(0, 5).map((c) => ({
                     orderNumber: c.orderNumber,
-                    matchedText: c.matchedText,
+                    // Вид дубля — словами (владелец 11.12.2026).
+                    matchedText: c.kind === 'tender'
+                        ? `возможный дубль на тендер: ${c.matchedItems ?? c.matchedText}`
+                        : `повтор заявки клиента: ${c.matchedText}`,
                     statusName: c.statusName,
                     manager: c.manager,
                 }));

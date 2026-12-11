@@ -5,9 +5,10 @@
  * а в «Моём дне» этого нет. Один читатель на две точки входа: инструмент Семёна
  * «проверь на дубль» и пометка на новых заявках в «Моём дне».
  *
- * Правило совпадения живёт в базе (`order_duplicate_candidates`): та же
- * карточка, ИНН, почта, телефон или тот же состав, окно ±30 дней, закрытые
- * заказы не предлагаем. Здесь — только подписи по-русски и порядок.
+ * Правило совпадения живёт в базе (`order_duplicate_candidates_v2`): два
+ * вида — повтор заявки клиента (карточка, ИНН, почта, телефон) и дубль на
+ * тендер (другой клиент, та же позиция по товару и количеству), окно ±30
+ * дней, закрытые заказы не предлагаем. Здесь — только подписи и порядок.
  *
  * Это подсказка человеку, а не приговор: ничего не помечаем и не отменяем.
  */
@@ -22,7 +23,20 @@ export const MATCH_LABEL: Record<DuplicateMatch, string> = {
     inn: 'тот же ИНН',
     email: 'та же почта',
     phone: 'тот же телефон',
-    items: 'тот же состав',
+    items: 'тот же товар и количество',
+};
+
+/**
+ * Два вида дублей (владелец 11.12.2026):
+ *   repeat — повтор заявки этого клиента (скорее всего, сбой распознавания);
+ *   tender — другая организация просит тот же товар в том же количестве:
+ *            похоже на тендер, купит только один.
+ */
+export type DuplicateKind = 'repeat' | 'tender';
+
+export const KIND_LABEL: Record<DuplicateKind, string> = {
+    repeat: 'Повтор заявки этого клиента',
+    tender: 'Возможный дубль на тендер: другая организация, тот же товар и количество',
 };
 
 export type DuplicateCandidate = {
@@ -34,6 +48,9 @@ export type DuplicateCandidate = {
     matchedBy: DuplicateMatch[];
     /** «тот же телефон и та же почта» — готовая строка для подписи. */
     matchedText: string;
+    kind: DuplicateKind;
+    /** Какие позиции совпали: «Шкаф ШРС-П-205 — 16 шт.». */
+    matchedItems: string | null;
 };
 
 /** Окно поиска в днях: решение владельца 11.12.2026 («14 дней мало»). */
@@ -62,7 +79,7 @@ export async function loadDuplicateCandidates(orderIds: number[]): Promise<Map<n
     const result = new Map<number, DuplicateCandidate[]>();
     if (!ids.length) return result;
 
-    const { data, error } = await supabase.rpc('order_duplicate_candidates', {
+    const { data, error } = await supabase.rpc('order_duplicate_candidates_v2', {
         p_order_ids: ids,
         p_window_days: DUPLICATE_WINDOW_DAYS,
     });
@@ -94,6 +111,8 @@ export async function loadDuplicateCandidates(orderIds: number[]): Promise<Map<n
             createdAt: String(row.dup_created_at ?? '').slice(0, 10),
             matchedBy,
             matchedText: describeMatch(matchedBy),
+            kind: row.kind === 'tender' ? 'tender' : 'repeat',
+            matchedItems: row.matched_items ? String(row.matched_items) : null,
         };
 
         const key = Number(row.order_id);

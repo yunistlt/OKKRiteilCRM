@@ -29,7 +29,7 @@ describe('похожие заказы', () => {
         rpc.mockResolvedValue({ data: [], error: null });
         await loadDuplicateCandidates([900000885]);
         expect(DUPLICATE_WINDOW_DAYS).toBe(30);
-        expect(rpc).toHaveBeenCalledWith('order_duplicate_candidates', { p_order_ids: [900000885], p_window_days: 30 });
+        expect(rpc).toHaveBeenCalledWith('order_duplicate_candidates_v2', { p_order_ids: [900000885], p_window_days: 30 });
     });
 
     it('без заказов в базу не ходим', async () => {
@@ -50,9 +50,22 @@ describe('похожие заказы', () => {
         expect(found[0]).toMatchObject({ statusName: 'Дубль заявки', manager: 'Ирина Гордеева', matchedText: 'тот же телефон' });
     });
 
+    it('два вида: повтор заявки клиента и дубль на тендер с совпавшими позициями (владелец 11.12.2026)', async () => {
+        rpc.mockResolvedValue({
+            error: null,
+            data: [
+                { order_id: 1, dup_number: '900863', dup_status: 'tender', dup_created_at: '2026-12-01T10:00:00Z', matched_by: ['items'], kind: 'tender', matched_items: 'Шкаф сушильный ШРС-П-205 — 16 шт.' },
+                { order_id: 1, dup_number: '900902', dup_status: 'tender', dup_created_at: '2026-12-02T10:00:00Z', matched_by: ['email'], kind: 'repeat', matched_items: null },
+            ],
+        });
+        const found = (await loadDuplicateCandidates([1])).get(1)!;
+        expect(found.find((c) => c.orderNumber === '900863')).toMatchObject({ kind: 'tender', matchedItems: 'Шкаф сушильный ШРС-П-205 — 16 шт.' });
+        expect(found.find((c) => c.orderNumber === '900902')).toMatchObject({ kind: 'repeat' });
+    });
+
     it('подписи совпадений — человеческим языком, без кодов', () => {
         expect(describeMatch(['client', 'inn', 'email', 'phone', 'items']))
-            .toBe('та же карточка клиента, тот же ИНН, та же почта, тот же телефон, тот же состав');
+            .toBe('та же карточка клиента, тот же ИНН, та же почта, тот же телефон, тот же товар и количество');
     });
 
     it('ошибка базы не прячется', async () => {
