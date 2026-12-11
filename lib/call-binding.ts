@@ -63,7 +63,7 @@ export async function bindCallToOrder(input: {
     // записи одного разговора сходятся.
     const callKey = String(input.callId).toUpperCase();
 
-    await supabase.from('call_order_matches').upsert(
+    const { error } = await supabase.from('call_order_matches').upsert(
         [{
             telphin_call_id: callKey,
             retailcrm_order_id: input.orderId,
@@ -75,6 +75,58 @@ export async function bindCallToOrder(input: {
         }],
         { onConflict: 'telphin_call_id,retailcrm_order_id' },
     );
+    // Раньше ошибка записи молча проглатывалась: менеджер видел «привязано»,
+    // а в базе ничего не было (жалоба 11.12.2026).
+    if (error) throw new Error(`Не удалось привязать звонок к заказу: ${error.message}`);
+}
+
+/**
+ * Заказ, указанный в окне звонка, пока разговор ещё идёт.
+ *
+ * Привязка (`call_order_matches`) ссылается на `raw_telphin_calls`, а там
+ * звонок появляется только после разговора. Поэтому выбор менеджера сначала
+ * ложится сюда, а в привязку его переносит разбор звонка — `bindCallStrict`.
+ */
+export async function chooseOrderForCall(input: { callId: string; orderId: number; by?: string | null }): Promise<void> {
+    const { error } = await supabase.from('call_order_choices').upsert([{
+        telphin_call_id: String(input.callId).toUpperCase(),
+        order_id: input.orderId,
+        chosen_by: input.by ?? null,
+        chosen_at: new Date().toISOString(),
+        applied_at: null,
+    }], { onConflict: 'telphin_call_id' });
+    if (error) throw new Error(`Не удалось сохранить заказ звонка: ${error.message}`);
+}
+
+/** Выбор менеджера, ещё не перенесённый в привязку. */
+export async function pendingOrderChoice(callId: string): Promise<{ orderId: number; by: string | null } | null> {
+    const { data } = await supabase
+        .from('call_order_choices')
+        .select('order_id, chosen_by')
+        .eq('telphin_call_id', String(callId).toUpperCase())
+        .is('applied_at', null)
+        .maybeSingle();
+    if (!data) return null;
+    return { orderId: Number((data as any).order_id), by: (data as any).chosen_by ?? null };
+}
+
+/** Звонок пришёл в базу — переносим выбор менеджера в привязку. */
+async function applyPendingChoice(callId: string): Promise<number | null> {
+    const choice = await pendingOrderChoice(callId);
+    if (!choice) return null;
+
+    await bindCallToOrder({
+        callId,
+        orderId: choice.orderId,
+        method: 'manual',
+        reason: 'Заказ указан менеджером во время разговора',
+        by: choice.by,
+    });
+    await supabase
+        .from('call_order_choices')
+        .update({ applied_at: new Date().toISOString() })
+        .eq('telphin_call_id', String(callId).toUpperCase());
+    return choice.orderId;
 }
 
 export type OrderChoice = {
@@ -182,6 +234,10 @@ export async function bindCallStrict(call: {
     from_number_normalized?: string | null;
     to_number_normalized?: string | null;
 }): Promise<number[]> {
+    // Заказ, названный менеджером во время разговора, — главнее автомата.
+    const chosen = await applyPendingChoice(call.telphin_call_id);
+    if (chosen) return [chosen];
+
     const existing = await existingBinding(call.telphin_call_id);
     if (existing) return [existing.orderId];
 

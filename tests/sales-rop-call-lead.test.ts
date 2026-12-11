@@ -22,6 +22,7 @@ vi.mock('@/lib/orders-by-phone', async () => {
 vi.mock('@/lib/call-binding', () => ({
     existingBinding: (...a: unknown[]) => existingBinding(...a),
     bindCallToOrder: (...a: unknown[]) => bindCallToOrder(...a),
+    pendingOrderChoice: async () => null,
 }));
 vi.mock('@/lib/retailcrm/leads', () => ({ createCallLead: (...a: unknown[]) => createCallLead(...a) }));
 vi.mock('@/lib/email/classify', () => ({ cutForAi: (t: string) => t }));

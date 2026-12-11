@@ -14,7 +14,14 @@ import { statusNamesByCode } from '@/lib/own-crm/status-code';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
-import { bindCallToOrder, clientPhoneOfCall, existingBinding, ordersByPhone } from '@/lib/call-binding';
+import {
+    bindCallToOrder,
+    chooseOrderForCall,
+    clientPhoneOfCall,
+    existingBinding,
+    ordersByPhone,
+    pendingOrderChoice,
+} from '@/lib/call-binding';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,13 +29,43 @@ const BodySchema = z.object({
     orderId: z.coerce.number().int().positive(),
 });
 
-async function loadCall(id: string) {
+type LoadedCall = {
+    telphin_call_id: string;
+    direction: string | null;
+    from_number: string | null;
+    to_number: string | null;
+    from_number_normalized?: string | null;
+    to_number_normalized?: string | null;
+    started_at: string | null;
+    /** Разговор ещё идёт: в `raw_telphin_calls` звонка пока нет. */
+    live: boolean;
+};
+
+/**
+ * Звонок по идентификатору Телфина.
+ *
+ * Окно звонка висит, пока идёт разговор, а в `raw_telphin_calls` звонок
+ * попадает только после него. Раньше искали только там — и во время разговора
+ * получали «Звонок не найден» (жалоба 11.12.2026). Теперь идущий звонок берём из
+ * `active_calls`.
+ */
+async function loadCall(id: string): Promise<LoadedCall | null> {
+    const key = decodeURIComponent(id);
     const { data } = await supabase
         .from('raw_telphin_calls')
         .select('telphin_call_id, direction, from_number, to_number, from_number_normalized, to_number_normalized, started_at')
-        .ilike('telphin_call_id', decodeURIComponent(id))
+        .ilike('telphin_call_id', key)
         .limit(1);
-    return ((data ?? []) as any[])[0] ?? null;
+    const done = ((data ?? []) as any[])[0];
+    if (done) return { ...done, live: false };
+
+    const { data: active } = await supabase
+        .from('active_calls')
+        .select('telphin_call_id, direction, from_number, to_number, started_at')
+        .eq('telphin_call_id', key.toUpperCase())
+        .maybeSingle();
+    if (!active) return null;
+    return { ...(active as any), live: true };
 }
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -41,7 +78,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
     const phone = clientPhoneOfCall(call);
     const [bound, candidates] = await Promise.all([
-        existingBinding(call.telphin_call_id),
+        call.live
+            ? pendingOrderChoice(call.telphin_call_id).then((c) => (c ? { orderId: c.orderId, method: 'manual' } : null))
+            : existingBinding(call.telphin_call_id),
         phone ? ordersByPhone(phone, 20) : Promise.resolve([]),
     ]);
 
@@ -92,13 +131,31 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         || session.user.email
         || session.user.role;
 
-    await bindCallToOrder({
-        callId: call.telphin_call_id,
-        orderId: Number((order as any).id),
-        method: 'manual',
-        reason: 'Заказ указан менеджером',
-        by: who,
-    });
+    const orderId = Number((order as any).id);
+    const orderNumber = (order as any).number ?? null;
 
-    return NextResponse.json({ ok: true, orderId: Number((order as any).id), orderNumber: (order as any).number });
+    try {
+        if (call.live) {
+            // Разговор идёт: привязку записать ещё некуда, кладём выбор — его
+            // перенесёт разбор звонка, когда звонок придёт в базу.
+            await chooseOrderForCall({ callId: call.telphin_call_id, orderId, by: who });
+            // Окно у всех, кто видит этот звонок, сразу показывает номер.
+            await supabase
+                .from('active_calls')
+                .update({ order_id: orderId, order_number: orderNumber, updated_at: new Date().toISOString() })
+                .eq('telphin_call_id', call.telphin_call_id);
+        } else {
+            await bindCallToOrder({
+                callId: call.telphin_call_id,
+                orderId,
+                method: 'manual',
+                reason: 'Заказ указан менеджером',
+                by: who,
+            });
+        }
+    } catch (e: any) {
+        return NextResponse.json({ error: e?.message || 'Не удалось привязать звонок' }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, orderId, orderNumber, pending: call.live });
 }

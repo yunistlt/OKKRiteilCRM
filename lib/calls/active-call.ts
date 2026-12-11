@@ -9,7 +9,7 @@
  * `raw_telphin_calls`.
  */
 import { supabase } from '@/utils/supabase';
-import { clientByPhone, existingBinding, ordersByPhone } from '@/lib/call-binding';
+import { clientByPhone, existingBinding, ordersByPhone, pendingOrderChoice } from '@/lib/call-binding';
 
 /**
  * Короткий номер добавочного: Телфин присылает «12037*120@corp.telphin.ru», а в
@@ -51,12 +51,15 @@ export async function callIsRinging(call: RingingCall): Promise<void> {
     const direction = call.direction ?? 'incoming';
     const clientPhone = direction === 'incoming' ? call.fromNumber : call.toNumber;
 
-    const [bound, who] = await Promise.all([
+    // Заказ, указанный менеджером в окне, переживает перевод звонка: Телфин
+    // шлёт новое событие, и без этого окно снова спрашивало бы заказ.
+    const [chosen, bound, who] = await Promise.all([
+        pendingOrderChoice(callId),
         existingBinding(callId),
         clientPhone ? clientByPhone(clientPhone) : Promise.resolve(null),
     ]);
 
-    let orderId: number | null = bound?.orderId ?? null;
+    let orderId: number | null = chosen?.orderId ?? bound?.orderId ?? null;
     let orderNumber: string | null = null;
     let managerId: number | null = null;
 
