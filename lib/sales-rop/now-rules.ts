@@ -187,12 +187,17 @@ export type QueueItem = {
  * недозвон засчитывается только после того, как заказ вернулся (прошло время
  * возврата). Иначе два набора подряд закрывали бы заказ, не дав клиенту шанса.
  */
-export function countNoAnswers(times: string[], s: NowSettings): { count: number; last: string | null } {
+export function countNoAnswers(times: string[], s: NowSettings, takes: string[] = []): { count: number; last: string | null } {
     const sorted = times.map((t) => new Date(t).getTime()).filter(Number.isFinite).sort((a, b) => a - b);
+    // Заказ снова выдан на экран (в том числе раньше времени — по кругу
+    // отложенных): звонок после этого — новая попытка, даже если с прошлой
+    // прошло меньше времени возврата.
+    const takeTimes = takes.map((t) => new Date(t).getTime()).filter(Number.isFinite);
     let count = 0;
     let last: number | null = null;
     for (const t of sorted) {
-        if (last === null || t - last >= s.noAnswerReturnMinutes * 60e3) {
+        const reissued = last !== null && takeTimes.some((k) => k > (last as number) && k <= t);
+        if (last === null || reissued || t - last >= s.noAnswerReturnMinutes * 60e3) {
             count += 1;
             last = t;
         }
@@ -201,16 +206,17 @@ export function countNoAnswers(times: string[], s: NowSettings): { count: number
 }
 
 /** Событие «Моего дня» в том виде, в каком его читают правила. */
-export type NowEventLite = { id: number; kind: string; payload?: { key?: unknown } | null };
+export type NowEventLite = { id: number; kind: string; payload?: { key?: unknown } | null; created_at?: string | null };
 
-/** Последний взятый заказ и нажато ли по нему «Дальше». */
-export function takenState(ev: NowEventLite[]): { takenKey: string | null; nextPressed: boolean } {
+/** Последний взятый заказ, когда он выдан и нажато ли по нему «Дальше». */
+export function takenState(ev: NowEventLite[]): { takenKey: string | null; takenAt: string | null; nextPressed: boolean } {
     const lastTake = [...ev].reverse().find((e) => e.kind === 'take');
     const takenKey = lastTake ? String(lastTake.payload?.key ?? '') : null;
+    const takenAt = lastTake?.created_at ? String(lastTake.created_at) : null;
     const nextPressed = Boolean(
         lastTake && ev.some((e) => e.kind === 'next' && String(e.payload?.key ?? '') === takenKey && e.id > lastTake.id),
     );
-    return { takenKey, nextPressed };
+    return { takenKey, takenAt, nextPressed };
 }
 
 /**
@@ -336,9 +342,26 @@ export function pickCurrent<T extends QueueItem>(ordered: T[], takenKey: string 
     }
     const first = ordered[0] ?? null;
     if (!first) return null;
-    // Всё, что осталось, ждёт своего времени (недозвон, перезвон): брать нечего.
-    if (waitingAfterNoAnswer(first, now, s) || waitingCallBack(first, now)) return null;
-    return first;
+    const waits = (x: T) => waitingAfterNoAnswer(x, now, s) || waitingCallBack(x, now);
+    if (!waits(first)) return first;
+    /**
+     * Всё, что осталось, ждёт своего времени (недозвон, перезвон). Простоя не
+     * держим: отложенные идут по кругу, с того, чьё время ближе (владелец
+     * 11.12.2026). Взятый из круга остаётся на экране, пока по нему не
+     * позвонили и не нажали «Дальше».
+     */
+    if (takenKey) {
+        const taken = ordered.find((x) => x.key === takenKey);
+        if (taken && waits(taken)) return taken;
+    }
+    return [...ordered].filter(waits).sort((a, b) => returnAt(a, s) - returnAt(b, s))[0] ?? null;
+}
+
+/** Когда отложенный заказ вернётся сам: позже из «недозвон + 2 часа» и «перезвонить в». */
+export function returnAt(item: Pick<QueueItem, 'lastNoAnswerAt' | 'callBackAt'>, s: NowSettings): number {
+    const noAnswer = item.lastNoAnswerAt ? new Date(item.lastNoAnswerAt).getTime() + s.noAnswerReturnMinutes * 60e3 : 0;
+    const callBack = item.callBackAt ? new Date(item.callBackAt).getTime() : 0;
+    return Math.max(noAnswer || 0, Number.isFinite(callBack) ? callBack : 0);
 }
 
 /** Причина, почему заказ стоит именно здесь, — человеческими словами. */

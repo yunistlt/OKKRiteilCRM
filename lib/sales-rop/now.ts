@@ -318,7 +318,7 @@ export async function loadNow(params: {
      * на следующий заказ без разговора. Заказ из утреннего плана при том же
      * переносе оставался. Теперь взятый заказ подтягиваем отдельно.
      */
-    const { takenKey, nextPressed } = takenState(ev);
+    const { takenKey, takenAt, nextPressed } = takenState(ev);
     const dayIds = new Set<number>([
         ...((tasks ?? []) as any[]).map((t) => Number(t.order_id)),
         ...datedRows.map((o) => Number(o.order_id)),
@@ -549,6 +549,7 @@ export async function loadNow(params: {
         const noAns = countNoAnswers(
             [...(unanswered.get(p.orderId) ?? []), ...evBy('no_answer', p.orderId).map((e) => String(e.created_at))],
             s,
+            evBy('take', p.orderId).map((e) => String(e.created_at)),
         );
         const cant = evBy('cant_now', p.orderId);
         // «Не могу сейчас» действует, пока после него с заказом ничего не случилось.
@@ -729,7 +730,12 @@ export async function loadNow(params: {
     const taken = takenKey ? cards.find((c) => c.key === takenKey) ?? null : null;
     let current: NowCard | null = null;
     if (planRead) {
-        if (taken && !nextPressed && (taken.done || waitingAfterNoAnswer(taken, now, s))) {
+        // Недозвон делает заказ готовым к «Дальше», только если звонили после
+        // того, как заказ выдан: взятый из круга отложенных раньше времени
+        // ждёт нового звонка, а не открывает «Дальше» сразу.
+        const freshNoAnswer = waitingAfterNoAnswer(taken ?? { noAnswers: 0, lastNoAnswerAt: null }, now, s)
+            && (!takenAt || new Date(String(taken?.lastNoAnswerAt ?? 0)).getTime() >= new Date(takenAt).getTime());
+        if (taken && !nextPressed && (taken.done || freshNoAnswer)) {
             current = {
                 ...taken,
                 ready: true,

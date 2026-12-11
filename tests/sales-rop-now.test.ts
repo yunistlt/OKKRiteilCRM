@@ -158,11 +158,23 @@ describe('текущий заказ не прыгает', () => {
         ], at('10:00'), S);
         expect(pickCurrent(q, 'mine', at('10:00'), S)?.key).toBe('next');
     });
-    it('остались только недозвоны — брать нечего', () => {
+    it('остались только отложенные — по кругу, с ближайшего по времени (владелец 11.12.2026)', () => {
         const q = orderQueue([
-            item({ key: 'na', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }),
+            item({ key: 'late', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }), // вернётся 11:50
+            item({ key: 'soon', callBackAt: at('10:30').toISOString() }), // перезвон в 10:30
+            item({ key: 'mid', noAnswers: 1, lastNoAnswerAt: at('09:00').toISOString() }), // вернётся 11:00
         ], at('10:00'), S);
-        expect(pickCurrent(q, null, at('10:00'), S)).toBeNull();
+        expect(pickCurrent(q, null, at('10:00'), S)?.key).toBe('soon');
+    });
+    it('взятый из круга остаётся на экране, пока не нажали «Дальше»', () => {
+        const q = orderQueue([
+            item({ key: 'a', noAnswers: 1, lastNoAnswerAt: at('09:00').toISOString() }),
+            item({ key: 'b', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }),
+        ], at('10:00'), S);
+        expect(pickCurrent(q, 'b', at('10:00'), S)?.key).toBe('b');
+    });
+    it('пусто — только когда в плане ничего не осталось', () => {
+        expect(pickCurrent([], null, at('10:00'), S)).toBeNull();
     });
 });
 
@@ -189,6 +201,11 @@ describe('недозвон по звонкам без ответа', () => {
     });
     it('второй — только после возврата заказа', () => {
         expect(countNoAnswers([at('10:00').toISOString(), at('12:05').toISOString()], S).count).toBe(2);
+    });
+    it('заказ выдан раньше времени (по кругу) — звонок после этого новая попытка', () => {
+        const r = countNoAnswers([at('10:00').toISOString(), at('10:31').toISOString()], S, [at('10:30').toISOString()]);
+        expect(r.count).toBe(2);
+        expect(countNoAnswers([at('10:00').toISOString(), at('10:01').toISOString()], S, [at('09:59').toISOString()]).count).toBe(1);
     });
 });
 
@@ -231,9 +248,9 @@ describe('перезвонить позже', () => {
         expect(pickCurrent(q, 'x', at('15:05'), S)?.key).toBe('x');
     });
 
-    it('остались только перезвоны на потом — брать нечего', () => {
+    it('остались только перезвоны на потом — берём ближайший, простоя нет', () => {
         const q = orderQueue([item({ key: 'cb', callBackAt: later('16:00') })], at('12:00'), S);
-        expect(pickCurrent(q, null, at('12:00'), S)).toBeNull();
+        expect(pickCurrent(q, null, at('12:00'), S)?.key).toBe('cb');
     });
 
     it('перезвон не закрывает заказ', () => {
@@ -253,7 +270,7 @@ describe('взятый заказ держится до «Дальше» — о�
     });
     it('после «Дальше» заказ отпускаем', () => {
         expect(heldOrderId([take(1, 900385), next(2, 900385)], new Set())).toBeNull();
-        expect(takenState([take(1, 900385), next(2, 900385)])).toEqual({ takenKey: 'order:900385', nextPressed: true });
+        expect(takenState([take(1, 900385), next(2, 900385)])).toMatchObject({ takenKey: 'order:900385', nextPressed: true });
     });
     it('«Дальше» по прошлому заказу не отпускает новый', () => {
         expect(heldOrderId([take(1, 1), next(2, 1), take(3, 2)], new Set())).toBe(2);
