@@ -8,6 +8,7 @@ import { resolveAvatarSrc } from '@/lib/profile/avatar';
 import { uploadFileToSignedStorageUrl } from '@/lib/supabase-browser';
 import { useAsyncAction } from '@/components/ui/useAsyncAction';
 import Spinner from '@/components/ui/Spinner';
+import { FormError } from '@/components/ui/FormError';
 
 export default function ProfilePage() {
     const router = useRouter();
@@ -261,11 +262,7 @@ export default function ProfilePage() {
             </div>
 
             {/* Feedback */}
-            {error && (
-                <div className="mb-4 p-4 bg-red-50 border border-red-100 rounded-2xl text-sm text-red-600 font-medium">
-                    {error}
-                </div>
-            )}
+            {error && <FormError>{error}</FormError>}
             {success && (
                 <div className="mb-4 p-4 bg-green-50 border border-green-100 rounded-2xl text-sm text-green-600 font-medium">
                     ✓ {success}

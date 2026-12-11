@@ -12,6 +12,7 @@ import { isReseller } from '@/lib/own-crm/okved';
 import { sameCompany } from '@/lib/own-crm/same-company';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import CompanyGroupPanel from '@/components/clients/CompanyGroupPanel';
+import { FormError } from '@/components/ui/FormError';
 
 type Requisites = {
     contragentType?: string | null;
@@ -559,10 +560,10 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                         )}
                     </div>
 
-                    {/* Сбой сохранения — сразу под кнопкой, а не в конце длинной
+                    {/* Сбой сохранения — окном посередине экрана (FormError), а не в конце длинной
                         формы: иначе человек не видит ответа и жмёт ещё раз. */}
                     {requisitesError && (
-                        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[11px] text-red-800">
+                        <FormError hideKey={requisitesError}>
                             <div>{requisitesError}</div>
                             {duplicate && (
                                 <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -579,7 +580,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                                     </a>
                                 </div>
                             )}
-                        </div>
+                        </FormError>
                     )}
 
                     {/* Заполнить реквизиты, а не переписывать их руками: по ИНН из
@@ -912,7 +913,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                             Задачи «напомнить о себе» по этому клиенту уходят ему. На премии прошлых
                             заказов смена не влияет: зарплата считается по менеджеру на момент продажи.
                         </div>
-                        {managerError && <div className="mt-1 text-[11px] text-red-600">{managerError}</div>}
+                        {managerError && <FormError>{managerError}</FormError>}
                     </div>
 
                     <div className="border-b border-gray-200 bg-gray-100 px-4 py-2 font-bold uppercase tracking-wide text-gray-700">

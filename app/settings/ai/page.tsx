@@ -4,6 +4,7 @@
 import { useState, useEffect } from 'react';
 
 import { DEFAULT_ROUTING_PROMPT } from '@/lib/prompts';
+import { FormError } from '@/components/ui/FormError';
 
 type PromptKey = 'order_analysis_main' | 'order_routing_main';
 
@@ -228,7 +229,7 @@ export default function AIPrimitivizationPage() {
                                 {saving ? 'Сохраняем...' : '💾 Сохранить'}
                             </button>
                         </div>
-                        {error && <div className="mt-2 text-red-500 text-sm">{error}</div>}
+                        {error && <FormError>{error}</FormError>}
                         {success && <div className="mt-2 text-green-500 text-sm">{success}</div>}
                     </div>
                 </div>

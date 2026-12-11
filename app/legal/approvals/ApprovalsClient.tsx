@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import GoldTable, { Dash, GoldSearch, type GoldColumn } from '@/components/ui/GoldTable';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
+import { FormError } from '@/components/ui/FormError';
 
 type Contract = {
     id: number;
@@ -198,7 +199,7 @@ export default function ApprovalsClient() {
                 </p>
             </div>
 
-            {error && <p className="mb-2 shrink-0 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
 
             <GoldTable
                 viewKey="legal.approvals.table"

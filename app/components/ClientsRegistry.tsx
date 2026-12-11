@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatIntRu, formatRub } from '@/lib/format';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
+import { FormError } from '@/components/ui/FormError';
 
 type ClientRow = {
     id: string;
@@ -131,7 +132,7 @@ export default function ClientsRegistry() {
                                 Реквизиты заполним в карточке: по ИНН из реестра или из карточки предприятия.
                             </p>
 
-                            {createError && <p className="bg-red-50 px-3 py-2 text-sm text-red-700">{createError}</p>}
+                            {createError && <FormError>{createError}</FormError>}
 
                             <div className="flex items-center gap-2 border-t border-gray-200 pt-3">
                                 <button
@@ -205,7 +206,7 @@ export default function ClientsRegistry() {
                 </form>
             </div>
 
-            {error && <div className="mb-3 border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+            {error && <FormError>{error}</FormError>}
 
             <div className="min-h-0 flex-1 overflow-auto bg-white">
                 <table className="min-w-full text-xs">

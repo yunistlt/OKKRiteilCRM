@@ -6,6 +6,7 @@ import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import DialWithOrder from '@/components/calls/DialWithOrder';
 import { useAuth } from '@/components/auth/AuthProvider';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
+import { FormError } from '@/components/ui/FormError';
 
 type Call = {
     id: number;
@@ -197,7 +198,7 @@ export default function CallsClient() {
                 />
             </div>
 
-            {error && <p className="mb-3 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
             {dialNote && <p className="mb-3 border-l-[3px] border-l-blue-600 bg-blue-50 px-3 py-2 text-sm text-blue-900">{dialNote}</p>}
             {loading && <p className="text-sm text-gray-500">Загружаю…</p>}
             {!loading && calls.length === 0 && <p className="bg-white px-4 py-6 text-sm text-gray-500">Звонков не найдено.</p>}

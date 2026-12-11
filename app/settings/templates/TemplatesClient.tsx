@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 type Kind = 'document' | 'email';
 
@@ -118,7 +119,7 @@ export default function TemplatesClient() {
                 ))}
             </div>
 
-            {error && <p className="mb-3 border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
 
             <button
                 onClick={() => setEditing(kind === 'document' ? { ...EMPTY_DOCUMENT } : { ...EMPTY_EMAIL })}

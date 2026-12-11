@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 const DEFAULTS = {
     enabled: true,
@@ -324,7 +325,7 @@ export default function WidgetSettingsPage() {
                     {saving ? 'Сохраняю...' : 'Сохранить настройки'}
                 </button>
                 {saved && <span className="text-sm text-emerald-600 font-medium">✓ Сохранено</span>}
-                {error && <span className="text-sm text-red-600">{error}</span>}
+                {error && <FormError>{error}</FormError>}
             </div>
 
             <p className="mt-3 text-xs text-gray-400">

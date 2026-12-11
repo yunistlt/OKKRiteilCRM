@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Phone, Loader } from 'lucide-react';
+import { FormError } from '@/components/ui/FormError';
 
 interface CallInitiatorProps {
   phoneNumber: string;
@@ -103,11 +104,7 @@ export default function CallInitiator({
         {status === 'success' ? 'Звонок инициирован!' : 'Позвонить'}
       </button>
 
-      {errorMessage && (
-        <div className="text-red-500 text-xs md:text-sm max-w-sm">
-          Ошибка: {errorMessage}
-        </div>
-      )}
+      {errorMessage && <FormError>{errorMessage}</FormError>}
     </div>
   );
 }

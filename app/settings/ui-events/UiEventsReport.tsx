@@ -13,6 +13,7 @@ import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
 import { formatIntRu } from '@/lib/format';
 import { UI_AUDIT_SCREENS } from '@/lib/ui-audit/screens';
 import type { UiReport } from '@/lib/ui-events/report';
+import { FormError } from '@/components/ui/FormError';
 
 type TabKey = 'screens' | 'rage' | 'dead' | 'abandons' | 'errors' | 'buttons' | 'people';
 
@@ -234,7 +235,7 @@ export default function UiEventsReport() {
                     <option value="">Все сотрудники</option>
                     {(report?.users || []).map((u) => <option key={u.userId} value={u.userId}>{u.name}</option>)}
                 </select>
-                {error && <span className="bg-red-50 px-2 py-1 text-red-700">{error}</span>}
+                {error && <FormError>{error}</FormError>}
             </div>
 
             <div className="mb-3 grid shrink-0 grid-cols-2 gap-px bg-gray-200 sm:grid-cols-4 xl:grid-cols-7">

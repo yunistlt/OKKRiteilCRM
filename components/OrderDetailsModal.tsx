@@ -39,6 +39,7 @@ import OrderStatusSwitcher from '@/components/orders/OrderStatusSwitcher';
 import ProductionFilesReminder from '@/components/orders/ProductionFilesReminder';
 import OwnOrderPayments from '@/components/own-crm/OwnOrderPayments';
 import { decodeEntities } from '@/lib/sales-rop/letter-render';
+import { FormError } from '@/components/ui/FormError';
 
 interface OrderDetailsModalProps {
     orderId: number;
@@ -402,7 +403,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
     const [dirty, setDirty] = useState(false);
     const [savingOrder, setSavingOrder] = useState(false);
     const [saveNote, setSaveNote] = useState<string | null>(null);
-    // Отказ сохранения показываем крупно и красным — серую строку не замечали (владелец 11.12.2026).
+    // Отказ сохранения — окном посередине экрана (FormError); серую строку внизу не замечали (владелец 11.12.2026).
     const [saveFailed, setSaveFailed] = useState(false);
     /** На какое письмо отвечаем: адрес, тема и цитата для формы ответа. */
     const [replySource, setReplySource] = useState<{ to: string | null; subject: string | null; quote: string | null } | null>(null);
@@ -3167,9 +3168,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                     </div>
                 </div>
 
-                {qualityError && (
-                    <div className="px-6 py-3 bg-red-50 text-red-600 text-sm border-b border-red-100">{qualityError}</div>
-                )}
+                {qualityError && <FormError>{qualityError}</FormError>}
 
                 {isInitialLoading ? (
                     <div className="flex items-center justify-center py-16 bg-slate-50">
@@ -3777,17 +3776,10 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                         >
                             Сохранить и выйти
                         </button>
-                        {saveNote && saveFailed && (
-                            <span
-                                role="alert"
-                                className="border-2 border-red-600 bg-red-50 px-3 py-1.5 text-sm font-bold leading-snug text-red-700"
-                            >
-                                ⚠ {saveNote}
-                            </span>
-                        )}
+                        {saveNote && saveFailed && <FormError>{saveNote}</FormError>}
                         {saveNote && !saveFailed && <span className="text-[11px] text-gray-600">{saveNote}</span>}
                         {dirty && !saveNote && <span className="text-[11px] text-amber-700">Есть несохранённые изменения</span>}
-                        {!saveFailed && <span className="text-[11px] text-gray-500">Enter тоже сохраняет; в комментарии — Ctrl + Enter</span>}
+                        <span className="text-[11px] text-gray-500">Enter тоже сохраняет; в комментарии — Ctrl + Enter</span>
                     </div>
                     <button onClick={onClose} className="border border-gray-300 px-3 py-1 text-xs text-gray-600 hover:bg-gray-50">Закрыть</button>
                 </footer>

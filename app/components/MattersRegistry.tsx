@@ -28,6 +28,7 @@ import MatterStageSelect from './MatterStageSelect';
 import ClearFiltersButton from '@/components/ui/ClearFiltersButton';
 import GoldTable, { Dash, GoldSearch, type GoldColumn } from '@/components/ui/GoldTable';
 import { formatIntRu } from '@/lib/format';
+import { FormError } from '@/components/ui/FormError';
 
 type Summary = {
   total: number;
@@ -325,7 +326,7 @@ export default function MattersRegistry() {
         </div>
       )}
 
-      {error && <div className="mb-2 shrink-0 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
 
       <GoldTable
         viewKey="legal.matters.table"

@@ -12,6 +12,7 @@ import { isArchiveName } from '@/lib/archive/names';
 import { ENFORCEMENT_STATUS_STYLES, formatDate, formatMoney, humanFieldValue } from './enforcement-shared';
 import EnforcementDocumentPreview from './EnforcementDocumentPreview';
 import type { Doc, EnforcementCase, Fact, PaymentLink, PaymentRow } from './enforcement-shared';
+import { FormError } from '@/components/ui/FormError';
 
 export default function EnforcementCaseCard({ caseId }: { caseId: number }) {
   const [data, setData] = useState<{
@@ -128,7 +129,7 @@ export default function EnforcementCaseCard({ caseId }: { caseId: number }) {
         </div>
       </div>
 
-      {error && <div className="m-3 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
       {data.case.parse_error && (
         <div className="m-3 bg-amber-50 p-2 text-xs text-amber-800">Замечания разбора: {data.case.parse_error}</div>
       )}
@@ -173,9 +174,7 @@ export default function EnforcementCaseCard({ caseId }: { caseId: number }) {
             )}
           </div>
 
-          {saveError && (
-            <div className="mb-1 border border-red-300 bg-red-50 px-2 py-1 text-xs text-red-700">{saveError}</div>
-          )}
+          {saveError && <FormError>{saveError}</FormError>}
 
           <table className="min-w-full text-xs">
             <tbody>
@@ -546,7 +545,7 @@ function UploadDocument({ caseId, onUploaded }: { caseId: number; onUploaded: ()
         className="w-full border border-dashed border-gray-300 p-2 text-xs"
       />
       {busy && <div className="mt-1 text-xs text-gray-500">Загружаем файл и ставим разбор в очередь…</div>}
-      {error && <div className="mt-1 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && <FormError>{error}</FormError>}
     </div>
   );
 }

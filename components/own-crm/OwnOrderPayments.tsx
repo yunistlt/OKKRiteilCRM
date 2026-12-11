@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { formatRub } from '@/lib/format';
+import { FormError } from '@/components/ui/FormError';
 
 type Payment = {
     id: number;
@@ -176,7 +177,7 @@ export default function OwnOrderPayments({ orderId }: { orderId: number }) {
                 </button>
             </div>
 
-            {error && <p className="mt-3 border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">{error}</p>}
+            {error && <FormError>{error}</FormError>}
         </div>
     );
 }

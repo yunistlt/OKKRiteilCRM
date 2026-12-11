@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import type { AppRole } from '@/lib/auth';
 import { ROLE_LABELS } from '@/lib/access-control';
 import { acceptInvitation } from '../actions';
+import { FormError } from '@/components/ui/FormError';
 
 type Props = {
     token: string;
@@ -68,7 +69,7 @@ export default function InviteAcceptClient({ token, role, firstName, lastName, n
                         />
                     </div>
 
-                    {error && <div className="rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-600">{error}</div>}
+                    {error && <FormError>{error}</FormError>}
 
                     <button
                         type="submit"

@@ -10,6 +10,7 @@ import { ActiveCall } from './ActiveCall';
 import { IncomingCallAlert } from './IncomingCallAlert';
 import { CallHistory } from './CallHistory';
 import PendingActions from '@/components/assistant/PendingActions';
+import { FormError } from '@/components/ui/FormError';
 
 interface ActiveCallState {
   callId: string;
@@ -218,11 +219,7 @@ export function PhonePanel() {
         <PendingActions />
 
 
-        {error && (
-          <p className="border-b border-amber-300 bg-amber-50 px-3 py-2 text-[11px] leading-snug text-amber-800">
-            {error}
-          </p>
-        )}
+        {error && <FormError>{error}</FormError>}
 
         {/* Заказ спрашиваем до гудка: после разговора привязку взять неоткуда
             (решение владельца 15.10.2026). */}

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getDefaultPathForRole } from '@/lib/rbac';
+import { FormError } from '@/components/ui/FormError';
 
 export default function LoginPage() {
     const [username, setUsername] = useState('');
@@ -92,11 +93,7 @@ export default function LoginPage() {
                         />
                     </div>
 
-                    {error && (
-                        <div className="bg-red-50 text-red-600 text-xs font-bold px-4 py-3 rounded-xl border border-red-100 text-center">
-                            {error}
-                        </div>
-                    )}
+                    {error && <FormError>{error}</FormError>}
 
                     <button
                         type="submit"

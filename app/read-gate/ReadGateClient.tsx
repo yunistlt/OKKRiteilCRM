@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import HelpArticle from '@/components/help/HelpArticle';
 import { Button } from '@/components/ui/button';
 import { DEFER_REASONS } from '@/lib/read-gate/constants';
+import { FormError } from '@/components/ui/FormError';
 
 /**
  * Документ перед началом работы: таймер, маркер «дочитал», подтверждение.
@@ -187,7 +188,7 @@ export default function ReadGateClient(props: Props) {
                     {left > 0 && <div>Кнопка станет активной через {left} сек.</div>}
                     {canConfirm && <div className="text-emerald-700">Можно приступать к работе.</div>}
                 </div>
-                {error && <div className="mb-2 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+                {error && <FormError>{error}</FormError>}
 
                 <div className="flex flex-wrap items-center gap-2">
                     <Button onClick={confirm} disabled={!canConfirm || busy}>

@@ -10,6 +10,7 @@ import {
   PAYMENT_SOURCE_LABELS,
   PAYMENT_STATUS_LABELS,
 } from '@/lib/payments/labels';
+import { FormError } from '@/components/ui/FormError';
 
 interface Candidate {
   orderId: number | null;
@@ -830,7 +831,7 @@ export default function PaymentsPage() {
           )}
         </div>
 
-        {error && <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</div>}
+        {error && <FormError>{error}</FormError>}
       </div>
 
       {/* Тело: единственный скролл-контейнер */}

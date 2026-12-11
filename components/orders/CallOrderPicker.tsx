@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 /**
  * Указать заказ входящего звонка.
@@ -160,7 +161,7 @@ export default function CallOrderPicker({
                 <p className="px-2 py-1.5 text-[11px] text-gray-500">Заказов по этому номеру не нашли.</p>
             )}
 
-            {error && <p className="px-2 pb-1.5 text-[11px] text-red-700">{error}</p>}
+            {error && <FormError>{error}</FormError>}
         </div>
     );
 }

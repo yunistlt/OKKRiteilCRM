@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { FormError } from '@/components/ui/FormError';
 
 /**
  * «Чтение разборов» — кто открыл, когда подтвердил, сколько читал.
@@ -61,7 +62,7 @@ export default function ReadGateReport() {
                 />
             </div>
 
-            {error && <div className="mb-3 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+            {error && <FormError>{error}</FormError>}
             {loading ? (
                 <div className="p-6 text-sm text-gray-500">Загружаю…</div>
             ) : rows.length === 0 ? (

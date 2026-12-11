@@ -3,6 +3,7 @@
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { FormError } from '@/components/ui/FormError';
 
 function ResetPasswordForm() {
     const router = useRouter();
@@ -102,11 +103,7 @@ function ResetPasswordForm() {
                 />
             </div>
 
-            {error && (
-                <div className="bg-red-50 text-red-600 text-xs font-bold px-4 py-3 rounded-xl border border-red-100 text-center">
-                    {error}
-                </div>
-            )}
+            {error && <FormError>{error}</FormError>}
 
             <button
                 type="submit"
