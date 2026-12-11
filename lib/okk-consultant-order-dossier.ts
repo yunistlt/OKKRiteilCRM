@@ -3,6 +3,9 @@ import { loadStatusDirectory } from '@/lib/own-crm/status-code';
 import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
 import { phoneKey } from '@/lib/call-binding';
 import { clientCardHref } from '@/lib/consultant-links';
+import { loadOrderMail } from '@/lib/own-crm/order-mail';
+import { loadOrderItems } from '@/lib/own-crm/orders';
+import { decodeEntities } from '@/lib/sales-rop/letter-render';
 
 // Досье по одному заказу: всё, что о нём известно.
 //
@@ -32,6 +35,19 @@ export type OrderDossier = {
     nextContactDate: string | null;
     /** Комментарий из карточки — там менеджер ведёт хронику переговоров. */
     managerComment: string;
+    /** Комментарий клиента: с чем пришёл, откуда, что просил. */
+    customerComment: string;
+    /** Состав заказа: что именно клиент берёт и по какой цене. */
+    items: DossierItem[];
+    /**
+     * Переписка по заказу — сами письма, а не отметки «письмо отправлено».
+     *
+     * Зачем (решение владельца 11.12.2026). Бот-РОП ставит задачу «клиент
+     * написал и ответа не получил», а Семён не видел самого письма: на «ответь
+     * клиенту по 53121» он не знал, что клиент написал «закуп в 2027», и мог
+     * подготовить только пустую отписку.
+     */
+    mail: DossierMail[];
     /** Вся история: статусы, комментарии, правки суммы, письма. */
     history: Array<{ date: string; kind: string; detail: string }>;
     /** Звонки по клиенту, а не только по этому заказу. */
@@ -47,6 +63,68 @@ export type OrderDossier = {
     phoneCalls: PhoneCall[];
     lastTouchAt: string | null;
 };
+
+export type DossierItem = {
+    name: string;
+    quantity: number;
+    /** Цена за единицу со скидкой. */
+    price: string;
+    /** Скидка на единицу — так её хранит заказ (см. lib/own-crm/documents.ts). */
+    discountPerUnit: string | null;
+    sum: string;
+};
+
+export type DossierMail = {
+    at: string;
+    direction: 'от клиента' | 'клиенту';
+    /** От кого или кому. */
+    party: string | null;
+    subject: string | null;
+    text: string | null;
+    attachments: string[];
+};
+
+/** Сколько писем отдаём и сколько текста в каждом: переписка, а не архив ящика. */
+const MAIL_LIMIT = 8;
+const MAIL_TEXT_LIMIT = 1500;
+
+const rub = (value: number): string => `${Math.round(value).toLocaleString('ru-RU')} ₽`;
+
+export async function dossierItems(orderId: number): Promise<DossierItem[]> {
+    const rows = (await loadOrderItems([orderId])).get(orderId) ?? [];
+    return rows.map((row) => {
+        const quantity = Number(row.quantity ?? 1) || 1;
+        const discount = Number(row.discountTotal ?? 0);
+        const price = Math.max(0, Number(row.initialPrice ?? 0) - discount);
+        return {
+            name: decodeEntities(String(row.offer?.name || 'Без названия')),
+            quantity,
+            price: rub(price),
+            discountPerUnit: discount > 0 ? rub(discount) : null,
+            sum: rub(price * quantity),
+        };
+    });
+}
+
+export async function dossierMail(orderNumber: string, orderId: number): Promise<DossierMail[]> {
+    const entries = await loadOrderMail({ orderNumber, orderId, limit: MAIL_LIMIT });
+    return entries
+        .sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
+        .slice(0, MAIL_LIMIT)
+        .map((entry) => {
+            const body = String(entry.body ?? '').replace(/\n{3,}/g, '\n\n').trim();
+            return {
+                at: entry.date ? moscowTime(entry.date) : '',
+                direction: entry.source === 'incoming' ? 'от клиента' : 'клиенту',
+                party: entry.party,
+                subject: entry.subject,
+                // Начало письма: новый текст ответа стоит сверху, ниже — цитата
+                // нашего же письма, её читать незачем.
+                text: body ? (body.length > MAIL_TEXT_LIMIT ? `${body.slice(0, MAIL_TEXT_LIMIT)}…` : body) : null,
+                attachments: entry.attachmentList.map((file) => file.name),
+            };
+        });
+}
 
 export type PhoneCall = {
     at: string;
@@ -114,7 +192,7 @@ export async function orderDossier(orderNumber: string): Promise<OrderDossier | 
     // в производстве. RetailCRM — архив, он не пополняется.
     const { data: o, error } = await supabase
         .from('orders')
-        .select('order_id, number, status, totalsumm, customer, customer_id, contact, createdAt, managerComment, raw_payload')
+        .select('order_id, number, status, totalsumm, customer, customer_id, contact, createdAt, managerComment, customerComment, raw_payload')
         .eq('number', orderNumber)
         .is('crm_deleted_at', null)
         .maybeSingle();
@@ -123,10 +201,12 @@ export async function orderDossier(orderNumber: string): Promise<OrderDossier | 
 
     const orderId = Number((o as any).order_id);
 
-    const [{ data: historyRows }, statusRows, { data: callRows }] = await Promise.all([
+    const [{ data: historyRows }, statusRows, { data: callRows }, items, mail] = await Promise.all([
         supabase.rpc('sales_order_full_history', { p_order_id: orderId }),
         loadStatusDirectory({ withInactive: true }),
         supabase.rpc('sales_client_calls_by_order', { p_order_id: orderId }),
+        dossierItems(orderId),
+        dossierMail(String((o as any).number), orderId),
     ]);
 
     const nameByCode = new Map(statusRows.map((row) => [row.code, row.name]));
@@ -158,6 +238,9 @@ export async function orderDossier(orderNumber: string): Promise<OrderDossier | 
         createdAt: String(order.createdAt ?? '').slice(0, 10),
         nextContactDate: order.raw_payload?.customFields?.data_kontakta ?? null,
         managerComment: String(order.managerComment ?? ''),
+        customerComment: String(order.customerComment ?? order.raw_payload?.customerComment ?? ''),
+        items,
+        mail,
         history,
         calls: ((callRows ?? []) as any[]).map((r) => ({
             date: String(r.started_at).slice(0, 10),
@@ -174,7 +257,8 @@ export const ORDER_DOSSIER_TOOL = {
     function: {
         name: 'order_dossier',
         description:
-            'Всё, что известно про заказ: комментарий менеджера с хроникой переговоров, ПОЛНАЯ история (смены статусов, правки суммы и состава, отправленные письма) и расшифровки звонков — по этому заказу и по другим заказам того же клиента. '
+            'Всё, что известно про заказ: состав (items — товары, количество, цена со скидкой, сумма), комментарий менеджера с хроникой переговоров, комментарий клиента, ПЕРЕПИСКА (mail — сами письма клиента и наши ответы, новые сверху, с текстом), ПОЛНАЯ история (смены статусов, правки суммы и состава) и расшифровки звонков — по этому заказу и по другим заказам того же клиента. '
+            + 'Перед тем как готовить письмо клиенту (draft_client_email), прочитай его последнее письмо в mail и отвечай по существу того, что он написал. '
             + 'phoneCalls — все звонки на телефон клиента из телефонии, включая НЕ привязанные к заказу (boundOrderNumber пусто): если звонок там есть, не говори «звонков нет», а скажи, что он был и не привязан к заказу. '
             + 'Вызывай ПЕРЕД любым советом по заказу и прочитай целиком: суть обычно лежит не в статусе, а в записи двухнедельной давности. '
             + 'Клиента в ответе пиши ссылкой на его карточку: [название](clientCardLink), адрес бери ровно из clientCardLink.',
@@ -193,7 +277,7 @@ export async function executeOrderDossierTool(args: any): Promise<any> {
         const d = await orderDossier(String(args?.order_number ?? '').trim());
         if (!d) return { available: false, reason: 'Заказа с таким номером нет' };
         return {
-            source: 'комментарий и статус — из RetailCRM на сейчас, история и звонки — из нашей базы',
+            source: 'всё из нашей базы ОКК на сейчас',
             ...d,
             amount: `${Math.round(d.amount).toLocaleString('ru-RU')} ₽`,
         };
