@@ -16,6 +16,7 @@ import { supabase } from '@/utils/supabase';
 import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
 import { formatRub } from '@/lib/format';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
+import { cardIdsForOrders, cardLabel, findClientCards } from '@/lib/okk-consultant-client-search';
 
 /** Сколько заказов отдаём: список для разговора, а не выгрузка. */
 const MAX_ORDERS = 15;
@@ -45,7 +46,7 @@ export const ASSISTANT_TOOLS = [
                 type: 'object',
                 properties: {
                     number: { type: 'string', description: 'Номер заказа целиком или его начало' },
-                    client: { type: 'string', description: 'Название клиента или его часть' },
+                    client: { type: 'string', description: 'Название клиента, его часть или ИНН — как сказал человек: кавычки, АО/ООО, порядок слов и опечатки не мешают, ищется похожее' },
                     status: { type: 'string', description: 'Название статуса по-русски, например «В просчёте»' },
                     created_from: { type: 'string', description: 'Создан не раньше этой даты, ГГГГ-ММ-ДД' },
                     created_to: { type: 'string', description: 'Создан не позже этой даты, ГГГГ-ММ-ДД' },
@@ -104,7 +105,28 @@ async function findOrders(args: any, ctx: AssistantToolContext): Promise<any> {
         .limit(MAX_ORDERS);
 
     if (args?.number) query = query.ilike('number', `${String(args.number).trim()}%`);
-    if (args?.client) query = query.ilike('customer->>nickName', `%${String(args.client).trim()}%`);
+    /**
+     * Клиента ищем по карточке, похожим названием, а заказы берём по её номеру.
+     * Было `ilike` по JSON заказа: таймаут на 38 000 строк и только точное
+     * написание (Андрей 11.12.2026, «АО " ИТЕКО Ресурс"»).
+     */
+    let clientMatch: { matched: string[]; similarOnly: boolean; otherVariants?: string[] } | undefined;
+    if (args?.client) {
+        const found = await findClientCards(String(args.client));
+        if (!found.ok) return { available: false, reason: found.reason };
+        if (found.cards.length === 0) {
+            return {
+                available: false,
+                reason: `Клиента, похожего на «${String(args.client).trim()}», нет ни среди карточек, ни по ИНН.`,
+            };
+        }
+        query = query.in('customer_id', cardIdsForOrders(found.cards));
+        clientMatch = {
+            matched: found.cards.map(cardLabel),
+            similarOnly: found.similarOnly,
+            otherVariants: found.otherVariants.length ? found.otherVariants.map(cardLabel) : undefined,
+        };
+    }
     if (args?.created_from) query = query.gte('createdAt', String(args.created_from));
     if (args?.created_to) query = query.lte('createdAt', `${String(args.created_to)}T23:59:59`);
 
@@ -164,6 +186,16 @@ async function findOrders(args: any, ctx: AssistantToolContext): Promise<any> {
     return {
         available: true,
         found: orders.length,
+        // Каких клиентов нашёл: если точного совпадения не было, Семён обязан
+        // сказать «нашёл похожего» и назвать, а не выдавать за точное.
+        client: clientMatch
+            ? {
+                ...clientMatch,
+                note: clientMatch.similarOnly
+                    ? 'Точного совпадения нет — взяты похожие названия. Назови их человеку.'
+                    : undefined,
+            }
+            : undefined,
         limited: orders.length === MAX_ORDERS ? `Показаны первые ${MAX_ORDERS}, уточните запрос` : undefined,
         orders,
     };

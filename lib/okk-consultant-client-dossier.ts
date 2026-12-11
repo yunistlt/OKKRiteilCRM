@@ -13,6 +13,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { formatRub } from '@/lib/format';
+import { findClientCards } from '@/lib/okk-consultant-client-search';
 
 /** Сколько карточек отдаём на нечёткий запрос: список для выбора, а не простыня. */
 const MAX_CARDS = 5;
@@ -59,27 +60,25 @@ function phoneList(raw: any): string[] {
         .slice(0, 3);
 }
 
-async function findCards(query: string): Promise<ClientRow[]> {
-    const text = query.trim();
-    if (!text) return [];
-    const fields = 'id, company_name, contact_name, inn, phones, email, manager_id, orders_count, merged_into';
-
-    // Номер карточки или ИНН — точное попадание, без перебора по названию.
-    const digits = text.replace(/\D/g, '');
-    if (digits && digits === text.replace(/\s/g, '')) {
-        const column = digits.length >= 10 ? 'inn' : 'id';
-        const { data } = await supabase.from('clients').select(fields).eq(column, digits).limit(MAX_CARDS);
-        if ((data ?? []).length > 0) return data as ClientRow[];
-    }
+/**
+ * Карточки ищем по похожести (см. okk-consultant-client-search): кавычки,
+ * АО/ООО, опечатка и порядок слов не мешают. Раньше был `ilike` целой
+ * строкой — «АО " ИТЕКО Ресурс"» не находил «АО «ИТЕКО Ресурс»».
+ */
+async function findCards(query: string): Promise<{ cards: ClientRow[]; similarOnly: boolean; error?: string }> {
+    const found = await findClientCards(query, MAX_CARDS);
+    if (!found.ok) return { cards: [], similarOnly: false, error: found.reason };
+    if (found.cards.length === 0) return { cards: [], similarOnly: false };
 
     const { data } = await supabase
         .from('clients')
-        .select(fields)
-        .or(`company_name.ilike.%${text}%,contact_name.ilike.%${text}%`)
-        .order('orders_count', { ascending: false, nullsFirst: false })
-        .limit(MAX_CARDS);
+        .select('id, company_name, contact_name, inn, phones, email, manager_id, orders_count, merged_into')
+        .in('id', found.cards.map((card) => card.id));
 
-    return (data ?? []) as ClientRow[];
+    // Порядок — как отдал поиск: лучшее совпадение первым.
+    const byId = new Map(((data ?? []) as ClientRow[]).map((row) => [Number(row.id), row]));
+    const cards = found.cards.map((card) => byId.get(card.id)).filter((row): row is ClientRow => Boolean(row));
+    return { cards, similarOnly: found.similarOnly };
 }
 
 async function cardDossier(card: ClientRow): Promise<any> {
@@ -186,7 +185,8 @@ export async function executeClientDossierTool(args: any): Promise<any> {
     const query = String(args?.query ?? '').trim();
     if (!query) return { available: false, reason: 'Не указано, какого клиента искать.' };
 
-    const cards = await findCards(query);
+    const { cards, similarOnly, error } = await findCards(query);
+    if (error) return { available: false, reason: error };
     if (cards.length === 0) {
         return { available: false, reason: `Карточка клиента по запросу «${query}» не найдена.` };
     }
@@ -195,6 +195,7 @@ export async function executeClientDossierTool(args: any): Promise<any> {
     return {
         available: true,
         found: dossiers.length,
+        note: similarOnly ? 'Точного совпадения нет — это похожие названия. Скажи человеку, кого нашёл.' : undefined,
         // Несколько карточек одного покупателя — обычное дело: об этом и нужно
         // сказать человеку, а не выбирать за него.
         clients: dossiers,
