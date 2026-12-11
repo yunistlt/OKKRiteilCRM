@@ -4,6 +4,8 @@ import {
     blockFor,
     clientClock,
     countNoAnswers,
+    heldOrderId,
+    takenState,
     pickOverdueTenders,
     isDone,
     orderQueue,
@@ -213,5 +215,27 @@ describe('перезвонить позже', () => {
 
     it('перезвон не закрывает заказ', () => {
         expect(isDone(item({ key: 'cb', parts: { action: true, note: true, step: false }, callBackAt: later('15:00') }), S)).toBe(false);
+    });
+});
+
+describe('взятый заказ держится до «Дальше» — одно правило для всех (11.12.2026)', () => {
+    const take = (id: number, orderId: number) => ({ id, kind: 'take', payload: { key: `order:${orderId}` } });
+    const next = (id: number, orderId: number) => ({ id, kind: 'next', payload: { key: `order:${orderId}` } });
+
+    it('дату перенесли — заказ выпал из дня, но остаётся взятым', () => {
+        expect(heldOrderId([take(1, 900385)], new Set([900709]))).toBe(900385);
+    });
+    it('заказ ещё в составе дня — подтягивать не нужно', () => {
+        expect(heldOrderId([take(1, 48884)], new Set([48884]))).toBeNull();
+    });
+    it('после «Дальше» заказ отпускаем', () => {
+        expect(heldOrderId([take(1, 900385), next(2, 900385)], new Set())).toBeNull();
+        expect(takenState([take(1, 900385), next(2, 900385)])).toEqual({ takenKey: 'order:900385', nextPressed: true });
+    });
+    it('«Дальше» по прошлому заказу не отпускает новый', () => {
+        expect(heldOrderId([take(1, 1), next(2, 1), take(3, 2)], new Set())).toBe(2);
+    });
+    it('ничего не взято — держать нечего', () => {
+        expect(heldOrderId([{ id: 1, kind: 'plan_read', payload: {} }], new Set())).toBeNull();
     });
 });

@@ -197,6 +197,36 @@ export function countNoAnswers(times: string[], s: NowSettings): { count: number
     return { count, last: last === null ? null : new Date(last).toISOString() };
 }
 
+/** Событие «Моего дня» в том виде, в каком его читают правила. */
+export type NowEventLite = { id: number; kind: string; payload?: { key?: unknown } | null };
+
+/** Последний взятый заказ и нажато ли по нему «Дальше». */
+export function takenState(ev: NowEventLite[]): { takenKey: string | null; nextPressed: boolean } {
+    const lastTake = [...ev].reverse().find((e) => e.kind === 'take');
+    const takenKey = lastTake ? String(lastTake.payload?.key ?? '') : null;
+    const nextPressed = Boolean(
+        lastTake && ev.some((e) => e.kind === 'next' && String(e.payload?.key ?? '') === takenKey && e.id > lastTake.id),
+    );
+    return { takenKey, nextPressed };
+}
+
+/**
+ * Взятый заказ, которого уже нет в составе дня, — его надо подтянуть отдельно.
+ *
+ * Одно правило для всех (владелец 11.12.2026): взятый заказ остаётся на
+ * экране, пока не отработан или не нажато «Дальше». Заказ из выборки «дата
+ * контакта сегодня» пропадал из неё, как только дату переносили вперёд, и
+ * карточка сама перескакивала на следующий заказ без разговора с клиентом.
+ */
+export function heldOrderId(ev: NowEventLite[], dayOrderIds: Set<number>): number | null {
+    const { takenKey, nextPressed } = takenState(ev);
+    if (!takenKey || nextPressed) return null;
+    const m = /^order:(\d+)$/.exec(takenKey);
+    if (!m) return null;
+    const id = Number(m[1]);
+    return dayOrderIds.has(id) ? null : id;
+}
+
 /** Отработан ли заказ. */
 export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers'>, s: NowSettings): boolean {
     if (item.kind === 'doc') return item.parts.action;

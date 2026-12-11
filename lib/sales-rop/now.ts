@@ -22,12 +22,14 @@ import {
     clientClock,
     countNoAnswers,
     formatClock,
+    heldOrderId,
     isDone,
     moscowMinutes,
     orderQueue,
     parseClock,
     pickOverdueTenders,
     pickCurrent,
+    takenState,
     waitingAfterNoAnswer,
     whyHere,
     type ClientClock,
@@ -274,6 +276,29 @@ export async function loadNow(params: {
         if (row) datedRows.push(row);
     }
 
+    /**
+     * Взятый заказ держится на экране, пока не отработан или не нажато
+     * «Дальше» — откуда бы он ни пришёл (владелец 11.12.2026: «одно правило»).
+     *
+     * Раньше заказ, попавший в день по дате контакта, пропадал из выборки, как
+     * только менеджер переносил дату вперёд, — и карточка сама перескакивала
+     * на следующий заказ без разговора. Заказ из утреннего плана при том же
+     * переносе оставался. Теперь взятый заказ подтягиваем отдельно.
+     */
+    const { takenKey, nextPressed } = takenState(ev);
+    const dayIds = new Set<number>([
+        ...((tasks ?? []) as any[]).map((t) => Number(t.order_id)),
+        ...datedRows.map((o) => Number(o.order_id)),
+        ...((taskedOrders ?? []) as any[]).map((o) => Number(o.order_id)),
+    ]);
+    const heldId = heldOrderId(ev, dayIds);
+    const { data: heldRows } = heldId
+        ? await supabase.from('orders').select(ORDER_COLUMNS).eq('order_id', heldId).is('crm_deleted_at', null).limit(1)
+        : { data: [] as any[] };
+    // Заказ ушёл в статус не для менеджера (отказ, производство) — это и есть
+    // шаг: держать его незачем.
+    const held = ((heldRows ?? []) as any[]).filter((o) => blockFor({ statusCode: o.status, map: blocks }) !== 'off');
+
     // Все заказы дня одной выборкой: живой статус, телефон, регион, дата контакта.
     const taskRows = ((tasks ?? []) as any[]);
     const taskOrderIds = taskRows.map((t) => Number(t.order_id)).filter(Boolean);
@@ -282,7 +307,7 @@ export async function loadNow(params: {
         : { data: [] as any[] };
 
     const orderById = new Map<number, OrderRow>();
-    for (const row of [...((taskOrders ?? []) as any[]), ...datedRows, ...((taskedOrders ?? []) as any[])]) {
+    for (const row of [...((taskOrders ?? []) as any[]), ...datedRows, ...((taskedOrders ?? []) as any[]), ...held]) {
         orderById.set(Number(row.order_id), row as OrderRow);
     }
     const allIds = Array.from(orderById.keys());
@@ -505,7 +530,7 @@ export async function loadNow(params: {
         });
     }
 
-    for (const o of [...datedRows, ...((taskedOrders ?? []) as any[])] as OrderRow[]) {
+    for (const o of [...datedRows, ...((taskedOrders ?? []) as any[]), ...held] as OrderRow[]) {
         const orderId = Number(o.order_id);
         if (seen.has(orderId)) continue;
         seen.add(orderId);
@@ -525,6 +550,7 @@ export async function loadNow(params: {
                 isDated ? 'Дата следующего контакта — сегодня' : null,
                 overdue ? `Дата следующего контакта прошла: ${contact.split('-').reverse().join('.')} — не связались` : null,
                 due.length ? `Задача на сегодня: ${due.join('; ')}` : null,
+                !isDated && !overdue && !due.length ? 'Заказ взят в работу — доведите до конца' : null,
             ].filter(Boolean).join('. '),
             fallbackStatusName: '',
         });
@@ -592,8 +618,6 @@ export async function loadNow(params: {
     }
     for (const c of ordered) c.why = whyHere(c, now, s);
 
-    const lastTake = [...ev].reverse().find((e) => e.kind === 'take');
-    const takenKey = lastTake ? String(lastTake.payload?.key ?? '') : null;
     const planRead = ev.some((e) => e.kind === 'plan_read');
 
     /**
@@ -602,9 +626,6 @@ export async function loadNow(params: {
      * получил недозвон, остаётся на экране, пока человек не нажал «Дальше».
      */
     const taken = takenKey ? cards.find((c) => c.key === takenKey) ?? null : null;
-    const nextPressed = Boolean(
-        lastTake && ev.some((e) => e.kind === 'next' && String(e.payload?.key ?? '') === takenKey && e.id > lastTake.id),
-    );
     let current: NowCard | null = null;
     if (planRead) {
         if (taken && !nextPressed && (taken.done || waitingAfterNoAnswer(taken, now, s))) {
