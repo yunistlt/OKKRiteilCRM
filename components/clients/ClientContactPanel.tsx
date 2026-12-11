@@ -32,6 +32,8 @@ const KIND_LABEL: Record<ContactLogEvent['kind'], string> = {
     note: 'Итог',
 };
 
+const VISIBLE = 3;
+
 const ruDate = (iso: string) => String(iso).slice(0, 10).split('-').reverse().join('.');
 const ruDateTime = (iso: string) =>
     new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -87,6 +89,14 @@ function CallButton({ phone, clientId, managerId, onDone }: {
     );
 }
 
+function MoreToggle({ open, hidden, onClick }: { open: boolean; hidden: number; onClick: () => void }) {
+    return (
+        <button type="button" onClick={onClick} className="px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 hover:underline">
+            {open ? 'свернуть' : `ещё ${hidden}`}
+        </button>
+    );
+}
+
 export default function ClientContactPanel({
     clientId,
     clientName,
@@ -106,6 +116,11 @@ export default function ClientContactPanel({
     const managerId = user?.retail_crm_manager_id ?? null;
 
     const [callNote, setCallNote] = useState<string | null>(null);
+    // Сверху три — самые живые (порядок задаёт карточка), остальные под «ещё N».
+    const [allPhones, setAllPhones] = useState(false);
+    const [allEmails, setAllEmails] = useState(false);
+    const shownPhones = allPhones ? phones : phones.slice(0, VISIBLE);
+    const shownEmails = allEmails ? emails : emails.slice(0, VISIBLE);
 
     // Письмо
     const [letterOpen, setLetterOpen] = useState(false);
@@ -198,9 +213,12 @@ export default function ClientContactPanel({
                     )}
                     {phones.length > 0 && (
                         <div className="flex max-h-[76px] flex-wrap gap-1 overflow-auto">
-                            {phones.map((p) => (
+                            {shownPhones.map((p) => (
                                 <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={(note) => { setCallNote(note); onChanged(); }} />
                             ))}
+                            {phones.length > VISIBLE && (
+                                <MoreToggle open={allPhones} hidden={phones.length - VISIBLE} onClick={() => setAllPhones(!allPhones)} />
+                            )}
                         </div>
                     )}
                     {!managerId && phones.length > 0 && (
@@ -219,7 +237,7 @@ export default function ClientContactPanel({
                             )}
                             {emails.length > 0 && (
                                 <div className="flex max-h-[76px] flex-wrap gap-1 overflow-auto">
-                                    {emails.map((e) => (
+                                    {shownEmails.map((e) => (
                                         <button
                                             key={`${e.value}-${e.label}`}
                                             type="button"
@@ -232,6 +250,9 @@ export default function ClientContactPanel({
                                             <span className="truncate text-[10px] opacity-60">{e.label}</span>
                                         </button>
                                     ))}
+                                    {emails.length > VISIBLE && (
+                                        <MoreToggle open={allEmails} hidden={emails.length - VISIBLE} onClick={() => setAllEmails(!allEmails)} />
+                                    )}
                                 </div>
                             )}
                             {emails.length === 0 && (

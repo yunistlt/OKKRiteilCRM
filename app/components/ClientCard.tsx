@@ -203,6 +203,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
     const [phonesSaving, setPhonesSaving] = useState(false);
     const [phonesNote, setPhonesNote] = useState<string | null>(null);
     const [contacts, setContacts] = useState<ContactRow[]>([]);
+    const [phoneLastTalk, setPhoneLastTalk] = useState<Record<string, string>>({});
     // Правка человека: открыт один контакт за раз.
     const [personEditId, setPersonEditId] = useState<number | null>(null);
     const [personDraft, setPersonDraft] = useState<PersonDraft | null>(null);
@@ -481,6 +482,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
             setPhone(payload.phone || null);
             setPhones(Array.isArray(payload.client?.phones) ? payload.client.phones.filter(Boolean) : []);
             setContacts(payload.contacts || []);
+            setPhoneLastTalk(payload.phoneLastTalk || {});
             setError(null);
         } catch (err: any) {
             setError(err.message);
@@ -507,7 +509,13 @@ export default function ClientCard({ clientId }: { clientId: string }) {
         phones.forEach((p) => add(p, 'Телефон компании'));
         contacts.forEach((c) => c.phones.forEach((p) => add(p, c.name || 'Контактное лицо')));
         if (!list.length) add(phone, 'Из последнего заказа');
-        return list;
+        // Живые номера первыми: по последнему разговору, без разговоров — в конце
+        // в прежнем порядке (Андрей 11.12.2026). Дату на экран не выводим.
+        const talk = (v: string) => phoneLastTalk[v.replace(/\D/g, '').slice(-10)] || '';
+        return list
+            .map((item, index) => ({ item, index, at: talk(item.value) }))
+            .sort((a, b) => (a.at === b.at ? a.index - b.index : a.at < b.at ? 1 : -1))
+            .map((row) => row.item);
     })();
     const contactEmails = (() => {
         const seen = new Set<string>();

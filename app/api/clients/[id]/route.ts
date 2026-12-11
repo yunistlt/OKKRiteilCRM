@@ -9,7 +9,7 @@ import { supabase } from '@/utils/supabase';
 import { loadStatusNames } from '@/lib/own-crm/status-code';
 import { relatedClients } from '@/lib/own-crm/clients';
 import { loadClientRequisites } from '@/lib/own-crm/client-requisites';
-import { clientCalls, clientEmails, clientPhone, clientContacts } from '@/lib/own-crm/client-activity';
+import { clientCalls, clientEmails, clientPhone, clientContacts, phonesLastTalk } from '@/lib/own-crm/client-activity';
 import { loadClientHistory, writeClientHistory } from '@/lib/own-crm/client-history';
 import { loadClientContactLog } from '@/lib/client-contact';
 
@@ -111,6 +111,13 @@ export async function GET(_request: Request, { params }: { params: { id: string 
         loadClientContactLog(Number(id)).catch(() => []),
     ]);
 
+    // Живость номеров: живые — первыми в «Связаться с клиентом».
+    const phoneLastTalk = await phonesLastTalk([
+        ...(Array.isArray((client as any).phones) ? (client as any).phones : []),
+        ...contacts.flatMap((c) => c.phones || []),
+        phone || '',
+    ]).catch(() => ({} as Record<string, string>));
+
     /**
      * Кто ведёт клиента. Раньше в карточке этого не было видно и поменять было
      * нельзя: задачи «напомнить о себе» уходили прежнему владельцу, хотя
@@ -142,6 +149,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
         emails,
         phone,
         contacts,
+        phoneLastTalk,
         orders: orders.map((o) => ({
             orderId: o.order_id,
             number: o.number,

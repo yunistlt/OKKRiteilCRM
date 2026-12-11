@@ -221,3 +221,41 @@ export async function clientPhone(customerId: string): Promise<string | null> {
     const row = (data || [])[0] as any;
     return row?.phone || row?.additionalPhone || null;
 }
+
+/**
+ * Когда по номеру последний раз был разговор — чтобы в карточке клиента живые
+ * номера стояли первыми, а мёртвые уходили под «ещё N» (Андрей 11.12.2026: у
+ * MegaCityShop 14 номеров, по шести ни одного звонка).
+ *
+ * Ключ ответа — последние 10 цифр номера. В Телфине номер лежит по-разному
+ * (`9131234567`, `79131234567`, `+79131234567`), поэтому ищем все написания —
+ * по индексам на from/to_number_normalized, одним запросом на открытие карточки.
+ */
+export async function phonesLastTalk(phones: string[]): Promise<Record<string, string>> {
+    const keys = Array.from(new Set(
+        phones.map((p) => String(p ?? '').replace(/\D/g, '').slice(-10)).filter((k) => k.length === 10),
+    )).slice(0, 40);
+    if (!keys.length) return {};
+
+    const variants = keys.flatMap((k) => [k, `7${k}`, `+7${k}`, `8${k}`]);
+    const list = variants.map((v) => `"${v}"`).join(',');
+
+    const { data, error } = await supabase
+        .from('raw_telphin_calls')
+        .select('started_at, from_number_normalized, to_number_normalized')
+        .or(`from_number_normalized.in.(${list}),to_number_normalized.in.(${list})`)
+        .gt('duration_sec', 0)
+        .order('started_at', { ascending: false })
+        .limit(500);
+    if (error) throw error;
+
+    const keySet = new Set(keys);
+    const last: Record<string, string> = {};
+    for (const row of (data || []) as any[]) {
+        for (const raw of [row.from_number_normalized, row.to_number_normalized]) {
+            const k = String(raw ?? '').replace(/\D/g, '').slice(-10);
+            if (keySet.has(k) && !last[k]) last[k] = row.started_at;
+        }
+    }
+    return last;
+}
