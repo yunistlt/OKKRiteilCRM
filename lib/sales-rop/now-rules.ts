@@ -425,3 +425,28 @@ export function callLaterGate(params: {
             : `Сначала наберите все номера клиента. Не набраны: ${left.join(', ')}`,
     };
 }
+
+/**
+ * Окно для «Перезвонить позже», минуты от полуночи по Москве (владелец
+ * 11.12.2026: звонок в нерабочее время назначить нельзя). Нерабочее — и наше
+ * (после конца рабочего дня отдела), и клиента (вне его рабочих часов по его
+ * часовому поясу; пояс не известен — ограничивает только наш день).
+ */
+export function callLaterWindow(shift: number | null, s: NowSettings): { from: number; to: number } {
+    const dayEnd = parseClock(s.dayEnd);
+    if (shift === null) return { from: 0, to: dayEnd };
+    return {
+        from: Math.max(0, s.clientFrom * 60 - shift * 60),
+        to: Math.min(dayEnd, s.clientTo * 60 - shift * 60),
+    };
+}
+
+/** Почему это время не годится — или null, если годится. Время — по Москве. */
+export function callLaterTimeError(atMsk: number, nowMsk: number, w: { from: number; to: number }): string | null {
+    if (atMsk <= nowMsk) return 'Это время уже прошло — выберите позже';
+    if (w.to <= Math.max(w.from, nowMsk)) return 'Сегодня рабочее время для звонка этому клиенту закончилось. Поставьте дату следующего контакта';
+    if (atMsk < w.from || atMsk >= w.to) {
+        return `Это нерабочее время. Звонить можно с ${formatClock(Math.max(w.from, nowMsk))} до ${formatClock(w.to)} по Москве`;
+    }
+    return null;
+}

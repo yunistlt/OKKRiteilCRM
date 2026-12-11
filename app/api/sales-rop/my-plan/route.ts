@@ -14,6 +14,9 @@ import { TASK_DONE_RULE } from '@/lib/sales-rop/touch-rules';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { compareByPriority, taskBlock } from '@/lib/sales-rop/rules';
+import { loadNow } from '@/lib/sales-rop/now';
+import { planFromNowDay } from '@/lib/sales-rop/now-plan';
+import { normalizeWorkMode } from '@/lib/sales-rop/work-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -84,6 +87,29 @@ export async function GET(request: Request) {
 
     const columns =
         'order_id, order_number, client, amount, reason_text, status_name, touched, touch_kind, manager_id, reason_code, weight, client_card_id';
+
+    // «Работа по Моему дню»: план — тот же, что у экрана, со всеми заказами дня
+    // (дата контакта, задачи в карточках, ИИ-РОП) и отложенными (владелец 11.12.2026).
+    if (ownManagerId && (!isChief || asManager)) {
+        const { data: m } = await supabase.from('managers').select('work_mode').eq('id', ownManagerId).maybeSingle();
+        if (normalizeWorkMode((m as any)?.work_mode) === 'my_day') {
+            const own = Number(session.user.retail_crm_manager_id ?? 0);
+            const day = await loadNow({ managerId: ownManagerId, preview: Boolean(asManager) && asManager !== own, peek: true });
+            const { data: message } = await supabase
+                .from('sales_rop_morning_message')
+                .select('text')
+                .eq('plan_date', day.date)
+                .eq('manager_id', ownManagerId)
+                .maybeSingle();
+            return NextResponse.json({
+                scope: 'own',
+                date: day.date,
+                ...planFromNowDay(day),
+                rule: day.rule,
+                letter: (message as any)?.text ?? null,
+            });
+        }
+    }
 
     // Менеджер со своим планом видит только его — чужие задачи ему не работа.
     if (ownManagerId && (!isChief || asManager)) {

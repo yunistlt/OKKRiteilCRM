@@ -11,6 +11,8 @@ import {
     doneChecklist,
     orderQueue,
     callLaterGate,
+    callLaterWindow,
+    callLaterTimeError,
     pickCurrent,
     type QueueItem,
 } from '@/lib/sales-rop/now-rules';
@@ -302,5 +304,25 @@ describe('«Перезвонить позже» — только после по
     it('был разговор — можно, даже если другие номера не набраны', () => {
         const g = callLaterGate({ phones: ['79292133766', '+7 343 272-68-28'], dialedKeys: keys(), talked: true });
         expect(g.allowed).toBe(true);
+    });
+});
+
+describe('«Перезвонить позже» — только в рабочее время', () => {
+    const m = (hhmm: string) => { const [h, mm] = hhmm.split(':').map(Number); return h * 60 + mm; };
+    it('пояс не известен — до конца нашего дня', () => {
+        const w = callLaterWindow(null, S);
+        expect(callLaterTimeError(m('17:30'), m('12:00'), w)).toBeNull();
+        expect(callLaterTimeError(m('19:00'), m('12:00'), w)).toContain('нерабочее время');
+    });
+    it('клиент на +4 к Москве: после 14:00 по Москве у него конец дня', () => {
+        const w = callLaterWindow(4, S);
+        expect(callLaterTimeError(m('13:30'), m('12:00'), w)).toBeNull();
+        expect(callLaterTimeError(m('15:00'), m('12:00'), w)).toContain('до 14:00');
+    });
+    it('прошедшее время — нельзя', () => {
+        expect(callLaterTimeError(m('11:00'), m('12:00'), callLaterWindow(null, S))).toContain('уже прошло');
+    });
+    it('у клиента день кончился — подсказка про дату следующего контакта', () => {
+        expect(callLaterTimeError(m('15:00'), m('14:30'), callLaterWindow(4, S))).toContain('дату следующего контакта');
     });
 });

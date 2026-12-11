@@ -21,6 +21,7 @@ import {
     NOW_DONE_RULE,
     blockFor,
     callLaterGate,
+    callLaterWindow,
     clientClock,
     countNoAnswers,
     formatClock,
@@ -65,7 +66,14 @@ export type NowCard = QueueItem & {
     /** Действия совершены — можно нажать «Дальше». */
     ready?: boolean;
     /** «Перезвонить позже»: можно ли нажать и какие номера уже набраны сегодня. */
-    callLater?: { allowed: boolean; phones: Array<{ number: string; dialed: boolean }>; hint: string | null };
+    callLater?: {
+        allowed: boolean;
+        phones: Array<{ number: string; dialed: boolean }>;
+        hint: string | null;
+        /** Когда можно назначить звонок, по Москве «ЧЧ:ММ»: наш рабочий день ∩ рабочие часы клиента. */
+        from: string;
+        to: string;
+    };
     /** Сверх плана дня: следующая порция просроченных тендеров. */
     extra?: boolean;
     readyText?: string | null;
@@ -556,7 +564,9 @@ export async function loadNow(params: {
             deferReason: lastCant ? String(lastCant.payload?.reason ?? '') : null,
             callBackAt,
             createdDate: p.o?.created_at ? String(p.o.created_at).slice(0, 10) : null,
-            callLater: callLaterGate({
+            callLater: (() => {
+                const w = callLaterWindow(clockFor(p.o).shift, s);
+                return { ...callLaterGate({
                 phones: p.o ? orderPhonesOf({
                     payloadPhone: p.o.payload_phone,
                     additionalPhone: p.o.additional_phone,
@@ -568,7 +578,8 @@ export async function loadNow(params: {
                 }) : [],
                 dialedKeys,
                 talked: parts.action,
-            }),
+            }), from: formatClock(w.from), to: formatClock(w.to) };
+            })(),
             clock: clockFor(p.o),
             orderId: p.orderId,
             orderNumber: p.orderNumber,

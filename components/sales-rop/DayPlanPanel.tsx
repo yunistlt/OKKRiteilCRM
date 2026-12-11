@@ -19,6 +19,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatRub } from '@/lib/format';
 import TaskTargetLink from '@/components/sales-rop/TaskTargetLink';
 import { useNowLock } from '@/lib/sales-rop/now-lock';
+import { useNowDay } from '@/lib/sales-rop/now-day-store';
+import { planFromNowDay } from '@/lib/sales-rop/now-plan';
 
 export type PlanTask = {
     /** Блок дня: деньги в работе или работа вдолгую. */
@@ -35,6 +37,10 @@ export type PlanTask = {
     doneBy: string | null;
     /** Чей заказ — показываем только в плане отдела. */
     managerName?: string;
+    /** «Мой день»: почему заказа сейчас нет на экране — «вернётся в 15:30». */
+    note?: string | null;
+    /** «Мой день»: этот заказ сейчас на экране. */
+    current?: boolean;
 };
 
 type Plan = {
@@ -64,7 +70,12 @@ export default function DayPlanPanel({
     collapsed?: boolean;
     onExpand?: () => void;
 }) {
-    const [plan, setPlan] = useState<Plan | null>(null);
+    const [fetched, setPlan] = useState<Plan | null>(null);
+    // Открыт экран «Мой день» — план тот же, что у него, и свежий, без своего запроса.
+    const nowDay = useNowDay();
+    const plan: Plan | null = nowDay
+        ? { scope: 'own', date: nowDay.date, ...planFromNowDay(nowDay), rule: nowDay.rule }
+        : fetched;
     // Экран «Что делать сейчас»: пока текущий заказ не отработан, в другие не перейти.
     const lockedTo = useNowLock();
     const [loading, setLoading] = useState(true);
@@ -239,6 +250,12 @@ export default function DayPlanPanel({
                                                 )}
                                                 {task.reason && (
                                                     <p className="mt-0.5 text-[11px] leading-snug text-gray-500">{task.reason}</p>
+                                                )}
+                                                {task.current && !task.done && (
+                                                    <p className="mt-0.5 text-[11px] font-semibold text-blue-700">Сейчас на экране</p>
+                                                )}
+                                                {!task.current && !task.done && task.note && (
+                                                    <p className="mt-0.5 text-[11px] font-semibold text-amber-800">{task.note}</p>
                                                 )}
                                                 {/* Перенос даты задачу не закрывает: менеджер её отложил,
                                                     а не сделал (закон владельца 28.10.2026). Показываем,
