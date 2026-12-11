@@ -6,7 +6,8 @@ import PendingActions from '@/components/assistant/PendingActions';
 import { getConsultantSectionByPath } from '@/lib/okk-consultant';
 import { useConsultantScreen } from '@/components/consultant/ConsultantScreenContext';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
-import { splitOrderRefs } from '@/lib/order-refs';
+import Link from 'next/link';
+import { clientCardHref, splitConsultantText } from '@/lib/consultant-links';
 
 const DESKTOP_WIDTH_STORAGE_KEY = 'okk_consultant_desktop_width';
 const DEFAULT_DESKTOP_WIDTH_RATIO = 0.15;
@@ -582,11 +583,22 @@ export default function OKKConsultantPanel({
     );
 }
 
-/** «№21244» в ответе Семёна — ссылка в карточку заказа (закон 02.10.2026). */
+/**
+ * Ссылки в ответе Семёна: «№21244» — в карточку заказа (закон 02.10.2026),
+ * «[ООО Ромашка](/clients/123)» — в карточку клиента (11.12.2026).
+ */
 function withOrderLinks(text: string) {
-    return splitOrderRefs(text).map((piece, i) =>
-        piece.order
-            ? <OrderNumberLink key={i} number={piece.order} className="font-semibold text-sky-300 hover:underline" />
-            : <span key={i}>{piece.text}</span>,
-    );
+    return splitConsultantText(text).map((piece, i) => {
+        if (piece.kind === 'order') {
+            return <OrderNumberLink key={i} number={piece.number} className="font-semibold text-sky-300 hover:underline" />;
+        }
+        if (piece.kind === 'client') {
+            return (
+                <Link key={i} href={clientCardHref(piece.clientId)} className="font-semibold text-sky-300 hover:underline" title="Открыть карточку клиента">
+                    {piece.label}
+                </Link>
+            );
+        }
+        return <span key={i}>{piece.text}</span>;
+    });
 }
