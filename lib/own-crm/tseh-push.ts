@@ -16,6 +16,7 @@
  * видно в Telegram, отправляет отдельный сторож с другой машины (ops/watchdog), а не это
  * приложение. Решение владельца 05.10.2026: в Vercel ничего не добавляем.
  */
+import { loadOrderContact } from './order-contact';
 import type { Sql } from 'postgres';
 import { productionItems } from './tseh-outbox';
 
@@ -57,8 +58,24 @@ type OutboxRow = {
  */
 const BATCH = 20;
 
+/**
+ * Почта, телефон и контактное лицо клиента — заявка №3387 (Берсудская, ЗМК; одобрено
+ * Андреем 11.12.2026): ЦехУспех дописывает их в «Список контактов» покупателя, ничего не
+ * затирая. В очереди их нет — берём тем же читателем, что письмо и звонок помощника.
+ * Не прочиталось — заказ уходит без контактов, а не застревает.
+ */
+async function contactFields(orderNumber: string) {
+    try {
+        const c = await loadOrderContact(orderNumber);
+        return { customerEmail: c?.email ?? null, customerPhone: c?.phone ?? null, customerContact: c?.contactName ?? null };
+    } catch {
+        return { customerEmail: null, customerPhone: null, customerContact: null };
+    }
+}
+
 /** Отправка одной строки очереди: тело запроса у отдачи и у досылки одно и то же. */
 async function sendOrder(url: string, key: string, row: OutboxRow): Promise<Response> {
+    const contact = await contactFields(row.order_number);
     return fetch(`${url.replace(/\/$/, '')}/api/external/okk/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Api-Key': key },
@@ -87,6 +104,7 @@ async function sendOrder(url: string, key: string, row: OutboxRow): Promise<Resp
             items: Array.isArray(row.items) ? row.items : [],
             totalSumm: row.total_summ === null ? null : Number(row.total_summ),
             managerComment: row.manager_comment,
+            ...contact,
         }),
         signal: AbortSignal.timeout(30_000),
     });

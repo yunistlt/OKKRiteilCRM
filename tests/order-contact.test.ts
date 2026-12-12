@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { orderContactFrom } from '@/lib/own-crm/order-contact';
+import { orderContactFrom, contactNameFrom } from '@/lib/own-crm/order-contact';
 import { plainLetters } from '@/lib/okk-consultant-assistant-tools';
 
 describe('контакты заказа — один читатель', () => {
@@ -32,5 +32,12 @@ describe('ё и е — одна буква при поиске статуса', 
 
     it('лишние пробелы не мешают', () => {
         expect(plainLetters('  Передано   в производство ')).toBe('передано в производство');
+    });
+
+    it('контактное лицо для ЦехУспеха (№3387): готовое имя или Ф.И.О. по частям', () => {
+        expect(contactNameFrom({ contact: { name: ' Иванов Иван ' } })).toBe('Иванов Иван');
+        expect(contactNameFrom({ contact: { lastName: 'Иванов', firstName: 'Иван', patronymic: 'Иванович' } })).toBe('Иванов Иван Иванович');
+        expect(contactNameFrom({ raw_payload: { contact: { firstName: 'Пётр' } } })).toBe('Пётр');
+        expect(contactNameFrom({})).toBeNull();
     });
 });

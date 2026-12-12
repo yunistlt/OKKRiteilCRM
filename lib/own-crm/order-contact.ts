@@ -46,6 +46,15 @@ export function orderContactFrom(order: any, card?: ClientCard): OrderContact {
     return { email, phone };
 }
 
+/** Ф.И.О. контактного лица заказа: готовое имя, иначе фамилия + имя + отчество. */
+export function contactNameFrom(order: any): string | null {
+    const c = order?.contact ?? order?.raw_payload?.contact;
+    const named = text(c?.name);
+    if (named) return named.trim();
+    const parts = [c?.lastName, c?.firstName, c?.patronymic].map(text).filter(Boolean) as string[];
+    return parts.length ? parts.join(' ').trim() : null;
+}
+
 /** Прочитать карточки клиентов пачкой — для списков заказов. */
 export async function loadClientCards(clientIds: Array<number | null | undefined>): Promise<Map<number, ClientCard>> {
     const ids = Array.from(new Set(clientIds.filter((id): id is number => Boolean(id))));
@@ -62,7 +71,7 @@ export async function loadClientCards(clientIds: Array<number | null | undefined
  * некому.
  */
 export async function loadOrderContact(orderNumber: string): Promise<
-    { number: string; customer: string | null } & OrderContact | null
+    { number: string; customer: string | null; contactName: string | null } & OrderContact | null
 > {
     const { data } = await supabase
         .from('orders')
@@ -87,6 +96,8 @@ export async function loadOrderContact(orderNumber: string): Promise<
     return {
         number: String(order.number),
         customer: order.customer?.nickName ?? order.raw_payload?.contragent?.legalName ?? null,
+        // Ф.И.О. контактного лица заказа — для «Списка контактов» покупателя в ЦехУспехе (№3387).
+        contactName: contactNameFrom(order),
         ...contact,
     };
 }
