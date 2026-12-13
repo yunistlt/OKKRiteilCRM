@@ -247,6 +247,7 @@ const SOURCE_NAMES: Record<string, string> = {
     'crm-manager': 'менеджер',
     'telphin-secretary': 'звонок',
     'call-ai': 'звонок (ИИ-РОП)',
+    'missed-phone-call': 'неотвеченный звонок',
 };
 
 /** Заказы, заведённые рядом со звонком, — кандидаты в «тот же запрос». */

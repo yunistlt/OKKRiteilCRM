@@ -177,6 +177,15 @@ export const NOTIFY_TYPES: NotifyTypeDef[] = [
     targetFixed: true,
   },
   {
+    code: 'sales.missed_call_dm',
+    name: 'Пропущенный звонок — перезвонить',
+    description: 'Сразу после неотвеченного входящего: кто звонил и что задача «перезвонить» встала первой в плане дня.',
+    group: 'sales',
+    bot: 'payments',
+    target: 'manager_dm',
+    targetFixed: true,
+  },
+  {
     code: 'sales.evening_review_group',
     name: 'Разбор дня — сводка по отделу',
     description: 'Вечером: что сделано отделом, разговоры, выполнение плана.',

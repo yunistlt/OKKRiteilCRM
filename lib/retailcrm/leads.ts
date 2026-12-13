@@ -382,6 +382,36 @@ ${params.summary?.trim() || 'не распознано — уточнить у �
     });
 }
 
+/** Код источника: человек позвонил, никто не взял трубку. Не `missed-call` — тот про заказ обратного звонка с сайта. */
+export const MISSED_PHONE_CALL_SOURCE = 'missed-phone-call';
+
+/**
+ * Заявка по неотвеченному звонку с нового номера (ТЗ владельца 13.12.2026):
+ * чтобы номер не потерялся и был виден в воронке. Разговора не было, поэтому
+ * о запросе ничего не известно — менеджер узнает, когда перезвонит.
+ */
+export async function createMissedCallLead(params: {
+    phone: string;
+    managerId: number | null;
+    callStartedAt: string;
+}): Promise<{ id: number; number: string; managerId: number }> {
+    const when = new Date(params.callStartedAt).toLocaleString('ru-RU', {
+        timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+    const comment = `📞 Заявка по неотвеченному звонку ${when} (МСК): человек позвонил, трубку никто не взял.
+
+📱 Телефон: ${params.phone}
+
+📝 Что хотел клиент — не известно: перезвонить и узнать. Задача «перезвонить» стоит первой в плане дня.`;
+
+    return createPhoneLead({
+        phone: params.phone,
+        comment,
+        source: MISSED_PHONE_CALL_SOURCE,
+        managerId: params.managerId,
+    });
+}
+
 /**
  * Заявка, которую завёл ИИ-РОП по расшифровке разговора: звонок с незнакомого
  * номера, менеджер поговорил, а заказ не завёл. Менеджер — тот, кто говорил.

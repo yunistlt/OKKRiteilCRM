@@ -3,6 +3,7 @@ import { fetchTelphin, getTelphinToken } from '@/lib/telphin';
 import { safeEnqueueCallTranscriptionJob, safeEnqueueSystemJob } from '@/lib/system-jobs';
 import { telphinCallToRaw } from '@/lib/sync/telphin-map';
 import { resolveTranscriptionStatus } from '@/lib/telphin-call-outcome';
+import { processCallsForMissed } from '@/lib/sales-rop/missed-calls';
 
 // Helper to format date for Telphin: YYYY-MM-DD HH:mm:ss
 function formatTelphinDate(date: Date) {
@@ -287,6 +288,18 @@ async function runTelphinCallHistorySync(options: TelphinSyncOptions): Promise<S
 
             // После того как все звонки сохранены в raw_telphin_calls, проверяем, нет ли среди них наших колбэков
             await processCallbackMatches(rawCalls.map((c: any) => c.telphin_call_id));
+
+            /**
+             * Неотвеченный входящий → задача «перезвонить» первой в плане дня, а
+             * разговор с номером закрывает её сам (ТЗ владельца 13.12.2026).
+             * Сбой здесь подкачку не роняет: звонки важнее, задачи догонят
+             * следующим проходом.
+             */
+            try {
+                await processCallsForMissed(rawCalls as any);
+            } catch (e: any) {
+                console.warn(`[TelphinSync:${options.source}] пропущенные звонки не разобраны:`, e?.message);
+            }
 
             return rawCalls.length;
         };

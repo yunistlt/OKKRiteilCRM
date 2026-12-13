@@ -33,6 +33,7 @@ import {
     signed,
 } from '@/lib/sales-rop/format';
 import { sendNotification } from '@/lib/notify/send';
+import { formatMissedStats, missedDayStats } from '@/lib/sales-rop/missed-calls';
 import type { NotifyContext } from '@/lib/notify/route';
 import type { OwnerRow, TaskAdviceLine } from '@/lib/sales-rop/format';
 import { editOrder } from '@/lib/own-crm/edit-order';
@@ -2331,7 +2332,10 @@ export async function runEvening(today: string, opts: { dryRun?: boolean } = {})
     }
     const { data: att } = await supabase.rpc('sales_rop_attention');
     const attention = ((att ?? []) as any[])[0] ?? {};
-    const ownerText = formatOwnerReport({
+    // Пропущенные звонки за день: сколько, с кем поговорили, кто в дозвоне
+    // (ТЗ владельца 13.12.2026). Сбой сводки отчёт не роняет.
+    const missedText = await missedDayStats(today).then(formatMissedStats).catch(() => '');
+    const ownerBody = formatOwnerReport({
         date: today,
         header: facts,
         rows: ownerRows,
@@ -2342,6 +2346,7 @@ export async function runEvening(today: string, opts: { dryRun?: boolean } = {})
         degraded,
         development: devReport,
     });
+    const ownerText = [ownerBody, missedText].filter(Boolean).join('\n\n');
 
     let sent = false;
     if (!opts.dryRun && settings.enabled) {

@@ -19,13 +19,18 @@
  * решения отсюда.
  */
 
-export type NowBlock = 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
+export type NowBlock = 'missed' | 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
 
 /** Блоки по порядку. «off» — не работа менеджера, в очередь не попадает. */
-/** Порядок блоков: новые — сразу после горячих (владелец 11.12.2026). */
-export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['hot', 'new', 'work', 'postponed', 'development', 'tender'];
+/**
+ * Порядок блоков: новые — сразу после горячих (владелец 11.12.2026).
+ * Пропущенный звонок — выше всего (владелец 13.12.2026: «самая приоритетная,
+ * самая горячая задача»).
+ */
+export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['missed', 'hot', 'new', 'work', 'postponed', 'development', 'tender'];
 
 export const BLOCK_TITLES: Record<NowBlock, string> = {
+    missed: 'Пропущенные звонки — перезвонить',
     hot: 'Горячие — ближе всего к деньгам',
     work: 'Заявки в работе',
     new: 'Новые заявки',
@@ -178,6 +183,19 @@ export type QueueItem = {
     callBackAt?: string | null;
     /** Дата создания заказа (ГГГГ-ММ-ДД): внутри блока свежие первыми. */
     createdDate?: string | null;
+    /**
+     * Задача «перезвонить» по пропущенному звонку (владелец 13.12.2026). Своя
+     * отработка: закрывается сама разговором с номером или исчерпанием попыток
+     * дозвона; ждёт следующей попытки через `callBackAt`.
+     */
+    missed?: {
+        state: 'open' | 'talked' | 'gave_up' | 'skipped';
+        /** Когда клиент звонил последний раз, ISO: несколько пропущенных — свежий первым. */
+        missedAt: string;
+        phone: string;
+        attempts: number;
+        lastAttemptAt: string | null;
+    };
 };
 
 /**
@@ -237,7 +255,8 @@ export function heldOrderId(ev: NowEventLite[], dayOrderIds: Set<number>): numbe
 }
 
 /** Отработан ли заказ. */
-export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers'>, s: NowSettings): boolean {
+export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers' | 'missed'>, s: NowSettings): boolean {
+    if (item.missed) return item.missed.state !== 'open';
     if (item.kind === 'doc') return item.parts.action;
     if (item.noAnswers >= s.noAnswerLimit) return true;
     return item.parts.action && item.parts.note && item.parts.step;
@@ -249,8 +268,11 @@ export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers'>, s:
  * (11.12.2026: менеджер «застряла», не зная, что не хватает комментария).
  */
 export function doneChecklist(
-    item: Pick<QueueItem, 'kind' | 'block' | 'parts'> & { byMail?: boolean },
+    item: Pick<QueueItem, 'kind' | 'block' | 'parts' | 'missed'> & { byMail?: boolean },
 ): Array<{ label: string; ok: boolean }> {
+    if (item.missed) {
+        return [{ label: `Перезвонить на ${item.missed.phone} — задача закроется сама после разговора`, ok: item.parts.action }];
+    }
     if (item.kind === 'doc') return [{ label: 'Документ отправлен клиенту', ok: item.parts.action }];
     const action = { label: item.byMail ? 'Письмо клиенту' : 'Разговор с клиентом', ok: item.parts.action };
     if (item.block === 'development') {
@@ -290,6 +312,8 @@ export function callBackDue(item: Pick<QueueItem, 'callBackAt'>, now: Date): boo
  * Очередь: в каком порядке брать заказы прямо сейчас.
  *
  * Ярусы сверху вниз:
+ *  −2 — пропущенный звонок: перезвонить следующим делом (владелец 13.12.2026),
+ *       в любое время и при любом поясе клиента — он сам только что звонил;
  *  −1 — пришло время перезвона, который менеджер назначил сам (обещан клиенту);
  *   0 — счёт на типовой товар (сразу, в любое время);
  *   1 — основная работа текущей части дня (до обеда звонки, после — документы);
@@ -302,6 +326,7 @@ export function callBackDue(item: Pick<QueueItem, 'callBackAt'>, now: Date): boo
 export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSettings): T[] {
     const afterLunch = moscowMinutes(now) >= parseClock(s.callsUntil);
     const tier = (x: T): number => {
+        if (x.missed) return waitingCallBack(x, now) ? 5 : -2;
         if (waitingAfterNoAnswer(x, now, s) || waitingCallBack(x, now)) return 5;
         if (callBackDue(x, now)) return -1;
         if (x.deferred) return 4;
@@ -317,6 +342,8 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
         .filter((x) => !isDone(x, s))
         .sort((a, b) =>
             tier(a) - tier(b)
+            // Несколько пропущенных — по времени звонка, свежий первым.
+            || String(b.missed?.missedAt ?? '').localeCompare(String(a.missed?.missedAt ?? ''))
             // Перезвоны — по назначенному времени: раньше обещали — раньше звоним.
             || String(a.callBackAt ?? '').localeCompare(String(b.callBackAt ?? ''))
             || blockRank(a) - blockRank(b)
@@ -366,6 +393,19 @@ export function returnAt(item: Pick<QueueItem, 'lastNoAnswerAt' | 'callBackAt'>,
 
 /** Причина, почему заказ стоит именно здесь, — человеческими словами. */
 export function whyHere(item: QueueItem, now: Date, s: NowSettings): string | null {
+    if (item.missed) {
+        if (waitingCallBack(item, now)) {
+            const at = new Date(item.callBackAt as string);
+            const day = (d: Date) => new Date(d.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
+            const when = day(at) === day(now)
+                ? formatClock(moscowMinutes(at))
+                : `${day(at).slice(8, 10)}.${day(at).slice(5, 7)} ${formatClock(moscowMinutes(at))}`;
+            return item.missed.attempts > 0
+                ? `Не дозвонились — следующая попытка в ${when} по Москве`
+                : `Звонил в нерабочее время — перезвонить в ${when} по Москве`;
+        }
+        return 'Пропущенный звонок — перезвонить следующим делом';
+    }
     if (waitingAfterNoAnswer(item, now, s)) {
         const back = new Date(new Date(item.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3);
         return `Недозвон — вернётся в ${formatClock(moscowMinutes(back))}`;
