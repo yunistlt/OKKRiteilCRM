@@ -16,6 +16,7 @@ import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, missedReason, moscowClock } from '@/lib/sales-rop/missed-calls-rules';
+import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
     BLOCK_TITLES,
     DEFAULT_NOW_SETTINGS,
@@ -190,7 +191,10 @@ export async function loadNow(params: {
     const from = new Date(`${date}T00:00:00+03:00`).toISOString();
     const to = new Date(`${date}T23:59:59+03:00`).toISOString();
     const { s, blocks } = await loadNowSettings();
-    if (!params.peek && !params.preview) await ensureCarryOver(params.managerId, date);
+    // В выходные и праздники план дня не формируется (владелец 13.12.2026).
+    if (!params.peek && !params.preview && isWorkingDay(date, await loadWorkCalendar())) {
+        await ensureCarryOver(params.managerId, date);
+    }
 
     /**
      * Состав дня (владелец 10.12.2026): три источника, больше ничего.
@@ -889,14 +893,24 @@ async function ensureCarryOver(managerId: number, date: string): Promise<void> {
         .limit(1);
     if ((mark ?? []).length) return;
 
-    const { data: last } = await supabase
-        .from('sales_rop_task')
-        .select('plan_date')
-        .eq('manager_id', managerId)
-        .lt('plan_date', date)
-        .order('plan_date', { ascending: false })
-        .limit(1);
-    const prev = (last ?? [])[0]?.plan_date ? String((last as any[])[0].plan_date).slice(0, 10) : null;
+    // Берём последний РАБОЧИЙ день с планом: планы, успевшие появиться в
+    // выходные до 13.12.2026, — копии пятницы, и перенос с них писал бы
+    // «Перенесено с 13.12» вместо настоящей даты.
+    const [{ data: last }, calendar] = await Promise.all([
+        supabase
+            .from('sales_rop_task')
+            .select('plan_date')
+            .eq('manager_id', managerId)
+            .lt('plan_date', date)
+            .gte('plan_date', new Date(new Date(`${date}T12:00:00Z`).getTime() - 30 * 86_400_000).toISOString().slice(0, 10))
+            .order('plan_date', { ascending: false })
+            .limit(200),
+        loadWorkCalendar(),
+    ]);
+    const prev =
+        ((last ?? []) as any[])
+            .map((r) => String(r.plan_date).slice(0, 10))
+            .find((d) => isWorkingDay(d, calendar)) ?? null;
 
     let carried = 0;
     if (prev) {
