@@ -29,16 +29,11 @@ export async function getRules() {
     return data;
 }
 
-/** Справочник ролей = группы пользователей RetailCRM (имена строго из CRM). */
+/** Справочник ролей для правил = роли ОКК (не группы RetailCRM). */
 export async function listRoleGroups() {
     await ensureAdminAccess();
-    const { listRetailcrmGroups } = await import('@/lib/salary/roles');
-    try {
-        return await listRetailcrmGroups();
-    } catch (e) {
-        console.error('Error fetching role groups:', e);
-        return [];
-    }
+    const { listOkkRoles } = await import('@/lib/access-control');
+    return listOkkRoles();
 }
 
 export async function getRuleStats() {

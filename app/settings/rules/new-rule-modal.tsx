@@ -370,7 +370,7 @@ export default function NewRuleModal({ initialPrompt, trigger, initialRule }: { 
                             <label className="block text-[10px] font-black uppercase tracking-widest text-gray-400 mb-2">Какие роли оценивает правило</label>
                             <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                                 {roleGroups.length === 0 && (
-                                    <p className="text-[10px] text-gray-400 italic">Роли (группы RetailCRM) не загружены.</p>
+                                    <p className="text-[10px] text-gray-400 italic">Роли ОКК не загружены.</p>
                                 )}
                                 {roleGroups.map((g) => {
                                     const checked = targetRoles.includes(g.code);

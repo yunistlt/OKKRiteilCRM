@@ -2,30 +2,27 @@
 
 import { supabase } from '@/utils/supabase';
 import { revalidatePath } from 'next/cache';
-import { resolveManagerRoles, setManagerRoleChoice } from '@/lib/salary/roles';
+import { listManagerSchemeOptions, resolveManagerRoles, setManagerRoleChoice } from '@/lib/salary/roles';
 import { returnManagerOrders, takeoverEveryone, takeoverEveryonePreview, takeoverManagerOrders, takeoverPreview } from '@/lib/own-crm/takeover';
 
-// ── Реестр ЗП: участие (пофамильно) + роль из групп RetailCRM ────────────────
+// ── Реестр ЗП: участие (пофамильно) + роль из нашего реестра схем ────────────
 
-/** Для каждого менеджера: участвует ли в ЗП + роль (кандидаты из групп, итог). */
+/** Для каждого менеджера: участвует ли в ЗП + роль из реестра; плюс список ролей на выбор. */
 export async function getSalaryRoster() {
     const asOf = new Date().toISOString().slice(0, 10);
-    const roles = await resolveManagerRoles(asOf);
-    const { data: parts } = await supabase.from('salary_participant').select('manager_id');
-    const partSet = new Set((parts || []).map((r: any) => Number(r.manager_id)));
-    const { data: schemes } = await supabase.from('salary_scheme').select('code,name');
-    const nameByCode = new Map((schemes || []).map((s: any) => [s.code, s.name]));
-    return roles.map((r) => ({
-        managerId: r.managerId,
-        inSalary: partSet.has(r.managerId),
-        candidates: r.candidates.map((c) => ({ code: c, name: (nameByCode.get(c) as string) || c })),
-        resolved: r.resolved,
-        resolvedName: r.resolved ? ((nameByCode.get(r.resolved) as string) || r.resolved) : null,
-        needsChoice: r.needsChoice,
-    }));
+    const [roles, options, parts] = await Promise.all([
+        resolveManagerRoles(asOf),
+        listManagerSchemeOptions(asOf),
+        supabase.from('salary_participant').select('manager_id'),
+    ]);
+    const partSet = new Set((parts.data || []).map((r: any) => Number(r.manager_id)));
+    return {
+        options,
+        rows: roles.map((r) => ({ managerId: r.managerId, inSalary: partSet.has(r.managerId), resolved: r.resolved })),
+    };
 }
 
-/** Сохраняет участников ЗП (полная замена) + выбор роли для конфликтных. */
+/** Сохраняет участников ЗП (полная замена) + изменённые роли (с сегодняшнего дня). */
 export async function saveSalaryRoster(participantIds: number[], choices: { managerId: number; schemeCode: string }[]) {
     try {
         const { error: delErr } = await supabase.from('salary_participant').delete().neq('manager_id', 0);

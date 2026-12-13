@@ -41,17 +41,25 @@ interface RuleExecutionContext {
 }
 
 /**
- * Карта managerId → коды групп RetailCRM (для ролевого таргетинга правил).
- * Роль менеджера = его группы в CRM (managers.raw_data.groups[].code).
+ * Карта managerId → роли ОКК (для ролевого таргетинга правил).
+ * Роль менеджера = роль учётки ОКК (users.role / profiles.role), привязанной к
+ * карточке менеджера через retail_crm_manager_id. Группы RetailCRM не
+ * используются — с RetailCRM отвязались (13.12.2026).
  */
-async function fetchManagerGroupCodes(ids: any[]): Promise<Map<number, string[]>> {
+async function fetchManagerOkkRoles(ids: any[]): Promise<Map<number, string[]>> {
     const map = new Map<number, string[]>();
-    const uniq = Array.from(new Set(ids.filter((x) => x != null).map((x) => Number(x))));
+    const uniq = Array.from(new Set(ids.filter((x) => x != null).map((x) => Number(x)).filter(Number.isFinite)));
     if (uniq.length === 0) return map;
-    const { data } = await supabase.from('managers').select('id, raw_data').in('id', uniq);
-    for (const m of (data as any[]) || []) {
-        const groups: any[] = Array.isArray(m.raw_data?.groups) ? m.raw_data.groups : [];
-        map.set(Number(m.id), groups.map((g) => String(g.code)));
+    const [users, profiles] = await Promise.all([
+        supabase.from('users').select('retail_crm_manager_id, role').in('retail_crm_manager_id', uniq),
+        supabase.from('profiles').select('retail_crm_manager_id, role').in('retail_crm_manager_id', uniq),
+    ]);
+    for (const row of [...((users.data as any[]) || []), ...((profiles.data as any[]) || [])]) {
+        const id = Number(row?.retail_crm_manager_id);
+        if (!Number.isFinite(id) || !row?.role) continue;
+        const list = map.get(id) || [];
+        if (!list.includes(String(row.role))) list.push(String(row.role));
+        map.set(id, list);
     }
     return map;
 }
@@ -636,15 +644,15 @@ async function executeBlockRule(rule: any, startDate: string, endDate: string, s
     }
 
     // Ролевой таргетинг: если у правила заданы target_roles — фиксируем нарушения
-    // только для менеджеров из выбранных групп RetailCRM. Пусто → правило для всех ролей.
+    // только для менеджеров с выбранными ролями ОКК. Пусто → правило для всех ролей.
     let finalViolations = violations;
     const targetRoles: string[] = Array.isArray(rule.target_roles) ? rule.target_roles.map(String) : [];
     if (targetRoles.length > 0 && violations.length > 0) {
-        const roleMap = await fetchManagerGroupCodes(violations.map((v) => v.manager_id));
+        const roleMap = await fetchManagerOkkRoles(violations.map((v) => v.manager_id));
         finalViolations = violations.filter((v) => {
             if (v.manager_id == null) return false; // без менеджера роль не подтвердить
-            const groups = roleMap.get(Number(v.manager_id)) || [];
-            return groups.some((g) => targetRoles.includes(g));
+            const roles = roleMap.get(Number(v.manager_id)) || [];
+            return roles.some((r) => targetRoles.includes(r));
         });
         if (trace) trace.push(`[RuleEngine] [${rule.code}] Ролевой фильтр (${targetRoles.join(', ')}): ${violations.length} → ${finalViolations.length}`);
     }
