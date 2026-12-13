@@ -108,6 +108,10 @@ export type NowSettings = {
     noAnswerLimit: number;
     /** Конец рабочего дня по Москве: после него новых порций просрочек не даём. */
     dayEnd: string;
+    /** Показывать блок «Развитие клиентов» (владелец 13.12.2026: пока выключен). */
+    developmentEnabled: boolean;
+    /** Сколько заказов всего в дне; сверх — отрезаются тендеры. */
+    dayMax: number;
 };
 
 export const DEFAULT_NOW_SETTINGS: NowSettings = {
@@ -117,7 +121,40 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
     noAnswerReturnMinutes: 120,
     noAnswerLimit: 3,
     dayEnd: '18:00',
+    developmentEnabled: false,
+    dayMax: 50,
 };
+
+/**
+ * Состав дня (владелец 13.12.2026): «Развитие клиентов» убираем, пока
+ * менеджер учится работать по дню; всего в дне не больше dayMax — сверх
+ * отрезаем тендеры. Остаются тендеры на сегодня, затем самые давно
+ * просроченные; отработанные и взятый в работу не трогаем — они уже в счёте.
+ * Отработанный тендер (дата сдвинута) уходит, завтра встаёт следующий.
+ */
+export function fitDay<T extends { key: string; block: NowBlock; done: boolean; contactDate: string | null }>(
+    cards: T[],
+    s: Pick<NowSettings, 'developmentEnabled' | 'dayMax'>,
+    date: string,
+    keepKey: string | null = null,
+): T[] {
+    const shown = s.developmentEnabled ? cards : cards.filter((c) => c.block !== 'development');
+    if (!(s.dayMax > 0) || shown.length <= s.dayMax) return shown;
+    const pinned = (c: T) => c.block !== 'tender' || c.done || c.key === keepKey;
+    const room = Math.max(0, s.dayMax - shown.filter(pinned).length);
+    const keep = new Set(
+        shown
+            .filter((c) => !pinned(c))
+            .sort((a, b) => {
+                const at = a.contactDate === date ? 0 : 1;
+                const bt = b.contactDate === date ? 0 : 1;
+                return at - bt || String(a.contactDate ?? '').localeCompare(String(b.contactDate ?? ''));
+            })
+            .slice(0, room)
+            .map((c) => c.key),
+    );
+    return shown.filter((c) => pinned(c) || keep.has(c.key));
+}
 
 /** Минуты от полуночи по московским часам. */
 export function moscowMinutes(now: Date): number {

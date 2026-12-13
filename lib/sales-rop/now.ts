@@ -23,6 +23,7 @@ import {
     DEFAULT_NOW_SETTINGS,
     DEFAULT_STATUS_BLOCKS,
     blocksForWorking,
+    fitDay,
     NOW_DONE_RULE,
     blockFor,
     callLaterGate,
@@ -140,6 +141,10 @@ async function loadNowSettings(): Promise<{ s: NowSettings; blocks: Record<strin
             noAnswerReturnMinutes: num('now_no_answer_return_minutes', DEFAULT_NOW_SETTINGS.noAnswerReturnMinutes),
             noAnswerLimit: num('now_no_answer_limit', DEFAULT_NOW_SETTINGS.noAnswerLimit),
             dayEnd: map.get('now_day_end') || DEFAULT_NOW_SETTINGS.dayEnd,
+            developmentEnabled: map.has('now_development_enabled')
+                ? map.get('now_development_enabled') === 'true'
+                : DEFAULT_NOW_SETTINGS.developmentEnabled,
+            dayMax: num('now_day_max', DEFAULT_NOW_SETTINGS.dayMax),
         },
     };
 }
@@ -760,7 +765,8 @@ export async function loadNow(params: {
         cards.push(card);
     }
 
-    const ordered = orderQueue(cards, now, s);
+    const dayCards = fitDay(cards, s, date, takenKey);
+    const ordered = orderQueue(dayCards, now, s);
 
     for (const c of ordered) c.why = whyHere(c, now, s);
 
@@ -771,7 +777,7 @@ export async function loadNow(params: {
      * владельца 10.12.2026). Поэтому взятый заказ, который уже отработан или
      * получил недозвон, остаётся на экране, пока человек не нажал «Дальше».
      */
-    const taken = takenKey ? cards.find((c) => c.key === takenKey) ?? null : null;
+    const taken = takenKey ? dayCards.find((c) => c.key === takenKey) ?? null : null;
     let current: NowCard | null = null;
     if (planRead) {
         // Недозвон делает заказ готовым к «Дальше», только если звонили после
@@ -823,7 +829,7 @@ export async function loadNow(params: {
         planRead,
         current,
         queue: ordered,
-        done: cards.filter((c) => c.done),
+        done: dayCards.filter((c) => c.done),
         excluded,
         rule: NOW_DONE_RULE,
         stubs: [
