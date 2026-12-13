@@ -1,0 +1,15 @@
+[Unit]
+Description=OKK voice bot (AudioSocket)
+After=network.target asterisk.service
+
+[Service]
+WorkingDirectory=/root/voicebot
+Environment=BOT_THREADS=2
+Environment=BOT_PORT=9092
+ExecStart=/root/voicebot/venv/bin/python /root/voicebot/bot.py
+Nice=-5
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
