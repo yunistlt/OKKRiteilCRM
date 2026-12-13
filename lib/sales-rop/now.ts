@@ -311,13 +311,13 @@ export async function loadNow(params: {
      * день, пока с человеком не поговорили; закрытые сегодня — в сделанном.
      * Сверх нормы дня: план ИИ-РОПа они не трогают.
      */
-    const missedTasks: MissedTask[] = await loadMissedForManager({
+    const { tasks: missedTasks, awaitingOrderIds }: { tasks: MissedTask[]; awaitingOrderIds: number[] } = await loadMissedForManager({
         managerId: params.managerId,
         dayFrom: from,
         dayTo: to,
         refresh: !params.peek,
         now,
-    }).catch(() => []);
+    }).catch(() => ({ tasks: [], awaitingOrderIds: [] }));
     const lookupIds = Array.from(new Set([...taskOrderIds, ...missedTasks.map((m) => Number(m.orderId)).filter(Boolean)]));
     const { data: taskOrders } = lookupIds.length
         ? await supabase.from('orders').select(ORDER_COLUMNS).in('order_id', lookupIds)
@@ -496,6 +496,9 @@ export async function loadNow(params: {
     // встаёт ещё и в «Новые» (дата контакта у неё — сегодня). Поговорили —
     // задача закрыта, и заказ возвращается в свой блок обычным порядком.
     for (const m of missedTasks) if (m.state === 'open' && m.orderId) seen.add(Number(m.orderId));
+    // Заказ ждёт звонка Василисы — менеджеру его пока нет совсем (владелец
+    // 13.12.2026: «новые номера — менеджеру только после Василисы»).
+    for (const id of awaitingOrderIds) seen.add(id);
 
     const callCard = (p: {
         orderId: number;

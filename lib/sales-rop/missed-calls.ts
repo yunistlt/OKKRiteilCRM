@@ -704,18 +704,24 @@ export async function loadMissedForManager(params: {
     dayTo: string;
     refresh: boolean;
     now?: Date;
-}): Promise<MissedTask[]> {
+}): Promise<{ tasks: MissedTask[]; awaitingOrderIds: number[] }> {
     const settings = await loadMissedSettings();
-    if (!settings.enabled) return [];
+    if (!settings.enabled) return { tasks: [], awaitingOrderIds: [] };
     const stored = await loadStoredTasks({ managerId: params.managerId });
     const relevant = stored.filter((t) => t.state === 'open' || (t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
     const now = params.now ?? new Date();
     const { tasks } = await evaluateStored(relevant, settings, now, params.refresh);
     // Пока задачу может взять Василиса, менеджер её не видит.
+    // Заказы этих задач менеджеру тоже не показываем: заявка по новому номеру
+    // иначе встала бы в «Новые» по дате контакта раньше звонка Василисы.
     const botOpts = { enabled: settings.bot.enabled };
-    return tasks
-        .filter((t) => !awaitingBot(t, now, botOpts))
-        .filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
+    const awaiting = tasks.filter((t) => awaitingBot(t, now, botOpts));
+    return {
+        tasks: tasks
+            .filter((t) => !awaiting.includes(t))
+            .filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo)),
+        awaitingOrderIds: awaiting.map((t) => Number(t.orderId)).filter(Boolean),
+    };
 }
 
 export type MissedDayStats = {
