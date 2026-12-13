@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
-import { clientDevForeignOrder } from '@/lib/own-crm/client-dev-guard';
+import { clientDevForeignOrder, clientDevNoMail } from '@/lib/own-crm/client-dev-guard';
 import { supabase } from '@/utils/supabase';
 import { loadOrderThreads } from '@/lib/order-mail/load';
 import { stateLabel, visibleBody } from '@/lib/order-mail/thread';
@@ -116,6 +116,7 @@ const ActionSchema = z.discriminatedUnion('action', [
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
+    { const deny = clientDevNoMail(session); if (deny) return deny; }
     { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
 
     const { id } = await params;

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
+import { clientDevNoMail } from '@/lib/own-crm/client-dev-guard';
 import { hasAnyRole } from '@/lib/rbac';
 import { actorName, ClientLetterProblem, sendClientLetter } from '@/lib/client-contact';
 import { splitAddresses } from '@/lib/order-mail/recipients';
@@ -37,6 +38,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     if (!hasAnyRole(session, ['admin', 'okk', 'rop', 'manager', 'client_dev'])) {
         return NextResponse.json({ error: 'Писать клиенту может отдел продаж' }, { status: 403 });
     }
+    { const deny = clientDevNoMail(session); if (deny) return deny; }
 
     const clientId = Number(params.id);
     if (!Number.isFinite(clientId)) return NextResponse.json({ error: 'Клиент не найден' }, { status: 404 });

@@ -39,9 +39,6 @@ const fieldFilled = (selector: string, min: number) => {
         return value.length >= min && Date.now() - since >= 1500;
     };
 };
-/** В составе заказа появилась позиция (у позиции есть поля количества и цены). */
-const orderHasItem = () => typeof document !== 'undefined'
-    && document.querySelectorAll('[data-train="order-new-items"] tbody input').length > 0;
 
 /** Менеджер по развитию клиентов (роль client_dev). */
 const CLIENT_DEV: TrainCourse = {
@@ -81,7 +78,7 @@ const CLIENT_DEV: TrainCourse = {
                     target: menu('/clients'),
                     await: 'click',
                     text: 'Список всех клиентов компании. Отсюда открывается карточка любого клиента: '
-                        + 'что покупал, звонки, письма, контакты.',
+                        + 'что покупал, звонки, контакты.',
                     task: 'Нажмите «Клиенты» в меню.',
                 },
                 {
@@ -183,7 +180,7 @@ const CLIENT_DEV: TrainCourse = {
         {
             id: 'client-card',
             title: 'Урок 3. Карточка клиента',
-            about: 'Что покупал, звонок, письмо, итог разговора',
+            about: 'Что покупал, звонок, итог разговора',
             mins: 6,
             steps: [
                 {
@@ -232,14 +229,6 @@ const CLIENT_DEV: TrainCourse = {
                     text: 'Нажмите номер — звонок пойдёт через телефон ОКК, и разговор запишется в карточку.',
                 },
                 {
-                    title: 'Написать письмо',
-                    pathMatch: CLIENT_CARD,
-                    path: '/clients',
-                    target: '[data-train="client-letter"]',
-                    lock: true,
-                    text: 'Письмо клиенту — отсюда же. Оно сохранится в карточке и засчитается в «Моём дне».',
-                },
-                {
                     title: 'Итог разговора',
                     pathMatch: CLIENT_CARD,
                     path: '/clients',
@@ -271,7 +260,7 @@ const CLIENT_DEV: TrainCourse = {
         {
             id: 'handoff',
             title: 'Урок 4. Нашли потребность — передайте заявку',
-            about: 'Новый заказ, потребность, товар, «Передать в работу»',
+            about: 'Новый заказ, потребность, «Передать в работу»',
             mins: 5,
             steps: [
                 {
@@ -306,23 +295,9 @@ const CLIENT_DEV: TrainCourse = {
                     path: '/orders/new',
                     target: '[data-train="order-new-need"]',
                     waitFor: fieldFilled('[data-train="order-new-need"] textarea', 5),
-                    text: 'Сюда — потребность своими словами: что именно и сколько. Этот текст увидит менеджер ОП.',
-                    task: 'Напишите для примера: «шкаф для баллонов, 2 шт».',
-                },
-                {
-                    title: 'Товар',
-                    path: '/orders/new',
-                    target: '[data-train="order-new-items"]',
-                    waitFor: orderHasItem,
-                    text: 'Состав заказа: найдите товар по каталогу сайта или добавьте позицию руками.',
-                    task: 'Наберите в строке поиска «шкаф» и нажмите на любой найденный товар — он встанет в заказ.',
-                },
-                {
-                    title: '«Создать заказ»',
-                    path: '/orders/new',
-                    target: '[data-train="order-new-create"]',
-                    lock: true,
-                    text: 'Товар добавлен — нажимаете «Создать заказ», и заказ сохранится.',
+                    text: 'Сюда — потребность своими словами: что именно и сколько. Просит предложение на почту — так и напишите. '
+                        + 'Товар подбирать не нужно: его подберёт и письмо отправит менеджер ОП. Дальше — «Создать заказ».',
+                    task: 'Напишите для примера: «шкаф для баллонов, 2 шт, пришлите предложение на почту».',
                 },
                 {
                     title: '«Передать в работу»',

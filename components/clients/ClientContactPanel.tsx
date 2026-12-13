@@ -104,6 +104,8 @@ export default function ClientContactPanel({
 }) {
     const { user } = useAuth();
     const managerId = user?.retail_crm_manager_id ?? null;
+    // Менеджер по развитию писем не пишет — только звонит (владелец 13.12.2026).
+    const canMail = user?.role !== 'client_dev';
 
     const [callNote, setCallNote] = useState<string | null>(null);
     // Телефоны — в одну строку (живые первыми, порядок задаёт карточка);
@@ -219,13 +221,15 @@ export default function ClientContactPanel({
         <div data-train="client-contact" className="mb-3 border border-gray-200 bg-white text-xs">
             <div
                 className="flex items-baseline gap-2 border-b border-gray-200 bg-gray-100 px-3 py-1"
-                title="Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется, когда будет звонок или письмо и итог — комментарий и дата следующего контакта."
+                title={canMail
+                    ? 'Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется, когда будет звонок или письмо и итог — комментарий и дата следующего контакта.'
+                    : 'Звонок отсюда привязывается к клиенту, а не к заказу. Задача «развитие клиента» закроется, когда будет разговор и итог — комментарий и дата следующего контакта.'}
             >
                 <span className="font-bold uppercase tracking-wide text-gray-700">Связаться с клиентом</span>
-                <span className="truncate text-[11px] text-gray-500">звонок или письмо + итог закрывают задачу развития</span>
+                <span className="truncate text-[11px] text-gray-500">{canMail ? 'звонок или письмо + итог закрывают задачу развития' : 'разговор + итог закрывают задачу развития'}</span>
             </div>
 
-            <div className="grid grid-cols-1 gap-px bg-gray-200 lg:grid-cols-3">
+            <div className={`grid grid-cols-1 gap-px bg-gray-200 ${canMail ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
                 {/* Позвонить */}
                 <div data-train="client-call" className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Позвонить</div>
@@ -259,6 +263,7 @@ export default function ClientContactPanel({
                 </div>
 
                 {/* Написать письмо */}
+                {canMail && (
                 <div data-train="client-letter" className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Написать письмо</div>
                     {!letterOpen && (
@@ -333,6 +338,7 @@ export default function ClientContactPanel({
                     )}
                     {letterNote && <div className="mt-2 text-[11px] text-gray-700">{letterNote}</div>}
                 </div>
+                )}
 
                 {/* Итог контакта */}
                 <div data-train="client-note" className="bg-white px-3 py-2">

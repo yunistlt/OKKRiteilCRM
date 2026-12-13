@@ -31,3 +31,15 @@ export async function clientDevForeignOrder(session: SessionLike, orderKey: unkn
     if (data && Number((data as any).manager_id) === me) return null;
     return NextResponse.json({ error: CLIENT_DEV_FOREIGN_ORDER }, { status: 403 });
 }
+
+export const CLIENT_DEV_NO_MAIL = 'Менеджер по развитию работает звонками: писем клиентам он не пишет';
+
+/**
+ * Писем менеджер по развитию не пишет совсем — только звонит (владелец
+ * 13.12.2026). Ответ 403 для любой отправки письма; другим ролям — null.
+ */
+export function clientDevNoMail(session: SessionLike): NextResponse | null {
+    return isClientDevRole(session?.user?.role)
+        ? NextResponse.json({ error: CLIENT_DEV_NO_MAIL }, { status: 403 })
+        : null;
+}

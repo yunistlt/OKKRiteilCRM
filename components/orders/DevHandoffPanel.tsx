@@ -99,12 +99,12 @@ export default function DevHandoffPanel({
             {!handoff && ownOrder && (
                 <div className="mt-2 space-y-2">
                     <p className="text-emerald-900">
-                        Клиент назвал потребность? Заполните заказ этой продукцией и передайте в работу — сделку ведёт менеджер клиента.
+                        Клиент назвал потребность или попросил предложение на почту? Напишите это и передайте в работу — товар подберёт, письмо напишет и сделку поведёт менеджер клиента.
                     </p>
                     <textarea
                         value={need}
                         onChange={(e) => setNeed(e.target.value)}
-                        placeholder="Что именно нужно клиенту: товар или категория"
+                        placeholder="Что нужно клиенту: товар, категория, «пришлите предложение на почту»"
                         className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2"
                         rows={2}
                     />

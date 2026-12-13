@@ -4,8 +4,9 @@
  * ведёт).
  *
  * Как устроено:
- *   1. Менеджер развития заводит заказ на клиента и заполняет его продукцией,
- *      которую клиент назвал (конкретная потребность — товар или категория).
+ *   1. Менеджер развития заводит заказ на клиента и пишет комментарием, что
+ *      клиенту нужно (товар, категория или «пришлите предложение на почту»).
+ *      Товар подбирать не нужно — это делает менеджер ОП (владелец 13.12.2026).
  *   2. «Передать в работу»: заказ уходит менеджеру ОП, которого ставит ОКК, —
  *      менеджеру, за которым закреплён клиент; не работает — по общему правилу
  *      распределения. Выбрать менеджера руками нельзя (владелец 13.12.2026).
@@ -75,7 +76,7 @@ const EMPTY_NEED = /^(что[- ]?нибудь|что[- ]?то|всё|все|на
 export function needProblem(need: string): string | null {
     const text = need.trim();
     if (text.length < MIN_NEED || EMPTY_NEED.test(text)) {
-        return 'Напишите, что именно нужно клиенту: товар или категорию. «Что-нибудь надо» не считается.';
+        return 'Напишите, что нужно клиенту: товар, категорию или «пришлите предложение на почту». «Что-нибудь надо» не считается.';
     }
     return null;
 }
@@ -233,17 +234,13 @@ export async function handOffOrder(params: {
 
     const { data: order } = await supabase
         .from('orders')
-        .select('id, order_id, number, manager_id, customer_id, phone, email, items:raw_payload->items')
+        .select('id, order_id, number, manager_id, customer_id, phone, email, ')
         .or(`order_id.eq.${params.orderId},id.eq.${params.orderId}`)
         .maybeSingle();
     if (!order) return { ok: false, reason: 'Заказ не найден' };
     const o = order as any;
     const orderId = Number(o.order_id ?? o.id);
     if (Number(o.manager_id) !== devId) return { ok: false, reason: 'Передать можно только свой заказ' };
-    const items = Array.isArray(o.items) ? o.items : [];
-    if (!items.length) {
-        return { ok: false, reason: 'Сначала заполните заказ продукцией, которую назвал клиент' };
-    }
     if (await handoffForOrder(orderId)) return { ok: false, reason: 'Этот заказ уже передан' };
 
     const clientId = o.customer_id ? Number(o.customer_id) : null;

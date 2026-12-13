@@ -13,6 +13,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
+import { clientDevNoMail } from '@/lib/own-crm/client-dev-guard';
 import { supabase } from '@/utils/supabase';
 import { buildOrderContext, renderTemplate } from '@/lib/templates/render';
 import { writeLetter } from '@/lib/templates/ai-letter';
@@ -45,6 +46,7 @@ type Preview = { number: string; to: string | null; client: string | null; subje
 export async function POST(request: Request) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
+    { const deny = clientDevNoMail(session); if (deny) return deny; }
 
     const parsed = bodySchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
