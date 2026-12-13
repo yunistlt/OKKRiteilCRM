@@ -443,7 +443,7 @@ export default function OrdersClient() {
             case 'managerComment':
                 // Свежая запись сверху, остальное по клику: раньше ячейка
                 // показывала первые пять строк, а новое лежало внизу.
-                return <CommentCell value={order.managerComment} />;
+                return <CommentCell value={order.managerComment} startedAt={order.createdAt} />;
             case 'customerComment':
                 return order.customerComment || '—';
             case 'itemNames':

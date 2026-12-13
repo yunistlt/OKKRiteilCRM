@@ -8,6 +8,7 @@ import { loadOrderCalls } from '@/lib/own-crm/order-calls';
 import { resolveOrderRef } from '@/lib/own-crm/order-ref';
 import { loadOrderMail } from '@/lib/own-crm/order-mail';
 import { clientCardIdForOrder } from '@/lib/own-crm/clients';
+import { isCurrentInsight } from '@/lib/insight-source';
 
 export const dynamic = 'force-dynamic';
 
@@ -204,7 +205,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
                 manager_name: order.managers ? `${order.managers.first_name || ''} ${order.managers.last_name || ''}`.trim() : 'Не определен'
             },
             priority: priority, // Return priority data
-            insights: metrics?.insights || null,
+            // Только сводка новой Анны: старые писались по пустым данным.
+            insights: isCurrentInsight(metrics?.insights) ? metrics!.insights : null,
             calls,
             emails: emails,
             ropNotes,

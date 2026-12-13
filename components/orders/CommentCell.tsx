@@ -12,9 +12,9 @@
 import { useState } from 'react';
 import { parseComment } from '@/lib/own-crm/comment-entries';
 
-export default function CommentCell({ value }: { value: string | null }) {
+export default function CommentCell({ value, startedAt }: { value: string | null; startedAt?: string | null }) {
     const [open, setOpen] = useState(false);
-    const entries = parseComment(value);
+    const entries = parseComment(value, new Date(), startedAt);
 
     if (!entries.length) return <span className="text-gray-400">—</span>;
 
