@@ -9,7 +9,7 @@
  */
 import type { RawCallLite } from '@/lib/sales-rop/missed-calls-rules';
 
-export type BotOutcome = 'done' | 'refused' | 'silent' | 'hung_up' | 'too_long' | 'no_answer' | 'failed';
+export type BotOutcome = 'transferred' | 'done' | 'refused' | 'silent' | 'hung_up' | 'too_long' | 'no_answer' | 'failed';
 
 export type BotFacts = {
     /** client — нужна продукция; spam — сам что-то предлагает; wrong — ошибся номером. */
@@ -20,6 +20,8 @@ export type BotFacts = {
     name?: string;
     company?: string;
     summary?: string;
+    /** Перевод на менеджера не удался: «менеджер не взял трубку». */
+    transfer?: string;
 };
 
 export type BotCallInfo = {
@@ -87,6 +89,7 @@ export function dialNumber(phone: string): string | null {
 }
 
 const OUTCOME_TEXT: Record<BotOutcome, string> = {
+    transferred: 'соединил клиента с менеджером',
     done: 'поговорил',
     refused: 'клиент отказался',
     silent: 'клиент молчал',
@@ -108,6 +111,7 @@ export function botSummary(b: BotCallInfo | null | undefined): string | null {
         f.details && f.details !== f.summary ? f.details : null,
         f.callback ? `перезвонить: ${f.callback}` : null,
         [f.name, f.company].filter(Boolean).join(', ') || null,
+        f.transfer ? `соединить не вышло — ${f.transfer}` : null,
     ].filter(Boolean);
     const head = `Голосовой помощник ${OUTCOME_TEXT[b.outcome] ?? b.outcome}`;
     return parts.length ? `${head}: ${parts.join('; ')}.` : `${head}.`;

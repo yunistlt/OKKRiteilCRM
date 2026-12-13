@@ -63,7 +63,10 @@ def client_voice(text: str) -> bytes:
 async def main():
     voices = [client_voice(a) for a in ANSWERS]  # заранее, чтобы не тормозить разговор
     r, w = await asyncio.open_connection("127.0.0.1", int(os.environ.get("BOT_PORT", "9092")))
-    w.write(b"\x01" + struct.pack(">H", 16) + uuid.uuid4().bytes)
+    call_id = uuid.uuid4()
+    if os.environ.get("EXT"):  # проверка перевода: задача с добавочным менеджера, как от dispatch.py
+        (ROOT / "tasks" / f"{call_id}.json").write_text(json.dumps({"task": {"extension": os.environ["EXT"]}}))
+    w.write(b"\x01" + struct.pack(">H", 16) + call_id.bytes)
     t0 = time.monotonic()
     track: list[tuple[float, bytes]] = []  # (время, кадр) — обе стороны
     state = {"last": t0, "spoke": False, "bye": False}

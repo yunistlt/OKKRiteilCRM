@@ -7,7 +7,8 @@
  *      Отмечаем событием missed_bot_call — второй раз эту задачу не выдадим.
  *      Вместе с задачей отдаём тексты Ирины из настроек ИИ-РОП.
  *   2. POST /api/telphin/voicebot/result — итог: что узнал бот. Пишем событием
- *      missed_bot_result, менеджеру — сообщение. Задача остаётся менеджеру.
+ *      missed_bot_result, менеджеру — сообщение. Задача остаётся менеджеру,
+ *      кроме перевода: соединил и менеджер взял трубку — задача закрыта разговором.
  *
  * Своих таблиц нет — события в журнале «Моего дня», как у задач пропущенных.
  * Нагрузка: бот спрашивает раз в 20 с и только в рабочее время (≈3 запроса в минуту).
@@ -18,6 +19,7 @@ import {
     EV_BOT_CALL,
     EV_BOT_RESULT,
     addEvent,
+    closeTask,
     evaluateStored,
     loadBotCalls,
     loadMissedSettings,
@@ -53,7 +55,10 @@ export async function loadVoicebotSettings(): Promise<VoicebotSettings> {
 
 export type BotClaim =
     | { task: null; reason: string }
-    | { task: { id: number; dial: string; phone: string; orderNumber: string | null }; texts: { greeting: string; prompt: string } };
+    | {
+          task: { id: number; dial: string; phone: string; orderNumber: string | null; extension: string | null };
+          texts: { greeting: string; prompt: string };
+      };
 
 /** Выдать боту одну задачу (или объяснить, почему нечего). */
 export async function claimBotCall(now = new Date()): Promise<BotClaim> {
@@ -85,8 +90,12 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
         phone: pick.phone,
         claimed_at: now.toISOString(),
     });
+    // Добавочный менеджера заявки — на него бот переводит клиента.
+    const { data: ext } = pick.managerId
+        ? await supabase.from('manager_by_extension').select('extension').eq('manager_id', pick.managerId).limit(1).maybeSingle()
+        : { data: null };
     return {
-        task: { id: pick.id, dial, phone: pick.phone, orderNumber: pick.orderNumber },
+        task: { id: pick.id, dial, phone: pick.phone, orderNumber: pick.orderNumber, extension: (ext as any)?.extension ?? null },
         texts: { greeting: vb.greeting, prompt: vb.prompt },
     };
 }
@@ -124,8 +133,13 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         ended_at: endedAt,
     });
 
+    // Соединил и менеджер взял трубку — это и есть разговор менеджера: задача закрыта.
+    if (input.outcome === 'transferred') {
+        await closeTask(task, 'talked', 'голосовой помощник соединил с менеджером', endedAt);
+    }
+
     const summary = botSummary({ ...bot, endedAt, outcome: input.outcome, facts: input.facts ?? {}, seconds: input.seconds });
-    if (task.managerId && input.outcome !== 'no_answer' && input.outcome !== 'failed') {
+    if (task.managerId && !['no_answer', 'failed', 'transferred'].includes(input.outcome)) {
         const order = task.orderNumber ? ` (заявка №${task.orderNumber})` : '';
         try {
             await sendNotification('sales.missed_call_dm', `🤖 ${formatPhone(task.phone)}${order}\n${summary}\nЗадача «перезвонить» — у вас в «Моём дне».`, {

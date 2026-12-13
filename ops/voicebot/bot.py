@@ -46,6 +46,8 @@ GREETING = ("Добрый день, компания ЗМК, меня зовут
 NOT_HEARD = "Алло? Вас плохо слышно."
 FALLBACK = "Ой, не расслышала, повторите, пожалуйста?"
 GOODBYE_SILENT = "Совсем не слышно вас. Менеджер вам перезвонит, всего доброго!"
+BUSY = "Менеджер сейчас занят, он вам обязательно перезвонит. До свидания!"
+SPOOL = Path(os.environ.get("BOT_SPOOL", "/var/spool/voicebot"))  # общая папка с Asterisk (перевод на менеджера)
 
 SYSTEM = """Ты Ирина, голосовой помощник завода ЗМК. Перезваниваешь человеку, который только что звонил на завод.
 
@@ -58,7 +60,7 @@ SYSTEM = """Ты Ирина, голосовой помощник завода З
 
 Задача одна — понять, кто звонил:
 - Нужна наша продукция → не расспрашивай подробно, этим займётся менеджер.
-  Скажи как менеджеры, например: «Ага, поняла. Передам менеджеру, он вам перезвонит. До свидания!» — end=true.
+  Скажи как менеджеры, например: «Ага, поняла. Сейчас соединю вас с менеджером, минутку.» — end=true, transfer=true.
 - Человек сам что-то продаёт или предлагает (реклама, услуги, сотрудничество, поставки, кредиты), опрос, робот →
   вежливо, но сразу: «Поняла. Такие предложения мы смотрим только письменно — пришлите, пожалуйста,
   на почту, она есть у нас на сайте. Всего доброго!» — end=true.
@@ -66,11 +68,12 @@ SYSTEM = """Ты Ирина, голосовой помощник завода З
 
 Ещё:
 - Про цены, сроки, наличие: «Это вам менеджер точно скажет, он перезвонит».
-- Просит живого человека → «Конечно, менеджер вам перезвонит», end=true.
+- Просит живого человека → «Конечно, сейчас соединю с менеджером, минутку.», end=true, transfer=true.
+- Спам, реклама, ошибся номером — transfer=false, с менеджером не соединяй.
 - Спрашивают, робот ли ты, — честно: «Да, я голосовой помощник, менеджер вам перезвонит».
 - Не выдумывай, чего человек не говорил. Не повторяй за ним его слова целиком.
 
-Отвечай строго JSON: {"say": "что сказать вслух", "end": false}"""
+Отвечай строго JSON: {"say": "что сказать вслух", "end": false, "transfer": false}"""
 
 FACTS_PROMPT = """Ниже разговор голосового помощника завода с человеком, который звонил на завод.
 Определи, кто это, и выпиши, что он сообщил. Ничего не додумывай: чего не было — пустая строка.
@@ -158,7 +161,7 @@ def llm_json(messages: list[dict], max_tokens=150) -> dict:
 
 def llm_turn(history: list[dict], system: str = SYSTEM) -> dict:
     data = llm_json([{"role": "system", "content": system}] + history)
-    return {"say": str(data.get("say") or "").strip(), "end": bool(data.get("end"))}
+    return {"say": str(data.get("say") or "").strip(), "end": bool(data.get("end")), "transfer": bool(data.get("transfer"))}
 
 
 def llm_facts(dialog: list[dict]) -> dict:
@@ -176,6 +179,10 @@ class Call:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.r, self.w = reader, writer
         self.id = "?"
+        self.transfer = False       # ИИ решил соединить с менеджером
+        self.transferring = False   # файлы для Asterisk готовы
+        self.task_info: dict = {}
+        self.facts: dict = {}
         self.inbox: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.log: list[dict] = []
         self.rec_in = bytearray()
@@ -329,6 +336,7 @@ class Call:
         pump = asyncio.create_task(self.pump())
         await asyncio.sleep(0.3)
         task = self.task()
+        self.task_info = task.get("task") or {}
         texts = task.get("texts") or {}
         greeting = (texts.get("greeting") or "").strip() or GREETING
         self.system = (texts.get("prompt") or "").strip() or SYSTEM
@@ -371,10 +379,13 @@ class Call:
                 barge = await self.speak(say)
                 if turn["end"] and not barge:
                     outcome = "done"
+                    self.transfer = bool(turn.get("transfer"))
                     break
             else:
                 outcome = "too_long"
         finally:
+            if self.transfer and not self.closed and self.task_info.get("extension"):
+                await self.prepare_transfer()
             if not self.closed:
                 try:
                     self.w.write(b"\x00\x00\x00")
@@ -383,18 +394,36 @@ class Call:
                     pass
             self.w.close()
             pump.cancel()
-            try:
-                self.facts = await asyncio.to_thread(llm_facts, self.log)
-            except Exception as e:  # noqa: BLE001
-                print("заявка не собралась:", e, flush=True)
+            if not self.facts:
+                try:
+                    self.facts = await asyncio.to_thread(llm_facts, self.log)
+                except Exception as e:  # noqa: BLE001
+                    print("заявка не собралась:", e, flush=True)
             self.save(outcome)
+
+    async def prepare_transfer(self):
+        """Перед переводом: заявка для подсказки менеджеру, затем файл с добавочным для Asterisk."""
+        try:
+            self.facts = await asyncio.to_thread(llm_facts, self.log)
+        except Exception as e:  # noqa: BLE001
+            print("заявка не собралась:", e, flush=True)
+        what = (self.facts or {}).get("summary") or (self.facts or {}).get("product") or "клиент хочет поговорить с менеджером"
+        whisper = f"Клиент с пропущенного звонка. {what}. Соединяю."
+        try:
+            pcm = await asyncio.to_thread(lambda: b"".join(tts_stream(whisper)))
+            (SPOOL / f"{self.id}.whisper.sln").write_bytes(pcm)
+            (SPOOL / f"{self.id}.transfer").write_text(str(self.task_info["extension"]))
+            self.transferring = True
+        except Exception as e:  # noqa: BLE001
+            print("перевод не подготовлен:", e, flush=True)
 
     def save(self, outcome: str):
         name = time.strftime("%Y%m%d-%H%M%S") + "-" + self.id[:8]
         with wave.open(str(CALLS / f"{name}.wav"), "wb") as f:
             f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes(bytes(self.rec_in))
         data = {"call": self.id, "outcome": outcome, "seconds": self.t(), "facts": self.facts,
-                "dialog": self.log, "meta": json.loads(os.environ.get("BOT_META", "{}"))}
+                "dialog": self.log, "meta": json.loads(os.environ.get("BOT_META", "{}")),
+                "transfer": self.transferring}
         (CALLS / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
         if (TASKS / f"{self.id}.json").exists():  # итог для диспетчера — он отправит в ОКК
             (TASKS / f"{self.id}.result.json").write_text(json.dumps(data, ensure_ascii=False))
@@ -406,9 +435,11 @@ async def handle(reader, writer):
 
 
 async def main():
-    for phrase in (GREETING, NOT_HEARD, FALLBACK, GOODBYE_SILENT):  # постоянные фразы — заранее
+    for phrase in (GREETING, NOT_HEARD, FALLBACK, GOODBYE_SILENT, BUSY):  # постоянные фразы — заранее
         if not tts_cache_file(phrase).exists():
             tts_cache_file(phrase).write_bytes(b"".join(tts_stream(phrase)))
+    SPOOL.mkdir(parents=True, exist_ok=True)
+    (SPOOL / "busy.sln").write_bytes(tts_cache_file(BUSY).read_bytes())  # «менеджер занят» для Asterisk
     server = await asyncio.start_server(handle, HOST, PORT)
     print(f"слушаю {HOST}:{PORT}", flush=True)
     async with server:

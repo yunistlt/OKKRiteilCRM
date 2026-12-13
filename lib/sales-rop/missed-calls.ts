@@ -254,7 +254,7 @@ async function openTaskFor(key: string): Promise<StoredTask | null> {
     return (await loadStoredTasks({ keys: [key] })).find((t) => t.state === 'open') ?? null;
 }
 
-async function closeTask(t: StoredTask, state: Exclude<MissedState, 'open'>, reason: string, closedAt: string, callId?: string | null) {
+export async function closeTask(t: StoredTask, state: Exclude<MissedState, 'open'>, reason: string, closedAt: string, callId?: string | null) {
     await addEvent(EV_CLOSE, t.managerId, closedAt, t.orderId, {
         task_id: t.id, phone_key: t.phoneKey, state, reason, closed_at: iso(closedAt), ...(callId ? { call_id: callId } : {}),
     });

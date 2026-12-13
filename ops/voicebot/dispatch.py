@@ -16,6 +16,7 @@ ROOT = Path(__file__).parent
 TASKS = ROOT / "tasks"
 TASKS.mkdir(exist_ok=True)
 SPOOL = Path("/var/spool/asterisk/outgoing")
+SHARED = Path("/var/spool/voicebot")  # перевод на менеджера: <uuid>.transfer / .whisper.sln / .dial
 POLL = 20
 RING_WAIT = 45          # сколько звоним, пока не возьмут трубку
 MAX_CALL = 6 * 60       # дольше бот не говорит (совпадает с BOT_CALL_MAX_MINUTES в ОКК)
@@ -75,11 +76,26 @@ def one_round() -> bool:
     originate(task["dial"], call_id)
     print("звоню по задаче", task["id"], flush=True)
     res = wait_result(call_id, t0)
+    outcome = res.get("outcome") or "failed"
+    facts = {k: str(v) for k, v in (res.get("facts") or {}).items() if v}
+    if res.get("transfer"):  # бот соединяет с менеджером — ждём, чем кончился набор
+        dial = SHARED / f"{call_id}.dial"
+        for _ in range(60):
+            if dial.exists():
+                break
+            time.sleep(1)
+        status = dial.read_text().strip() if dial.exists() else ""
+        if status == "ANSWER":
+            outcome = "transferred"
+        else:
+            facts["transfer"] = "менеджер не взял трубку"
+        for f in SHARED.glob(f"{call_id}.*"):
+            f.unlink(missing_ok=True)
     body = {
         "taskId": task["id"],
-        "outcome": res.get("outcome") or "failed",
+        "outcome": outcome,
         "seconds": float(res.get("seconds") or 0),
-        "facts": {k: str(v) for k, v in (res.get("facts") or {}).items() if v},
+        "facts": facts,
         "dialog": [d for d in res.get("dialog") or [] if d.get("who") in ("bot", "client") and d.get("text")],
     }
     for attempt in range(5):

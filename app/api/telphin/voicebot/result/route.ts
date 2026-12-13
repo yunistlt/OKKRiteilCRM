@@ -7,7 +7,7 @@ export const maxDuration = 30;
 
 const Body = z.object({
     taskId: z.number().int().positive(),
-    outcome: z.enum(['done', 'refused', 'silent', 'hung_up', 'too_long', 'no_answer', 'failed']),
+    outcome: z.enum(['transferred', 'done', 'refused', 'silent', 'hung_up', 'too_long', 'no_answer', 'failed']),
     seconds: z.number().min(0).max(3600),
     facts: z.object({
         kind: z.string().max(30).optional(),
@@ -17,6 +17,7 @@ const Body = z.object({
         name: z.string().max(200).optional(),
         company: z.string().max(300).optional(),
         summary: z.string().max(1000).optional(),
+        transfer: z.string().max(200).optional(),
     }).partial().default({}),
     dialog: z.array(z.object({ who: z.string(), text: z.string().optional(), t: z.number().optional() }).passthrough()).max(200).default([]),
     endedAt: z.string().datetime().optional(),
