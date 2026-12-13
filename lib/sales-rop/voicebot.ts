@@ -30,6 +30,8 @@ import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import { DEFAULT_NOW_SETTINGS } from '@/lib/sales-rop/now-rules';
 import { busyExtensions } from '@/lib/telphin';
+import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
+import { editOrder } from '@/lib/own-crm/edit-order';
 import {
     isBotTask,
     type ServiceKind,
@@ -245,12 +247,25 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         await closeTask(task, 'talked', 'Василиса соединила с менеджером', endedAt);
     }
 
+    // Не дозвонилась или не соединила по новому номеру — заявку и задачу отдаём
+    // поровну по нагрузке, а не тому, на чей добавочный шёл звонок (Андрей
+    // 13.12.2026: «так всё свалили на Женю»). Реклама и ошибка номером — не клиент.
+    let managerId = task.managerId;
+    const kind = input.facts?.kind;
+    if (input.outcome !== 'transferred' && task.orderCreated && !task.clientKnown && !task.service && kind !== 'spam' && kind !== 'wrong') {
+        managerId = (await rebalanceNewLead(task).catch((e: any) => {
+            console.warn('[voicebot] заявку не раздали:', e?.message);
+            return null;
+        })) ?? task.managerId;
+    }
+
     const summary = botSummary({ ...bot, endedAt, outcome: input.outcome, facts: input.facts ?? {}, seconds: input.seconds });
-    if (task.managerId && !['no_answer', 'failed', 'transferred'].includes(input.outcome)) {
+    // Пока звонила Василиса, менеджер о задаче не знал — сообщаем при любом исходе, кроме соединения.
+    if (managerId && input.outcome !== 'transferred') {
         const order = task.orderNumber ? ` (заявка №${task.orderNumber})` : '';
         try {
             await sendNotification('sales.missed_call_dm', `🤖 ${formatPhone(task.phone)}${order}\n${summary}\nЗадача «перезвонить» — у вас в «Моём дне».`, {
-                managerId: task.managerId,
+                managerId,
                 fallbackToGroup: true,
             });
         } catch (e: any) {
@@ -258,6 +273,25 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         }
     }
     return { ok: true };
+}
+
+/**
+ * Заявка с нового номера — менеджеру по правилу распределения заявок
+ * (поровну по нагрузке, отпускники пропускаются). Телефон в правило не
+ * передаём: иначе «владельцем клиента» окажется тот же менеджер — заявку на
+ * этот номер завели минуту назад на него. Вместе с заказом переходит задача.
+ */
+async function rebalanceNewLead(task: { id: number; managerId: number | null; orderId: number | null }): Promise<number | null> {
+    const pick = await assignManagerForNewOrder({});
+    if (!pick.managerId || pick.managerId === task.managerId) return task.managerId;
+    if (task.orderId) {
+        const res = await editOrder(Number(task.orderId), { managerId: pick.managerId, actorBot: 'voicebot' });
+        if (!res.ok) throw new Error(res.reason);
+    }
+    const { data: row } = await supabase.from('sales_rop_now_event').select('payload').eq('id', task.id).maybeSingle();
+    const payload = { ...((row as any)?.payload ?? {}), reason: `Василиса не соединила — по правилу распределения: ${pick.reason}` };
+    await supabase.from('sales_rop_now_event').update({ manager_id: pick.managerId, payload }).eq('id', task.id);
+    return pick.managerId;
 }
 
 /** День Василисы для «Дня отдела»: кому звонила сегодня и чем кончилось. */
