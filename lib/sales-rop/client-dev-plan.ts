@@ -12,8 +12,9 @@
  *   • клиента, которого ведёт менеджер развития, остальные по развитию не
  *     трогают — чтобы клиенту не звонили двое.
  *
+ * Клиент — группа компаний, иначе ИНН, иначе карточка (как в зарплате).
  * Отбор — SQL `sales_client_dev_pick`, «кого ведёт» — `sales_client_dev_busy_cards`
- * (migrations/20261213_client_dev_pick_company_wide.sql).
+ * (migrations/20261213_client_dev_pick_company_wide.sql, _by_group.sql).
  */
 import { supabase } from '@/utils/supabase';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
@@ -24,6 +25,8 @@ import type { Task } from '@/lib/sales-rop/rules';
 const DEVELOPMENT_CODES = new Set(['development', 'reactivation', 'client_touch']);
 
 export type ClientDevCandidate = {
+    /** Клиент = группа компаний → ИНН → карточка (как в зарплате). */
+    group_key?: string | null;
     client_key: string;
     client_name: string | null;
     /** Менеджер, за которым закреплён клиент (не меняется). */
@@ -38,6 +41,9 @@ export type ClientDevCandidate = {
     last_order_number: string | null;
     /** Все карточки клиента (дубли по ИНН). */
     card_ids: Array<number | string> | null;
+    /** Сколько юрлиц клиента покупали и как они называются. */
+    entities?: number | null;
+    entity_names?: string[] | null;
 };
 
 /** Сколько дней клиент не приходит менеджеру развития повторно и не возвращается другим в развитие. */
@@ -49,7 +55,9 @@ const money = (n: number) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
 export function clientDevReason(r: ClientDevCandidate): string {
     const own = (r.own_categories ?? []).filter((c) => c !== 'Прочее' && c !== 'Доставка');
     const suggest = (r.suggest_categories ?? []).filter(Boolean);
+    const names = (r.entity_names ?? []).filter(Boolean);
     const parts = [
+        Number(r.entities ?? 1) > 1 && names.length ? `Группа из ${r.entities} юрлиц: ${names.join(', ')}.` : null,
         `${purchases(Number(r.orders_count ?? 0))} на ${money(Number(r.total_summ ?? 0))}` +
             (r.days_since !== null && r.days_since !== undefined ? `, последняя ${r.days_since} дн назад.` : '.'),
         own.length ? `Берёт: ${own.join(', ')}.` : 'Что брал — посмотрите прошлые заказы в карточке клиента.',

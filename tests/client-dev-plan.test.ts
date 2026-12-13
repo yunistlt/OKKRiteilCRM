@@ -32,6 +32,11 @@ describe('задача развития: что брал, что предлож�
         expect(text).toContain('что ещё вам изготовить');
     });
 
+    it('клиент из нескольких юрлиц — в задаче вся группа', () => {
+        const text = clientDevReason(row({ entities: 2, entity_names: ['ООО «Ромашка»', 'АО «Ромашка-Юг»'] }) as any);
+        expect(text).toContain('Группа из 2 юрлиц: ООО «Ромашка», АО «Ромашка-Юг»');
+    });
+
     it('без истории категорий — отсылает к прошлым заказам, вопрос остаётся', () => {
         const text = clientDevReason(row({ own_categories: [], suggest_categories: [] }) as any);
         expect(text).toContain('посмотрите прошлые заказы');
