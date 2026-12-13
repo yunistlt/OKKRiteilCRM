@@ -110,7 +110,7 @@ export type TeamDay = {
     workday: { start: number; end: number };
     norms: { talks: number | null; letters: number | null; tasks: number | null; bigDeal: number };
     managers: ManagerDay[];
-    /** Ирина — ИИ-менеджер: перезвон по пропущенным. null — не загрузилось. */
+    /** Василиса — ИИ-менеджер: перезвон по пропущенным. null — не загрузилось. */
     voicebot: VoicebotDay | null;
 };
 

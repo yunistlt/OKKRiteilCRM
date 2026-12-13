@@ -679,7 +679,7 @@ function LeadsBreakdown({ m }: { m: ManagerDay }) {
     );
 }
 
-/** Ирина — ИИ-менеджер: перезванивает первой на пропущенные с новых номеров. */
+/** Василиса — ИИ-менеджер: перезванивает первой на пропущенные с новых номеров. */
 function VoicebotRow({ v }: { v: VoicebotDay }) {
     const [open, setOpen] = useState(false);
     const stat = (value: number, label: string, tone = 'text-gray-900') => (
@@ -698,7 +698,7 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                         className="flex items-center gap-1 text-left font-bold text-gray-900 hover:text-blue-700"
                     >
                         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                        Ирина
+                        Василиса
                     </button>
                     <p className="ml-5 text-[11px] text-gray-500">
                         ИИ-менеджер · {v.enabled ? 'включена' : <span className="font-semibold text-red-700">выключена</span>}
@@ -706,7 +706,7 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                 </td>
                 <td colSpan={5} className="border-b border-gray-200 px-3 py-2 align-top">
                     <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-                        <button type="button" onClick={() => setOpen((x) => !x)} className="hover:underline" title="Звонки Ирины за день">
+                        <button type="button" onClick={() => setOpen((x) => !x)} className="hover:underline" title="Звонки Василисы за день">
                             {stat(v.list.length, 'звонков')}
                         </button>
                         {stat(v.calls, 'разговоров')}
@@ -723,7 +723,7 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                 <tr>
                     <td colSpan={6} className="border-b border-gray-300 bg-gray-50 px-3 py-3">
                         {v.list.length === 0 ? (
-                            <p className="text-sm text-gray-600">Сегодня Ирина ещё не звонила.</p>
+                            <p className="text-sm text-gray-600">Сегодня Василиса ещё не звонила.</p>
                         ) : (
                             <table className="w-full border-collapse text-sm">
                                 <thead>

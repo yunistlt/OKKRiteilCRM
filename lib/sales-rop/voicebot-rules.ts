@@ -65,12 +65,12 @@ export type BotCandidate = {
     botCalled: boolean;
     /** Смещение клиента от Москвы в часах; null — не известно. */
     clientShift?: number | null;
-    /** Известный номер с заказом в рекламации / производстве — тоже звонит Ирина. */
+    /** Известный номер с заказом в рекламации / производстве — тоже звонит Василиса. */
     service?: ServiceKind | null;
 };
 
 /**
- * Куда Ирина соединяет (владелец 13.12.2026):
+ * Куда Василиса соединяет (владелец 13.12.2026):
  *   sales     — продажа: любой свободный менеджер плана;
  *   complaint — рекламация: специалист по рекламациям;
  *   shipping  — сроки производства и отгрузки: логист.
@@ -78,16 +78,16 @@ export type BotCandidate = {
 export type TransferRoute = 'sales' | 'complaint' | 'shipping';
 export type ServiceKind = Exclude<TransferRoute, 'sales'>;
 
-/** Задача — Ирины: новый номер или известный с заказом в рекламации / производстве. */
+/** Задача — Василисы: новый номер или известный с заказом в рекламации / производстве. */
 export function isBotTask(t: { orderCreated: boolean; clientKnown: boolean; service?: ServiceKind | null }): boolean {
     return (t.orderCreated && !t.clientKnown) || Boolean(t.service);
 }
 
 /**
- * Ждёт ли задача Ирину — тогда менеджер её пока не видит (владелец 13.12.2026:
- * «новые номера показывать менеджеру только после звонка Ирины»). Не ждёт,
- * если помощник выключен, менеджер уже набирал, Ирина вернула итог или
- * сорвалась, или звонок устарел и Ирина его уже не возьмёт — номер не теряется.
+ * Ждёт ли задача Василису — тогда менеджер её пока не видит (владелец 13.12.2026:
+ * «новые номера показывать менеджеру только после звонка Василисы»). Не ждёт,
+ * если помощник выключен, менеджер уже набирал, Василиса вернула итог или
+ * сорвалась, или звонок устарел и Василиса его уже не возьмёт — номер не теряется.
  */
 export function awaitingBot(
     t: Omit<BotCandidate, 'botCalled' | 'id'> & { bot?: Pick<BotCallInfo, 'claimedAt' | 'outcome'> | null },
@@ -117,7 +117,7 @@ export function clientWorkHour(shift: number | null | undefined, now: Date, hour
 
 /**
  * От чего считать давность пропущенного. Звонили в рабочее время — от звонка.
- * Вечером, ночью, в выходной — от начала следующего рабочего дня: такие Ирина
+ * Вечером, ночью, в выходной — от начала следующего рабочего дня: такие Василиса
  * прозванивает утром первыми часами (владелец 13.12.2026: «ночные — тоже»).
  */
 export function ageFrom(lastMissedAt: string, hours?: WorkHours): number {
@@ -158,13 +158,13 @@ export function dialNumber(phone: string): string | null {
 }
 
 const OUTCOME_TEXT: Record<BotOutcome, string> = {
-    transferred: 'соединил клиента с менеджером',
-    done: 'поговорил',
+    transferred: 'соединила клиента с менеджером',
+    done: 'поговорила',
     refused: 'клиент отказался',
     silent: 'клиент молчал',
     hung_up: 'клиент положил трубку',
     too_long: 'разговор затянулся',
-    no_answer: 'не дозвонился',
+    no_answer: 'не дозвонилась',
     failed: 'звонок сорвался',
 };
 
@@ -181,10 +181,10 @@ export function botOutcomeText(outcome: BotOutcome | null, facts: BotFacts | nul
 /** Строка для менеджера: что узнал бот. */
 export function botSummary(b: BotCallInfo | null | undefined): string | null {
     if (!b) return null;
-    if (!b.outcome) return 'Голосовой помощник сейчас звонит клиенту.';
+    if (!b.outcome) return 'Василиса (голосовой помощник) сейчас звонит клиенту.';
     const f = b.facts ?? {};
-    if (f.kind === 'spam') return `Голосовой помощник: это не клиент — ${f.summary || 'предлагал свои услуги'}. Попросил прислать предложение на почту.`;
-    if (f.kind === 'wrong') return 'Голосовой помощник: человек ошибся номером или не звонил.';
+    if (f.kind === 'spam') return `Василиса: это не клиент — ${f.summary || 'предлагал свои услуги'}. Попросила прислать предложение на почту.`;
+    if (f.kind === 'wrong') return 'Василиса: человек ошибся номером или не звонил.';
     const parts = [
         f.summary || f.product,
         f.details && f.details !== f.summary ? f.details : null,
@@ -192,6 +192,6 @@ export function botSummary(b: BotCallInfo | null | undefined): string | null {
         [f.name, f.company].filter(Boolean).join(', ') || null,
         f.transfer ? `соединить не вышло — ${f.transfer}` : null,
     ].filter(Boolean);
-    const head = `Голосовой помощник ${OUTCOME_TEXT[b.outcome] ?? b.outcome}`;
+    const head = `Василиса ${OUTCOME_TEXT[b.outcome] ?? b.outcome}`;
     return parts.length ? `${head}: ${parts.join('; ')}.` : `${head}.`;
 }

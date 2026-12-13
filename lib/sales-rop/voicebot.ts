@@ -5,7 +5,7 @@
  *   1. GET  /api/telphin/voicebot/claim  — «дай, кому звонить»: задача с нового
  *      номера, бот ещё не звонил, менеджер ещё не набирал, рабочее время.
  *      Отмечаем событием missed_bot_call — второй раз эту задачу не выдадим.
- *      Вместе с задачей отдаём тексты Ирины из настроек ИИ-РОП.
+ *      Вместе с задачей отдаём тексты Василисы из настроек ИИ-РОП.
  *   2. POST /api/telphin/voicebot/result — итог: что узнал бот. Пишем событием
  *      missed_bot_result, менеджеру — сообщение. Задача остаётся менеджеру,
  *      кроме перевода: соединил и менеджер взял трубку — задача закрыта разговором.
@@ -89,7 +89,7 @@ export type BotClaim =
       };
 
 /**
- * Куда Ирина может соединить (владелец 13.12.2026):
+ * Куда Василиса может соединить (владелец 13.12.2026):
  *   продажи — любой менеджер плана, у кого сейчас нет разговора; менеджер заказа первым;
  *   рекламация — специалист по рекламациям, сроки и отгрузка — логист (добавочные в настройках).
  * Кто свободен, бот спрашивает в момент перевода (`freeExtensions`).
@@ -121,7 +121,7 @@ async function loadTransferRoutes(orderManagerId: number | null): Promise<Record
     };
 }
 
-/** Дополнение к инструкции Ирины: куда соединять по этой задаче. Поле «to» в её ответе. */
+/** Дополнение к инструкции Василисы: куда соединять по этой задаче. Поле «to» в её ответе. */
 export function routingText(service: ServiceKind | null, orderNumber: string | null): string {
     const sales = 'Нужна продукция, хочет купить или посчитать — соединяй с менеджером: transfer=true, to="sales".';
     if (!service) return `Куда соединять. ${sales}`;
@@ -245,7 +245,7 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
 
     // Соединил и менеджер взял трубку — это и есть разговор менеджера: задача закрыта.
     if (input.outcome === 'transferred') {
-        await closeTask(task, 'talked', 'голосовой помощник соединил с менеджером', endedAt);
+        await closeTask(task, 'talked', 'Василиса соединила с менеджером', endedAt);
     }
 
     const summary = botSummary({ ...bot, endedAt, outcome: input.outcome, facts: input.facts ?? {}, seconds: input.seconds });
@@ -263,7 +263,7 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
     return { ok: true };
 }
 
-/** День Ирины для «Дня отдела»: кому звонила сегодня и чем кончилось. */
+/** День Василисы для «Дня отдела»: кому звонила сегодня и чем кончилось. */
 export type VoicebotDay = {
     enabled: boolean;
     calls: number;

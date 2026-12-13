@@ -69,13 +69,13 @@ export type MissedSettings = {
     ignoreKeys: Set<string>;
     hours: WorkHours;
     statusBlocks: Record<string, NowBlock>;
-    /** Голосовой помощник Ирина: пока она может позвонить, задача ждёт её, а не менеджера. */
+    /** Голосовой помощник Василиса: пока она может позвонить, задача ждёт её, а не менеджера. */
     bot: {
         enabled: boolean;
         maxAgeMinutes: number;
-        /** Коды статусов: заказ в рекламации → Ирина соединяет со специалистом по рекламациям. */
+        /** Коды статусов: заказ в рекламации → Василиса соединяет со специалистом по рекламациям. */
         complaintStatuses: Set<string>;
-        /** Коды статусов: заказ в производстве / доставке → Ирина соединяет с логистом. */
+        /** Коды статусов: заказ в производстве / доставке → Василиса соединяет с логистом. */
         shippingStatuses: Set<string>;
     };
 };
@@ -216,7 +216,7 @@ export type StoredTask = {
     orderNumber: string | null;
     orderCreated: boolean;
     clientKnown: boolean;
-    /** Рекламация / производство: звонит Ирина и соединяет со специалистом. */
+    /** Рекламация / производство: звонит Василиса и соединяет со специалистом. */
     service: ServiceKind | null;
     state: MissedState;
     closeReason: string | null;
@@ -407,7 +407,7 @@ export async function registerMissedCall(
             );
         }
     } else if (settings.bot.enabled && isBotTask(target)) {
-        // Сначала звонит Ирина; менеджер узнает о задаче из её итога.
+        // Сначала звонит Василиса; менеджер узнает о задаче из её итога.
     } else if (!opts.backfill && target.managerId && isWorkTime(now, settings.hours)) {
         await notifyManager({ managerId: target.managerId, phone, startedAt, orderNumber: target.orderNumber, client: target.client, orderCreated: target.orderCreated });
     }
@@ -480,9 +480,9 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
     if (orders.length) {
         const live = orders.find((o: any) => (params.settings.statusBlocks[String(o.status)] ?? 'off') !== 'off');
         // Живого заказа продаж нет, а есть рекламация или заказ в производстве /
-        // доставке — звонок не про продажу: Ирина перезвонит и соединит со
+        // доставке — звонок не про продажу: Василиса перезвонит и соединит со
         // специалистом (владелец 13.12.2026). Задача остаётся за менеджером заказа —
-        // он увидит её, если Ирина не дозвонится.
+        // он увидит её, если Василиса не дозвонится.
         const complaint = live ? null : orders.find((o: any) => params.settings.bot.complaintStatuses.has(String(o.status)));
         const shipping = live || complaint ? null : orders.find((o: any) => params.settings.bot.shippingStatuses.has(String(o.status)));
         const service: ServiceKind | null = complaint ? 'complaint' : shipping ? 'shipping' : null;
@@ -493,7 +493,7 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
         const allowClientDev = order.manager_id != null && (await isClientDevManager(Number(order.manager_id)));
         const assignment = await assignManagerForNewOrder({ managerId: order.manager_id ?? null, phone: params.phone, allowClientDev });
         const sameManager = Number(order.manager_id) === Number(assignment.managerId);
-        const serviceNote = service === 'complaint' ? ` (рекламация по заказу №${order.number} — сначала Ирина)` : service === 'shipping' ? ` (заказ №${order.number} в производстве / доставке — сначала Ирина)` : '';
+        const serviceNote = service === 'complaint' ? ` (рекламация по заказу №${order.number} — сначала Василиса)` : service === 'shipping' ? ` (заказ №${order.number} в производстве / доставке — сначала Василиса)` : '';
         return {
             service,
             managerId: assignment.managerId,
@@ -713,7 +713,7 @@ export async function loadMissedForManager(params: {
     const relevant = stored.filter((t) => t.state === 'open' || (t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
     const now = params.now ?? new Date();
     const { tasks } = await evaluateStored(relevant, settings, now, params.refresh);
-    // Пока задачу может взять Ирина, менеджер её не видит.
+    // Пока задачу может взять Василиса, менеджер её не видит.
     const botOpts = { enabled: settings.bot.enabled, maxAgeMinutes: settings.bot.maxAgeMinutes, officeHours: settings.hours };
     return tasks
         .filter((t) => !awaitingBot(t, now, botOpts))

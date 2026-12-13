@@ -70,9 +70,9 @@ describe('dialNumber и botSummary', () => {
     });
     it('итог для менеджера', () => {
         const b = { taskId: 1, claimedAt: '', endedAt: '', seconds: 20, outcome: 'done' as const, facts: { kind: 'client' as const, summary: 'нужен шкаф ЛВЖ' } };
-        expect(botSummary(b)).toBe('Голосовой помощник поговорил: нужен шкаф ЛВЖ.');
+        expect(botSummary(b)).toBe('Василиса поговорила: нужен шкаф ЛВЖ.');
         expect(botSummary({ ...b, facts: { kind: 'spam', summary: 'реклама сайта' } })).toContain('не клиент');
-        expect(botSummary({ ...b, outcome: null })).toBe('Голосовой помощник сейчас звонит клиенту.');
+        expect(botSummary({ ...b, outcome: null })).toBe('Василиса (голосовой помощник) сейчас звонит клиенту.');
         expect(botSummary(null)).toBeNull();
     });
 });
@@ -93,18 +93,18 @@ describe('clientWorkHour — рабочее время у клиента', () =>
     });
 });
 
-describe('рекламация и производство — тоже Ирина (владелец 13.12.2026)', () => {
-    it('известный номер с рекламацией — задача Ирины; просто известный — нет', () => {
+describe('рекламация и производство — тоже Василиса (владелец 13.12.2026)', () => {
+    it('известный номер с рекламацией — задача Василисы; просто известный — нет', () => {
         expect(isBotTask({ orderCreated: false, clientKnown: true, service: 'complaint' })).toBe(true);
         expect(isBotTask({ orderCreated: false, clientKnown: true, service: null })).toBe(false);
         expect(pickBotTask([{ ...base, orderCreated: false, clientKnown: true, service: 'shipping' }], now, opts)?.id).toBe(1);
     });
 });
 
-describe('awaitingBot — новый номер менеджеру только после Ирины', () => {
+describe('awaitingBot — новый номер менеджеру только после Василисы', () => {
     const o = { enabled: true, maxAgeMinutes: 120, officeHours: { startHour: 9, endHour: 21 } };
     const t = { ...base, bot: null as any };
-    it('Ирина ещё может позвонить — менеджер не видит', () => {
+    it('Василиса ещё может позвонить — менеджер не видит', () => {
         expect(awaitingBot(t, now, o)).toBe(true);
     });
     it('помощник выключен, свой клиент, менеджер уже набирал — видит', () => {
@@ -112,12 +112,12 @@ describe('awaitingBot — новый номер менеджеру только 
         expect(awaitingBot({ ...t, clientKnown: true, orderCreated: false }, now, o)).toBe(false);
         expect(awaitingBot({ ...t, attempts: 1 }, now, o)).toBe(false);
     });
-    it('Ирина вернула итог или сорвалась — видит; звонит сейчас — ждёт', () => {
+    it('Василиса вернула итог или сорвалась — видит; звонит сейчас — ждёт', () => {
         expect(awaitingBot({ ...t, bot: { claimedAt: '2026-12-14T07:58:00Z', outcome: 'no_answer' } }, now, o)).toBe(false);
         expect(awaitingBot({ ...t, bot: { claimedAt: '2026-12-14T07:58:00Z', outcome: null } }, now, o)).toBe(true);
         expect(awaitingBot({ ...t, bot: { claimedAt: '2026-12-14T07:40:00Z', outcome: null } }, now, o)).toBe(false);
     });
-    it('устарел — Ирина не возьмёт, видит менеджер', () => {
+    it('устарел — Василиса не возьмёт, видит менеджер', () => {
         expect(awaitingBot({ ...t, lastMissedAt: '2026-12-11T10:00:00Z' }, now, o)).toBe(false); // пятница 13:00 МСК
     });
 });

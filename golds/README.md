@@ -24,7 +24,7 @@
 | [GOLD_GIT_AND_WORKFLOW.md](./GOLD_GIT_AND_WORKFLOW.md) | Процесс разработки | Git branches, Conventional Commits, Pull Requests. |
 | [GOLD_KNOWLEDGE_BASE_RAG.md](./GOLD_KNOWLEDGE_BASE_RAG.md) | База знаний AI | Правила подготовки данных для AI-консультанта. |
 | [GOLD_INTEGRATIONS_WEBHOOKS.md](./GOLD_INTEGRATIONS_WEBHOOKS.md) | Интеграции | Работа с внешними CRM и вебхуками. |
-| [GOLD_VOICEBOT_IRINA.md](./GOLD_VOICEBOT_IRINA.md) | **Голосовой помощник Ирина** | Голос, темп, приветствие, тексты разговоров; записи в `voicebot/`. |
+| [GOLD_VOICEBOT_VASILISA.md](./GOLD_VOICEBOT_VASILISA.md) | **Голосовой помощник Василиса** | Голос, темп, приветствие, тексты разговоров; записи в `voicebot/`. |
 
 > [!TIP]
 > Всегда проверяй SCOPE файла перед внесением изменений или использованием его как эталона.
