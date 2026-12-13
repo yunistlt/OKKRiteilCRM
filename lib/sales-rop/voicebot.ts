@@ -283,6 +283,23 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
             console.warn('[voicebot] заказ по звонку не завёлся:', e?.message);
         }
     }
+    // Новый номер без заказа, а это реклама — задачу закрывает сама, менеджеру не пишем.
+    if (noOrder && kind === 'spam') {
+        await closeTask(task, 'talked', 'Василиса: реклама — не клиент', endedAt);
+        return { ok: true };
+    }
+    // Заказ-заготовка по новому номеру (до 13.12.2026), а это реклама —
+    // Василиса сама ставит «Спам» (владелец 13.12.2026). Задача закрывается.
+    if (newLead && kind === 'spam' && task.orderId) {
+        try {
+            const res = await editOrder(Number(task.orderId), { statusCode: SPAM_STATUS, actorBot: 'voicebot' });
+            if (!res.ok) throw new Error(res.reason);
+            await closeTask(task, 'talked', 'Василиса: реклама — заказ в «Спам»', endedAt);
+        } catch (e: any) {
+            console.warn('[voicebot] спам не закрыт:', e?.message);
+        }
+        return { ok: true };
+    }
     if (newLead && input.outcome === 'transferred' && input.answeredBy) {
         await move(() => managerByExtension(input.answeredBy as string));
     } else if (newLead && input.outcome !== 'transferred' && kind !== 'spam' && kind !== 'wrong') {
@@ -339,6 +356,9 @@ async function openLead(
     await supabase.from('sales_rop_now_event').update({ order_id: lead.id, payload }).eq('id', task.id);
     return lead.number;
 }
+
+/** Статус «Спам» — заявка не от клиента. */
+const SPAM_STATUS = 'spam-zayavka';
 
 /** Активный менеджер с этим добавочным Телфина. */
 async function managerByExtension(ext: string): Promise<{ managerId: number; reason: string } | null> {
