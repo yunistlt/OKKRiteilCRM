@@ -18,6 +18,10 @@ function getOpenAI() {
     return _openai;
 }
 
+// gpt-4.1, а не 4o-mini: на сравнении 13.12.2026 младшая путала срочность по
+// старым срокам и дописывала общие советы. ≈1,4 цента за сводку.
+const INSIGHT_MODEL = 'gpt-4.1';
+
 export interface BusinessInsights {
     lpr?: {
         name?: string;
@@ -114,11 +118,11 @@ export async function runInsightAnalysisDetailed(orderId: number): Promise<Insig
         // отпечаток другой, и разбор пойдёт заново.
         const { value: insights, cached } = await cachedAiResult<BusinessInsights | null>({
             purpose: 'insight_analysis',
-            keyParts: [systemPrompt, userPrompt],
+            keyParts: [INSIGHT_MODEL, systemPrompt, userPrompt],
             run: async () => {
                 const openai = getOpenAI();
                 const completion = await openai.chat.completions.create({
-                    model: "gpt-4o-mini",
+                    model: INSIGHT_MODEL,
                     messages: [
                         { role: "system", content: systemPrompt },
                         { role: "user", content: userPrompt }
