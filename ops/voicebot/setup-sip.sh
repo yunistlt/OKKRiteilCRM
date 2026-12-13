@@ -39,6 +39,7 @@ match=79.175.8.0/22
 
 CONF
 chmod 600 /etc/asterisk/pjsip_telphin.conf /root/voicebot/sip.env
+chown asterisk:asterisk /etc/asterisk/pjsip_telphin.conf  # Asterisk работает не от root
 asterisk -rx "core reload" >/dev/null; sleep 4
 asterisk -rx "pjsip show endpoint telphin" | grep -E "Endpoint:|outbound_auth|from_user"
 echo "Готово: бот звонит с этого добавочного без регистрации — входящие на него не перехватывает."
