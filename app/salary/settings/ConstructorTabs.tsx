@@ -303,7 +303,7 @@ export function SchemesTab() {
     const [schemes, setSchemes] = useState<EditScheme[]>([]);
     const [archived, setArchived] = useState<{ code: string; name: string; archivedAt: string }[]>([]);
     const [categories, setCategories] = useState<CategoryOption[]>([]);
-    const [groups, setGroups] = useState<{ code: string; name: string }[]>([]); // группы RetailCRM (роли)
+    const [groups, setGroups] = useState<{ code: string; name: string }[]>([]); // роли ОКК (справочник для новой роли)
     const [loading, setLoading] = useState(true);
     const [drag, setDrag] = useState<{ fromPalette?: string; schemeIdx?: number; blockIdx?: number } | null>(null);
     const [overScheme, setOverScheme] = useState<number | null>(null); // роль под курсором при перетаскивании
@@ -411,7 +411,7 @@ export function SchemesTab() {
         } catch (e: any) { toast({ title: 'Ошибка', description: e.message, variant: 'destructive' }); }
         finally { setSaving(null); }
     };
-    // Менеджерская роль = группа RetailCRM. Новую создаём выбором группы из справочника (не вручную).
+    // Менеджерская роль = роль ОКК. Новую создаём выбором из справочника ролей ОКК (не вручную).
     const addSchemeFromGroup = (code: string) => {
         if (!code) return;
         if (schemes.some((s) => s.code === code)) { toast({ title: 'Схема для этой роли уже есть', variant: 'destructive' }); return; }
@@ -639,14 +639,14 @@ export function SchemesTab() {
                     })()}
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                    <span className="text-[11px] text-muted-foreground">Роль (группа RetailCRM):</span>
+                    <span className="text-[11px] text-muted-foreground">Роль ОКК:</span>
                     <select
                         value=""
                         onChange={(e) => { addSchemeFromGroup(e.target.value); e.currentTarget.value = ''; }}
                         className="h-8 min-w-0 max-w-full border px-2 text-sm"
                         disabled={availableGroups.length === 0}
                     >
-                        <option value="">{availableGroups.length ? '+ Добавить роль из справочника…' : 'все роли уже добавлены'}</option>
+                        <option value="">{availableGroups.length ? '+ Добавить роль ОКК…' : 'все роли уже добавлены'}</option>
                         {availableGroups.map((g) => <option key={g.code} value={g.code}>{g.name}</option>)}
                     </select>
                     <Button size="sm" variant="outline" className="h-8" onClick={addEngineerScheme} title="Роль инженера-расчётчика (код задаётся вручную, блоки — из палитры)"><Plus className="mr-1 h-3.5 w-3.5" /> Роль инженера</Button>
@@ -671,7 +671,7 @@ export function SchemesTab() {
                             {isEng ? (
                                 <input value={s.name} onChange={(e) => setField(si, { name: e.target.value })} placeholder="Название роли (напр. Инженер 4%)" className="h-8 min-w-[160px] flex-1 border px-2 text-sm font-semibold" title="Роль инженера-расчётчика" />
                             ) : (
-                                <span className="text-sm font-semibold px-1" title="Роль (группа RetailCRM)">{s.name}</span>
+                                <span className="text-sm font-semibold px-1" title="Роль ОКК">{s.name}</span>
                             )}
                             {/* История мотивации: какая версия роли действовала на какую дату.
                                 Выбор версии открывает её состав блоков — так видно, по каким

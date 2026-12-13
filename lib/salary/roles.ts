@@ -1,97 +1,75 @@
 import { supabase } from '@/utils/supabase';
+import { ROLE_DISPLAY_ORDER, ROLE_LABELS } from '@/lib/access-control';
 
 // ============================================================================
-// Роль (схема ЗП) менеджера — из НАШЕГО реестра, а не из групп RetailCRM.
+// Роль (схема ЗП) менеджера — только из НАШЕГО реестра salary_manager_comp.
 //
-// Решение владельца 06.10.2026: «надо переключить на наш ОКК». Раньше схема
-// бралась только из группы пользователя в RetailCRM (код схемы = код группы).
-// В RetailCRM мы больше не работаем, и группы там разошлись с нашими схемами:
-// у Парфёновой, Матвеевой и Гордеевой группа стала «tes», схема называется
-// «menedzhery» — совпадения нет, и в расчёт не попадал НИКТО. Экран «Зарплата
-// ОП» за сентябрь писал «засчитанных заявок нет», хотя заявки есть: 47 за
-// месяц у троих менеджеров.
-//
-// Теперь порядок такой:
-//   1) запись в salary_manager_comp — наш реестр, он главный;
-//   2) если записи нет — группа RetailCRM, как раньше (для тех, кого к нам
-//      ещё не перенесли);
-//   3) ни того, ни другого → не в реестре ЗП.
-// При двух и более группах-кандидатах выбор по-прежнему за человеком.
+// История: до 06.10.2026 схема бралась из группы пользователя в RetailCRM,
+// потом группа осталась запасным путём. 13.12.2026 владелец: «мы с ритейлом не
+// связаны, у нас есть свои роли в ОКК» — группы RetailCRM убраны совсем:
+//   • роль менеджера = последняя запись в salary_manager_comp на дату;
+//   • нет записи → не в реестре ЗП (назначают в «Реестре ОП» или в «Менеджерах»);
+//   • новую роль в конструкторе выбирают из ролей ОКК (lib/access-control).
 // ============================================================================
+
+export interface SchemeOption {
+    code: string;
+    name: string;
+}
 
 export interface ManagerRole {
     managerId: number;
     name: string;
     active: boolean;
-    groups: { code: string; name: string }[]; // все группы менеджера из RetailCRM
-    candidates: string[]; // коды схем-кандидатов = группы, для которых заведена схема
-    resolved: string | null; // итог: авто (1) или выбор пользователя (2+), иначе null
-    needsChoice: boolean; // 2+ кандидата и валидный выбор ещё не сделан
+    resolved: string | null; // схема из реестра на дату, иначе null
 }
 
-/** Коды схем (ролей), действующих на дату — это и есть допустимые коды групп-ролей. */
-async function getSchemeCodes(asOf: string): Promise<Set<string>> {
+/** Действующие на дату схемы менеджеров (без архивных и инженерных) — варианты роли. */
+export async function listManagerSchemeOptions(asOf: string): Promise<SchemeOption[]> {
     const { data, error } = await supabase
         .from('salary_scheme')
-        .select('code,effective_from')
-        .lte('effective_from', asOf);
+        .select('code,name,effective_from,participant_kind,archived_at')
+        .lte('effective_from', asOf)
+        .order('effective_from', { ascending: false });
     if (error) throw error;
-    return new Set(((data as any[]) ?? []).map((r) => String(r.code)));
+    const seen = new Map<string, SchemeOption>();
+    for (const r of (data as any[]) ?? []) {
+        const code = String(r.code);
+        if (seen.has(code)) continue; // берём последнюю версию
+        if (r.archived_at || (r.participant_kind ?? 'manager') !== 'manager') { seen.set(code, null as any); continue; }
+        seen.set(code, { code, name: r.name ?? code });
+    }
+    return Array.from(seen.values()).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
 
-/** Роли всех менеджеров на дату asOf (кандидаты = группы, для которых есть схема). */
+/** Роли всех менеджеров на дату asOf — из нашего реестра. */
 export async function resolveManagerRoles(asOf: string): Promise<ManagerRole[]> {
-    const schemeCodes = await getSchemeCodes(asOf);
-
     const { data: mgrs, error: mErr } = await supabase
         .from('managers')
-        .select('id,first_name,last_name,active,raw_data');
+        .select('id,first_name,last_name,active');
     if (mErr) throw mErr;
 
-    // Выбор пользователя для конфликтных (2+) — последний на дату.
-    const { data: compRows } = await supabase
+    const { data: compRows, error: cErr } = await supabase
         .from('salary_manager_comp')
         .select('manager_id,scheme_code,effective_from')
         .lte('effective_from', asOf)
         .order('effective_from', { ascending: false });
-    const choice = new Map<number, string>();
+    if (cErr) throw cErr;
+    const latest = new Map<number, string | null>();
     for (const r of (compRows as any[]) ?? []) {
         const mid = Number(r.manager_id);
-        if (!choice.has(mid)) choice.set(mid, r.scheme_code);
+        if (!latest.has(mid)) latest.set(mid, r.scheme_code ?? null);
     }
 
-    const out: ManagerRole[] = [];
-    for (const m of (mgrs as any[]) ?? []) {
-        const rawGroups: any[] = Array.isArray(m.raw_data?.groups) ? m.raw_data.groups : [];
-        const groups = rawGroups.map((g) => ({ code: String(g.code), name: g.name ?? String(g.code) }));
-        // кандидат-роль = группа, для которой заведена схема (код схемы = код группы)
-        const candidates = Array.from(new Set(groups.map((g) => g.code).filter((c) => schemeCodes.has(c))));
-        let resolved: string | null = null;
-        let needsChoice = false;
-
-        // Наш реестр — первым: схема, назначенная в ОКК, перебивает группу CRM.
-        const own = choice.get(Number(m.id));
-        if (own && schemeCodes.has(own)) {
-            resolved = own;
-        } else if (candidates.length === 1) {
-            resolved = candidates[0];
-        } else if (candidates.length > 1) {
-            needsChoice = true;
-        }
-        out.push({
-            managerId: Number(m.id),
-            name: `${m.last_name ?? ''} ${m.first_name ?? ''}`.trim() || `#${m.id}`,
-            active: !!m.active,
-            groups,
-            candidates,
-            resolved,
-            needsChoice,
-        });
-    }
-    return out;
+    return ((mgrs as any[]) ?? []).map((m) => ({
+        managerId: Number(m.id),
+        name: `${m.last_name ?? ''} ${m.first_name ?? ''}`.trim() || `#${m.id}`,
+        active: !!m.active,
+        resolved: latest.get(Number(m.id)) ?? null,
+    }));
 }
 
-/** Сохраняет выбор схемы пользователем для конфликтного (2+ кандидата) менеджера. */
+/** Назначает менеджеру схему (роль) с даты. */
 export async function setManagerRoleChoice(params: {
     managerId: number;
     schemeCode: string;
@@ -105,13 +83,7 @@ export async function setManagerRoleChoice(params: {
     if (error) throw error;
 }
 
-/** Справочник групп пользователей RetailCRM (для выбора роли при создании схемы). */
-export async function listRetailcrmGroups(): Promise<{ code: string; name: string }[]> {
-    const { data, error } = await supabase
-        .from('retailcrm_dictionaries')
-        .select('item_code,item_name')
-        .eq('entity_type', 'userGroup')
-        .order('item_name', { ascending: true });
-    if (error) throw error;
-    return ((data as any[]) ?? []).map((r) => ({ code: r.item_code, name: r.item_name }));
+/** Справочник ролей ОКК — из него создают новую роль в конструкторе зарплаты. */
+export function listOkkRoles(): { code: string; name: string }[] {
+    return ROLE_DISPLAY_ORDER.map((code) => ({ code, name: ROLE_LABELS[code] }));
 }

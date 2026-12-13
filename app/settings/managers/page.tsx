@@ -5,14 +5,14 @@ import { saveManagerSettings, getSalaryRoster, saveSalaryRoster, saveManagerExte
 import Link from 'next/link';
 import { WORK_MODES } from '@/lib/sales-rop/work-mode';
 
-type RosterInfo = { inSalary: boolean; candidates: { code: string; name: string }[]; resolvedName: string | null; needsChoice: boolean };
 
 export default function ManagerSettingsPage() {
     const [managers, setManagers] = useState<any[]>([]);
     const [controlledIds, setControlledIds] = useState<Set<number>>(new Set());
     const [salaryIds, setSalaryIds] = useState<Set<number>>(new Set());
-    const [roster, setRoster] = useState<Record<number, RosterInfo>>({});
-    const [roleChoice, setRoleChoice] = useState<Record<number, string>>({}); // managerId → выбранная схема (для 2+ ролей)
+    const [roleOptions, setRoleOptions] = useState<{ code: string; name: string }[]>([]); // роли ЗП (наши схемы)
+    const [roleChoice, setRoleChoice] = useState<Record<number, string>>({}); // managerId → роль ЗП
+    const [origRoleChoice, setOrigRoleChoice] = useState<Record<number, string>>({});
     const [extensions, setExtensions] = useState<Record<number, string>>({}); // managerId → добавочный Телфина
     const [origExtensions, setOrigExtensions] = useState<Record<number, string>>({}); // исходные значения для диффа
     const [transferIds, setTransferIds] = useState<Set<number>>(new Set()); // на кого можно переводить входящий звонок
@@ -68,19 +68,18 @@ export default function ManagerSettingsPage() {
                 setOwnCrmIds(own);
                 setOrigOwnCrmIds(new Set(own));
 
-                // 3. Реестр ЗП (участие + роль из групп RetailCRM)
-                const rosterRows = await getSalaryRoster();
-                const rMap: Record<number, RosterInfo> = {};
+                // 3. Реестр ЗП (участие + роль из нашего реестра схем)
+                const roster = await getSalaryRoster();
                 const sIds = new Set<number>();
                 const choices: Record<number, string> = {};
-                for (const r of rosterRows) {
-                    rMap[r.managerId] = { inSalary: r.inSalary, candidates: r.candidates, resolvedName: r.resolvedName, needsChoice: r.needsChoice };
+                for (const r of roster.rows) {
                     if (r.inSalary) sIds.add(r.managerId);
                     if (r.resolved) choices[r.managerId] = r.resolved;
                 }
-                setRoster(rMap);
+                setRoleOptions(roster.options);
                 setSalaryIds(sIds);
                 setRoleChoice(choices);
+                setOrigRoleChoice(choices);
             } catch (e) {
                 console.error(e);
             } finally {
@@ -168,13 +167,15 @@ export default function ManagerSettingsPage() {
         setSaving(true);
         setSaveMessage('');
         try {
-            // Реестр ЗП: участники + выбор роли для конфликтных (2+ кандидата)
+            // Реестр ЗП: участники + роли, которые поменяли (пишутся с сегодняшнего дня)
             const choices = Array.from(salaryIds)
-                .filter((id) => (roster[id]?.candidates.length ?? 0) > 1 && roleChoice[id])
+                .filter((id) => roleChoice[id] && roleChoice[id] !== origRoleChoice[id])
                 .map((id) => ({ managerId: id, schemeCode: roleChoice[id] }));
             const salaryRes = await saveSalaryRoster(Array.from(salaryIds), choices);
             if (!salaryRes.success && salaryRes.errorType !== 'TABLE_MISSING') {
                 alert('Ошибка сохранения реестра ЗП: ' + (salaryRes.error || 'неизвестная'));
+            } else {
+                setOrigRoleChoice({ ...roleChoice });
             }
 
             // Добавочные Телфина — сохраняем только изменённые
@@ -320,7 +321,7 @@ export default function ManagerSettingsPage() {
             <div className="flex flex-col gap-4 mb-6">
                 {/* Mobile-first text */}
                 <p className="text-sm text-gray-500 font-medium">
-                    «Контроль» — анализ нарушений. «В ЗП» — участие в расчёте зарплаты (роль приходит из групп RetailCRM; при нескольких ролях выберите нужную). «Доб. Телфин» — внутренний номер для перевода звонка AI-секретарём (пусто = не настроено, перевод на оператора). «Перевод звонка» — входящий звонок от клиента этого человека переводится сразу на его добавочный; выключено — звонок идёт в общую очередь отдела. «Формат работы» — «Работа по Списку заказов»: менеджер сам выбирает заказ, как было; «Работа по Моему дню»: «Мой день» показывает план дня, затем по одному заказу, следующий — кнопкой «Дальше» после действий. «Наша CRM» — переезд менеджера: он работает только у нас, и его заказы RetailCRM тоже становятся нашими. По таким заказам данные из RetailCRM не принимаются и наружу не отправляются; новые заявки получают номер с буквой «А».
+                    «Контроль» — анализ нарушений. «В ЗП» — участие в расчёте зарплаты и роль, по которой считается зарплата (смена роли действует с сегодняшнего дня). «Доб. Телфин» — внутренний номер для перевода звонка AI-секретарём (пусто = не настроено, перевод на оператора). «Перевод звонка» — входящий звонок от клиента этого человека переводится сразу на его добавочный; выключено — звонок идёт в общую очередь отдела. «Формат работы» — «Работа по Списку заказов»: менеджер сам выбирает заказ, как было; «Работа по Моему дню»: «Мой день» показывает план дня, затем по одному заказу, следующий — кнопкой «Дальше» после действий. «Наша CRM» — переезд менеджера: он работает только у нас, и его заказы RetailCRM тоже становятся нашими. По таким заказам данные из RetailCRM не принимаются и наружу не отправляются; новые заявки получают номер с буквой «А».
                 </p>
                 <div className="flex flex-col gap-2 md:flex-row md:items-center">
                     <button
@@ -481,13 +482,11 @@ NOTIFY pgrst, 'reload config';`}
                                             <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${salaryIds.has(m.id) ? 'translate-x-4' : 'translate-x-0'}`} />
                                         </div>
                                     </button>
-                                    {salaryIds.has(m.id) && (roster[m.id]?.candidates.length ?? 0) > 1 ? (
-                                        <select value={roleChoice[m.id] ?? ''} onChange={(e) => setRoleChoice((prev) => ({ ...prev, [m.id]: e.target.value }))} className="border border-gray-300 rounded px-1 py-0.5 text-[10px]">
+                                    {salaryIds.has(m.id) ? (
+                                        <select value={roleChoice[m.id] ?? ''} onChange={(e) => setRoleChoice((prev) => ({ ...prev, [m.id]: e.target.value }))} className={`border rounded px-1 py-0.5 text-[10px] max-w-[140px] ${roleChoice[m.id] ? 'border-gray-300' : 'border-amber-400 text-amber-700'}`}>
                                             <option value="">— роль —</option>
-                                            {(roster[m.id]?.candidates ?? []).map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+                                            {roleOptions.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
                                         </select>
-                                    ) : salaryIds.has(m.id) && roster[m.id]?.resolvedName ? (
-                                        <span className="text-[9px] text-gray-500">{roster[m.id]?.resolvedName}</span>
                                     ) : null}
                                     <div className="flex items-center gap-1">
                                         <span className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Доб.</span>
@@ -580,8 +579,6 @@ NOTIFY pgrst, 'reload config';`}
                                         </td>
                                         <td className="p-4 md:p-6" onClick={(e) => e.stopPropagation()}>
                                             {(() => {
-                                                const info = roster[m.id];
-                                                const cands = info?.candidates ?? [];
                                                 const inSal = salaryIds.has(m.id);
                                                 return (
                                                     <div className="flex items-center gap-3">
@@ -590,18 +587,14 @@ NOTIFY pgrst, 'reload config';`}
                                                                 <div className={`w-3 h-3 md:w-4 md:h-4 bg-white rounded-full transition-all duration-300 ${inSal ? 'translate-x-5 md:translate-x-6' : 'translate-x-0'}`}></div>
                                                             </div>
                                                         </button>
-                                                        {!inSal ? null : cands.length === 0 ? (
-                                                            <span className="text-[10px] text-amber-600 font-medium">нет роли из групп RetailCRM</span>
-                                                        ) : cands.length === 1 ? (
-                                                            <span className="bg-gray-100 text-gray-700 px-2 py-1 rounded-full text-[10px] font-bold">{info?.resolvedName || cands[0].name}</span>
-                                                        ) : (
+                                                        {!inSal ? null : (
                                                             <select
                                                                 value={roleChoice[m.id] ?? ''}
                                                                 onChange={(e) => setRoleChoice((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                                                                className="border border-gray-300 rounded-lg px-2 py-1 text-xs"
+                                                                className={`border rounded-lg px-2 py-1 text-xs ${roleChoice[m.id] ? 'border-gray-300' : 'border-amber-400 text-amber-700'}`}
                                                             >
                                                                 <option value="">— выберите роль —</option>
-                                                                {cands.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+                                                                {roleOptions.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
                                                             </select>
                                                         )}
                                                     </div>
