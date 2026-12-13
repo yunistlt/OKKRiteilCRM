@@ -14,6 +14,10 @@ export async function GET() {
         const { data, error } = await supabase
             .from('managers')
             .select('*')
+            // Только работающие (ЗАКОН владельца: неактивных сущностей RetailCRM
+            // не показываем нигде). Уволенные и «удалён из RetailCRM» остаются
+            // в базе — на них ссылаются старые заказы и зарплата.
+            .eq('active', true)
             .order('last_name', { ascending: true, nullsFirst: false });
 
         if (error) throw error;
