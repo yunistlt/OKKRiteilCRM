@@ -110,7 +110,7 @@ export function TrainerButton() {
             type="button"
             onClick={() => window.dispatchEvent(new Event(TRAINER_OPEN_EVENT))}
             title="Обучение работе в ОКК"
-            className="flex h-9 items-center gap-1.5 px-3 text-xs font-black uppercase tracking-widest text-gray-600 hover:bg-gray-100"
+            className="flex h-9 md:h-6 items-center gap-1.5 px-3 text-xs font-black uppercase tracking-widest text-gray-600 hover:bg-gray-100"
         >
             🎓 Тренажёр
         </button>

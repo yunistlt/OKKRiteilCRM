@@ -28,11 +28,11 @@ export default function Header() {
 
     return (
         <header data-ui-audit-zone="header" className={`bg-white border-b border-border sticky top-0 z-50`}>
-            <div className="px-6 flex justify-between items-center h-14">
+            <div className="px-6 flex justify-between items-center h-14 md:h-7">
 
                 {/* Название раздела — первая крошка. Открытый поверх экран
                     добавляет свою, и по разделу можно вернуться назад. */}
-                <h1 className="flex min-w-0 items-center gap-2 text-base font-bold uppercase tracking-tight text-foreground">
+                <h1 className="flex min-w-0 items-center gap-2 text-base md:text-sm font-bold uppercase tracking-tight text-foreground">
                     {crumbs.length > 0 && crumbs[0].back ? (
                         <button
                             type="button"
@@ -69,7 +69,7 @@ export default function Header() {
                 {pathname === '/orders' && (
                     <Link
                         href="/orders/new"
-                        className="ml-4 shrink-0 bg-blue-600 px-3 py-1.5 text-xs font-black uppercase tracking-widest text-white hover:bg-blue-700"
+                        className="ml-4 shrink-0 bg-blue-600 px-3 py-1.5 md:py-0.5 text-xs font-black uppercase tracking-widest text-white hover:bg-blue-700"
                     >
                         + Новый заказ
                     </Link>
