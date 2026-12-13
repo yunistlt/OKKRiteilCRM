@@ -102,6 +102,21 @@ function moscow(iso: string | null | undefined): string {
     });
 }
 
+/** Дата записи комментария; у ручных записей без времени — только день. */
+function commentDate(at: string | null): string {
+    if (!at) return 'без даты';
+    const full = moscow(`${at}+03:00`);
+    return at.endsWith('T00:00:00') ? full.slice(0, 10) : full;
+}
+
+/** Дата следующего контакта; прошедшая — с пометкой, что контакт просрочен. */
+function nextContact(value: unknown): string | null {
+    if (!value) return null;
+    const day = String(value).slice(0, 10);
+    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
+    return day < today ? `${day} — дата уже прошла, контакт просрочен` : day;
+}
+
 function line(label: string, value: unknown): string | null {
     const text = value === null || value === undefined ? '' : String(value).trim();
     return text ? `- ${label}: ${text}` : null;
@@ -174,18 +189,24 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
         line('Должность контактного лица', o.dolzhnost),
         line('Город / место доставки', o.gorod_dostavki_menedzheram_op),
         line('Когда клиенту нужно оборудование', o.kogda_vam_nuzhno_chtoby_oborudovanie_uzhe_stoyalo),
-        line('Следующий контакт назначен на', o.data_kontakta ? String(o.data_kontakta).slice(0, 10) : null),
+        line('Следующий контакт назначен на', nextContact(o.data_kontakta)),
         line('Причина отмены', o.prichina_otmeny_text),
         line('Менеджер заказа (наш сотрудник)', orderManager ? [orderManager.last_name, orderManager.first_name].filter(Boolean).join(' ') : null),
         line('Заказов у этого покупателя всего', (ordersCountRes as any)?.count ?? null),
-        line('Комментарий клиента', o.customerComment ? clip(String(o.customerComment), 1500) : null),
+        // Письмо или заявка, с которых начался заказ, — это прошлое. Без пометки
+        // Анна выдавала их за свежую просьбу («клиент запросил ТКП 05.02»),
+        // пропуская декабрьский разговор.
+        line(
+            `Первоначальная заявка клиента (пришла при создании заказа ${moscow(o.created_at).slice(0, 10)}, это СТАРОЕ)`,
+            o.customerComment ? clip(String(o.customerComment), 1500) : null,
+        ),
         line('Комментарий к статусу', o.statusComment),
     ].filter(Boolean);
 
     // ── Комментарий менеджера: лента, свежие сверху ──────────────────────────
     const comments = parseComment(o.managerComment).slice(0, MAX_COMMENT_ENTRIES);
     const commentText = comments.length
-        ? comments.map((c) => `- ${c.at ? moscow(c.at + '+03:00') : 'без даты'}: ${c.text}`).join('\n')
+        ? comments.map((c) => `- ${commentDate(c.at)}: ${c.text}`).join('\n')
         : 'нет';
 
     // ── История заказа: смены статуса, свежие сверху. Записи комментария уже
