@@ -60,8 +60,14 @@ const IVR_PHRASE = new RegExp(
         'перезвоните позднее',
         'нажмите',
         'не молчите',
-        'вы позвонили в',
+        'вы позвонили',
         'добро пожаловать',
+        'приветствует',
+        'тоновом режиме',
+        'тональном режиме',
+        'ответа оператора',
+        'прослушать меню',
+        'соединения с',
         'ждите на линии',
         'смс-сообщени',
     ].join('|'),
@@ -100,6 +106,24 @@ function moscow(iso: string | null | undefined): string {
         hour: '2-digit',
         minute: '2-digit',
     });
+}
+
+const DONE_STEPS: Array<{ name: string; pattern: RegExp }> = [
+    { name: 'КП отправлено', pattern: /кп\s+(?:еще раз\s+|ещё раз\s+)?отправ|отправ[а-я]*\s+(?:[а-я]+\s+)?кп/i },
+    { name: 'счёт выставлен', pattern: /сч[её]т\s+(?:выставл|отправл)|выставил[аи]?\s+сч[её]т/i },
+    { name: 'договор отправлен', pattern: /договор\s+отправл|отправил[аи]?\s+договор/i },
+];
+
+/** Сделанные шаги с датами записей, где они упомянуты (свежие первыми). */
+export function alreadyDone(entries: Array<{ at: string | null; text: string }>): string | null {
+    const parts: string[] = [];
+    for (const step of DONE_STEPS) {
+        const dates = entries
+            .filter((e) => step.pattern.test(e.text))
+            .map((e) => (e.at ? commentDate(e.at).slice(0, 10) : 'без даты'));
+        if (dates.length) parts.push(`${step.name} (${Array.from(new Set(dates)).slice(0, 3).join(', ')})`);
+    }
+    return parts.length ? parts.join('; ') : null;
 }
 
 /** Дата записи комментария; у ручных записей без времени — только день. */
@@ -205,6 +229,11 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
 
     // ── Комментарий менеджера: лента, свежие сверху ──────────────────────────
     const comments = parseComment(o.managerComment).slice(0, MAX_COMMENT_ENTRIES);
+    // Что уже сделано по заказу — отдельной строкой: иначе Анна советовала
+    // «выставить счёт, как просил клиент» по заявке, на которую КП отправляли трижды.
+    const doneSteps = alreadyDone(comments);
+    if (doneSteps) facts.push(`- Уже сделано (по комментарию менеджера): ${doneSteps}`);
+
     const commentText = comments.length
         ? comments.map((c) => `- ${commentDate(c.at)}: ${c.text}`).join('\n')
         : 'нет';
