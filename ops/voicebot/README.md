@@ -28,7 +28,7 @@ OpenAI закрыт (403), а фиксированный сценарий не �
 /root/voicebot/setup-sip.sh        # подключить добавочный из sip.env
 /root/voicebot/call.sh 79990000000 # пробный звонок
 journalctl -u okk-voicebot -f      # журнал бота
-asterisk -rx "pjsip show registrations"
+asterisk -rx "pjsip show endpoint telphin"
 ```
 
 `sip.env` (права 600, в репозиторий не кладём):

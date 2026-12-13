@@ -1,5 +1,6 @@
 #!/bin/bash
-# Подключает добавочный Телфина к Asterisk. Данные — из /root/voicebot/sip.env:
+# Подключает добавочный Телфина к Asterisk — только для исходящих, без регистрации
+# (входящие на добавочный остаются у его владельца). Данные — из /root/voicebot/sip.env:
 #   SIP_LOGIN=12037*1xx
 #   SIP_PASSWORD=...
 set -e
@@ -36,14 +37,8 @@ endpoint=telphin
 match=46.229.220.0/22
 match=79.175.8.0/22
 
-[telphin-reg]
-type=registration
-outbound_auth=telphin-auth
-server_uri=sip:corp.telphin.ru
-client_uri=sip:${SIP_LOGIN}@corp.telphin.ru
-contact_user=${SIP_LOGIN}
-retry_interval=60
 CONF
 chmod 600 /etc/asterisk/pjsip_telphin.conf /root/voicebot/sip.env
 asterisk -rx "core reload" >/dev/null; sleep 4
-asterisk -rx "pjsip show registrations"
+asterisk -rx "pjsip show endpoint telphin" | grep -E "Endpoint:|outbound_auth|from_user"
+echo "Готово: бот звонит с этого добавочного без регистрации — входящие на него не перехватывает."
