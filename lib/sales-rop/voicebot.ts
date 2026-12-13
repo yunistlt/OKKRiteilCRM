@@ -222,11 +222,9 @@ export type BotResultInput = {
 
 /** Итог звонка бота: событие в журнал и сообщение менеджеру. Задачу не закрывает. */
 export async function saveBotResult(input: BotResultInput, now = new Date()): Promise<{ ok: boolean; reason?: string }> {
-    const [stored] = await loadStoredTasks({ ids: [input.taskId] });
-    if (!stored) return { ok: false, reason: 'задачи нет' };
-    // Рекламация / производство — по текущему статусу заказа (старые задачи без отметки).
-    const [evaluated] = (await evaluateStored([stored], await loadMissedSettings(), now, false)).tasks;
-    const task = { ...stored, service: evaluated?.service ?? stored.service };
+    // Рекламация / производство loadStoredTasks отмечает по текущему статусу заказа.
+    const [task] = await loadStoredTasks({ ids: [input.taskId] });
+    if (!task) return { ok: false, reason: 'задачи нет' };
     const bot = (await loadBotCalls([task.id])).get(task.id);
     if (!bot) return { ok: false, reason: 'бот эту задачу не брал' };
     if (bot.outcome) return { ok: true, reason: 'итог уже записан' };
