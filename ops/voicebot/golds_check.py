@@ -4,7 +4,7 @@
 Запускать после любой правки текстов (bot.py или настройки ИИ-РОП):
     venv/bin/python golds_check.py            # проверить
     venv/bin/python golds_check.py --save     # перезаписать эталон (только по слову владельца)
-Эталон: golds/<сценарий>.json (текст) и golds/<сценарий>.wav (запись).
+Эталон: golds/gold-<сценарий>.json (текст) и golds/gold-<сценарий>.wav (запись).
 """
 import glob, json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -65,8 +65,8 @@ def main():
             print("   ", l)
         failed += bool(bad)
         if save and not bad:
-            (GOLDS / f"{sc}.json").write_text(json.dumps({"dialog": lines, "facts": d.get("facts"), "transfer": d.get("transfer")}, ensure_ascii=False, indent=1))
-            shutil.copy(ROOT / "demo" / f"разговор-{sc}.wav", GOLDS / f"{sc}.wav")
+            (GOLDS / f"gold-{sc}.json").write_text(json.dumps({"dialog": lines, "facts": d.get("facts"), "transfer": d.get("transfer")}, ensure_ascii=False, indent=1))
+            shutil.copy(ROOT / "demo" / f"разговор-{sc}.wav", GOLDS / f"gold-{sc}.wav")
     sys.exit(1 if failed else 0)
 
 
