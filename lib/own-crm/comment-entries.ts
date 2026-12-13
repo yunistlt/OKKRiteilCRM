@@ -44,49 +44,118 @@ export type CommentEntry = {
  */
 const STAMP = /^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?:[ ,]+(\d{2}):(\d{2}))?(?:\s*([^:\n]{0,60}):)?\s*/;
 
-/** Год записи без года: текущий, а если так дата ушла бы в будущее — прошлый. */
-function yearOfUndatedEntry(month: number, day: number, now: Date): number {
-    const year = now.getFullYear();
-    const candidate = new Date(year, month - 1, day);
+type Draft = CommentEntry & { undated?: { month: number; day: number; time: string } };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Насколько запись может быть раньше предыдущей и остаться в том же году. */
+const BACKSTEP_DAYS = 7;
+
+function iso(year: number, month: number, day: number, time: string): string {
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${time}:00`;
+}
+
+function asDay(value: string | Date): Date {
+    const d = new Date(value);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+/**
+ * Годы записям без года. Старые записи люди вели сверху вниз по порядку:
+ * «17.09 … 19.11 … 20.01 … 28.04». Год меняется там, где дата пошла назад.
+ *
+ * Есть дата заведения заказа — идём от неё вперёд: первая запись того же года,
+ * дальше год прибавляется при каждом откате даты. Нет даты — идём от
+ * последней записи назад: она текущего года (или прошлого, если ушла бы
+ * в будущее), каждая выше неё — на год раньше там, где дата больше.
+ *
+ * Раньше каждой записи без года давали текущий год, и прошлогоднее «19.11
+ * закупка на 2026 год» читалось как свежее: Анна писала «закупка в 2027».
+ */
+function assignYears(drafts: Draft[], now: Date, startedAt: string | Date | null | undefined): void {
+    const undated = drafts.filter((d) => d.undated);
+    if (!undated.length) return;
     const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    return candidate > tomorrow ? year - 1 : year;
+
+    if (startedAt && !Number.isNaN(new Date(startedAt).getTime())) {
+        let cursor = asDay(startedAt);
+        const dates: Date[] = [];
+        for (const d of undated) {
+            const { month, day } = d.undated!;
+            let candidate = new Date(cursor.getFullYear(), month - 1, day);
+            if (candidate.getTime() < cursor.getTime() - BACKSTEP_DAYS * DAY_MS) {
+                candidate = new Date(cursor.getFullYear() + 1, month - 1, day);
+            }
+            dates.push(candidate);
+            if (candidate > cursor) cursor = candidate;
+        }
+        if (dates.every((date) => date <= tomorrow)) {
+            undated.forEach((d, i) => {
+                const { month, day, time } = d.undated!;
+                d.at = iso(dates[i].getFullYear(), month, day, time);
+            });
+            return;
+        }
+        // Счёт от заведения увёл в будущее — записи не по порядку; считаем с конца.
+    }
+
+    let next: Date | null = null;
+    for (let i = undated.length - 1; i >= 0; i--) {
+        const { month, day, time } = undated[i].undated!;
+        let year: number;
+        if (!next) {
+            year = now.getFullYear();
+            if (new Date(year, month - 1, day) > tomorrow) year -= 1;
+        } else {
+            year = next.getFullYear();
+            if (new Date(year, month - 1, day).getTime() > next.getTime() + BACKSTEP_DAYS * DAY_MS) year -= 1;
+        }
+        const date = new Date(year, month - 1, day);
+        undated[i].at = iso(year, month, day, time);
+        if (!next || date < next) next = date;
+    }
 }
 
 /**
  * Лента записей из одного поля. Старые комментарии писались как придётся —
  * «29.09 приостановка счетов…», «01.10недозвон», — поэтому всё, что не
  * разобралось меткой, остаётся одной записью без даты, а не теряется.
+ *
+ * `startedAt` — когда заведён заказ: по нему точнее всего восстанавливается
+ * год старых записей без года.
  */
-export function parseComment(value: string | null | undefined, now: Date = new Date()): CommentEntry[] {
+export function parseComment(
+    value: string | null | undefined,
+    now: Date = new Date(),
+    startedAt?: string | Date | null,
+): CommentEntry[] {
     const text = String(value ?? '').replace(/\r\n/g, '\n').trim();
     if (!text) return [];
 
-    const entries: CommentEntry[] = [];
-    let current: CommentEntry | null = null;
+    const drafts: Draft[] = [];
+    let current: Draft | null = null;
 
     for (const line of text.split('\n')) {
         const match = STAMP.exec(line.trim());
         if (match) {
-            if (current) entries.push(current);
+            if (current) drafts.push(current);
             const [, dd, mm, yyyy, hh, mi] = match;
-            // Года в старых записях нет — считаем текущий: комментарии ведут
-            // по идущим сейчас заказам, а для порядка в ленте год нужен. Запись
-            // не может быть из будущего: «26.12» в декабрьском заказе, прочитанная
-            // 13 декабря, — это прошлый год (Анна по такой дате писала «последний
-            // контакт 26.12.2026» и советовала звонить в прошедшем январе).
-            const year = yyyy ?? String(yearOfUndatedEntry(Number(mm), Number(dd), now));
+            const time = `${hh ?? '00'}:${mi ?? '00'}`;
             current = {
-                at: `${year}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh ?? '00'}:${mi ?? '00'}:00`,
+                at: yyyy ? iso(Number(yyyy), Number(mm), Number(dd), time) : null,
                 text: line.trim().slice(match[0].length).trim(),
+                undated: yyyy ? undefined : { month: Number(mm), day: Number(dd), time },
             };
             continue;
         }
         if (current) current.text = `${current.text}\n${line}`.trim();
         else current = { at: null, text: line };
     }
-    if (current) entries.push(current);
+    if (current) drafts.push(current);
 
-    return entries
+    assignYears(drafts, now, startedAt);
+
+    return drafts
+        .map(({ at, text: body }) => ({ at, text: body }))
         .filter((entry) => entry.text.trim())
         .sort((a, b) => {
             // Без даты — вниз: такие записи старые, их писали до меток.

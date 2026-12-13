@@ -228,7 +228,7 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
     ].filter(Boolean);
 
     // ── Комментарий менеджера: лента, свежие сверху ──────────────────────────
-    const comments = parseComment(o.managerComment).slice(0, MAX_COMMENT_ENTRIES);
+    const comments = parseComment(o.managerComment, new Date(), o.created_at).slice(0, MAX_COMMENT_ENTRIES);
     // Что уже сделано по заказу — отдельной строкой: иначе Анна советовала
     // «выставить счёт, как просил клиент» по заявке, на которую КП отправляли трижды.
     const doneSteps = alreadyDone(comments);
