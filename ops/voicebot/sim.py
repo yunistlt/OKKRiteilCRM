@@ -1,6 +1,7 @@
 """Симуляция перевода без людей: клиент и менеджер — роботы Asterisk.
 python sim.py            — клиент, менеджер берёт трубку
 python sim.py busy       — клиент, менеджер не берёт 25 с
+python sim.py pair       — звонят двое: первый не берёт, второй берёт (кто взял — в <uuid>.peer)
 python sim.py complaint  — известный клиент с рекламацией → специалист по рекламациям
 python sim.py shipping   — известный клиент спрашивает дату отгрузки → логист
 Маршрут (texts.routing) — из sim-routing.json: его пишет ОКК (routingText), как в бою.
@@ -44,7 +45,7 @@ if __name__ == "__main__":
     texts = json.loads(Path("/root/voicebot/sim-texts.json").read_text())
     routing = json.loads(Path("/root/voicebot/sim-routing.json").read_text()) if Path("/root/voicebot/sim-routing.json").exists() else {}
     texts["routing"] = routing.get(service or "sales", "")
-    sales = ["busy"] if mode == "busy" else ["sim"]
+    sales = {"busy": ["busy"], "pair": ["busy", "sim"]}.get(mode, ["sim"])
     task = {"id": 0, "phone": "sim", "orderNumber": "45664" if service else None, "service": service,
             "extension": sales[0], "transfer": {"sales": sales, "complaint": ["sim"], "shipping": ["sim"]}}
     (bot.TASKS / f"{cid}.json").write_text(json.dumps({"task": task, "texts": texts}, ensure_ascii=False))

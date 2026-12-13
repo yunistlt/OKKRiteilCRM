@@ -216,12 +216,17 @@ export type BotResultInput = {
     facts: BotFacts;
     dialog: Array<{ who: string; text?: string; t?: number }>;
     endedAt?: string;
+    /** Добавочный, с которого взяли трубку при соединении. */
+    answeredBy?: string;
 };
 
 /** Итог звонка бота: событие в журнал и сообщение менеджеру. Задачу не закрывает. */
 export async function saveBotResult(input: BotResultInput, now = new Date()): Promise<{ ok: boolean; reason?: string }> {
-    const [task] = await loadStoredTasks({ ids: [input.taskId] });
-    if (!task) return { ok: false, reason: 'задачи нет' };
+    const [stored] = await loadStoredTasks({ ids: [input.taskId] });
+    if (!stored) return { ok: false, reason: 'задачи нет' };
+    // Рекламация / производство — по текущему статусу заказа (старые задачи без отметки).
+    const [evaluated] = (await evaluateStored([stored], await loadMissedSettings(), now, false)).tasks;
+    const task = { ...stored, service: evaluated?.service ?? stored.service };
     const bot = (await loadBotCalls([task.id])).get(task.id);
     if (!bot) return { ok: false, reason: 'бот эту задачу не брал' };
     if (bot.outcome) return { ok: true, reason: 'итог уже записан' };
@@ -242,26 +247,40 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         ended_at: endedAt,
     });
 
-    // Соединил и менеджер взял трубку — это и есть разговор менеджера: задача закрыта.
-    if (input.outcome === 'transferred') {
-        await closeTask(task, 'talked', 'Василиса соединила с менеджером', endedAt);
-    }
-
-    // Не дозвонилась или не соединила по новому номеру — заявку и задачу отдаём
-    // поровну по нагрузке, а не тому, на чей добавочный шёл звонок (Андрей
-    // 13.12.2026: «так всё свалили на Женю»). Реклама и ошибка номером — не клиент.
+    // Заявка с нового номера — не тому, на чей добавочный шёл звонок (Андрей
+    // 13.12.2026: «так всё свалили на Женю»):
+    //   соединила — тому, кто взял трубку;
+    //   не дозвонилась / не соединила — поровну по нагрузке.
+    // Реклама и ошибка номером — не клиент; свои клиенты и рекламации — без передачи.
     let managerId = task.managerId;
     const kind = input.facts?.kind;
-    if (input.outcome !== 'transferred' && task.orderCreated && !task.clientKnown && !task.service && kind !== 'spam' && kind !== 'wrong') {
-        managerId = (await rebalanceNewLead(task).catch((e: any) => {
-            console.warn('[voicebot] заявку не раздали:', e?.message);
-            return null;
-        })) ?? task.managerId;
+    const newLead = task.orderCreated && !task.clientKnown && !task.service;
+    const move = async (pick: () => Promise<{ managerId: number; reason: string } | null>) => {
+        try {
+            const to = await pick();
+            if (to) managerId = await moveNewLead(task, to.managerId, to.reason);
+        } catch (e: any) {
+            console.warn('[voicebot] заявку не передали:', e?.message);
+        }
+    };
+    if (newLead && input.outcome === 'transferred' && input.answeredBy) {
+        await move(() => managerByExtension(input.answeredBy as string));
+    } else if (newLead && input.outcome !== 'transferred' && kind !== 'spam' && kind !== 'wrong') {
+        await move(async () => {
+            const a = await assignManagerForNewOrder({});
+            return { managerId: a.managerId, reason: `Василиса не соединила — по правилу распределения: ${a.reason}` };
+        });
+    }
+
+    // Соединил и менеджер взял трубку — это и есть разговор менеджера: задача закрыта.
+    if (input.outcome === 'transferred') {
+        await closeTask({ ...task, managerId }, 'talked', 'Василиса соединила с менеджером', endedAt);
     }
 
     const summary = botSummary({ ...bot, endedAt, outcome: input.outcome, facts: input.facts ?? {}, seconds: input.seconds });
     // Пока звонила Василиса, менеджер о задаче не знал — сообщаем при любом исходе, кроме соединения.
-    if (managerId && input.outcome !== 'transferred') {
+    // Рекламация / производство — продажам не пишем (владелец 13.12.2026: «никуда»).
+    if (managerId && input.outcome !== 'transferred' && !task.service) {
         const order = task.orderNumber ? ` (заявка №${task.orderNumber})` : '';
         try {
             await sendNotification('sales.missed_call_dm', `🤖 ${formatPhone(task.phone)}${order}\n${summary}\nЗадача «перезвонить» — у вас в «Моём дне».`, {
@@ -275,23 +294,26 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
     return { ok: true };
 }
 
+/** Активный менеджер с этим добавочным Телфина. */
+async function managerByExtension(ext: string): Promise<{ managerId: number; reason: string } | null> {
+    const { data } = await supabase.from('managers').select('id, active').eq('telphin_extension', ext).eq('active', true).limit(1).maybeSingle();
+    return data ? { managerId: Number((data as any).id), reason: `Василиса соединила — трубку взял добавочный ${ext}` } : null;
+}
+
 /**
- * Заявка с нового номера — менеджеру по правилу распределения заявок
- * (поровну по нагрузке, отпускники пропускаются). Телефон в правило не
- * передаём: иначе «владельцем клиента» окажется тот же менеджер — заявку на
- * этот номер завели минуту назад на него. Вместе с заказом переходит задача.
+ * Передать заявку с нового номера и задачу по ней другому менеджеру. Заказ —
+ * через editOrder (в истории «Система»), задача — сменой менеджера у события.
  */
-async function rebalanceNewLead(task: { id: number; managerId: number | null; orderId: number | null }): Promise<number | null> {
-    const pick = await assignManagerForNewOrder({});
-    if (!pick.managerId || pick.managerId === task.managerId) return task.managerId;
+async function moveNewLead(task: { id: number; managerId: number | null; orderId: number | null }, to: number, reason: string): Promise<number | null> {
+    if (!to || to === task.managerId) return task.managerId;
     if (task.orderId) {
-        const res = await editOrder(Number(task.orderId), { managerId: pick.managerId, actorBot: 'voicebot' });
+        const res = await editOrder(Number(task.orderId), { managerId: to, actorBot: 'voicebot' });
         if (!res.ok) throw new Error(res.reason);
     }
     const { data: row } = await supabase.from('sales_rop_now_event').select('payload').eq('id', task.id).maybeSingle();
-    const payload = { ...((row as any)?.payload ?? {}), reason: `Василиса не соединила — по правилу распределения: ${pick.reason}` };
-    await supabase.from('sales_rop_now_event').update({ manager_id: pick.managerId, payload }).eq('id', task.id);
-    return pick.managerId;
+    const payload = { ...((row as any)?.payload ?? {}), reason };
+    await supabase.from('sales_rop_now_event').update({ manager_id: to, payload }).eq('id', task.id);
+    return to;
 }
 
 /** День Василисы для «Дня отдела»: кому звонила сегодня и чем кончилось. */

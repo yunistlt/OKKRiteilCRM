@@ -404,6 +404,8 @@ export async function registerMissedCall(
                 state.talkCall?.telphin_call_id ?? null,
             );
         }
+    } else if (target.service) {
+        // Рекламация / производство — не продажи: менеджеру не пишем (владелец 13.12.2026).
     } else if (settings.bot.enabled && isBotTask(target)) {
         // Сначала звонит Василиса; менеджер узнает о задаче из её итога.
     } else if (!opts.backfill && target.managerId && isWorkTime(now, settings.hours)) {
@@ -600,10 +602,31 @@ export async function loadBotCalls(taskIds: number[]): Promise<Map<number, BotCa
 }
 
 /** Состояние задач по звонкам: попытки, срок, закрытие. Закрытые пишутся событием. */
+/**
+ * Рекламация / производство — по ТЕКУЩЕМУ статусу заказа задачи, а не только
+ * по отметке при заведении: так ловятся и задачи, заведённые до правила, и
+ * заказ, ушедший в рекламацию позже. Своему клиенту с живой сделкой задача
+ * указывает на живой заказ — его статус рабочий, это не сюда.
+ */
+async function serviceByOrderStatus(list: StoredTask[], s: MissedSettings): Promise<Map<number, ServiceKind>> {
+    const out = new Map<number, ServiceKind>();
+    const need = list.filter((t) => t.clientKnown && !t.service && t.orderId);
+    if (!need.length || (!s.bot.complaintStatuses.size && !s.bot.shippingStatuses.size)) return out;
+    const { data } = await supabase.from('orders').select('id, status').in('id', Array.from(new Set(need.map((t) => Number(t.orderId)))));
+    const statusOf = new Map(((data ?? []) as any[]).map((o) => [Number(o.id), String(o.status ?? '')]));
+    for (const t of need) {
+        const st = statusOf.get(Number(t.orderId)) ?? '';
+        if (s.bot.complaintStatuses.has(st)) out.set(t.id, 'complaint');
+        else if (s.bot.shippingStatuses.has(st)) out.set(t.id, 'shipping');
+    }
+    return out;
+}
+
 export async function evaluateStored(list: StoredTask[], s: MissedSettings, now: Date, write: boolean): Promise<{ tasks: MissedTask[]; closed: number }> {
     if (!list.length) return { tasks: [], closed: 0 };
     const calls = await callsByKey(Array.from(new Set(list.map((t) => t.phoneKey))), list.map((t) => t.firstMissedAt).sort()[0]);
     const bots = await loadBotCalls(list.map((t) => t.id));
+    const serviceNow = await serviceByOrderStatus(list, s);
     let closed = 0;
     const tasks: MissedTask[] = [];
     for (const t of list) {
@@ -642,7 +665,7 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
             orderNumber: t.orderNumber,
             orderCreated: t.orderCreated,
             clientKnown: t.clientKnown,
-            service: t.service,
+            service: t.service ?? serviceNow.get(t.id) ?? null,
             state,
             closeReason,
             closedAt,
@@ -714,6 +737,10 @@ export async function loadMissedForManager(params: {
     // Пока задачу может взять Василиса, менеджер её не видит.
     const botOpts = { enabled: settings.bot.enabled };
     return tasks
+        // Рекламация и производство — не продажи: этими заказами занимаются
+        // специалист по рекламациям и логист, в «Мой день» менеджеру не идут
+        // (владелец 13.12.2026). Звонит Василиса и соединяет с ними.
+        .filter((t) => !t.service)
         .filter((t) => !awaitingBot(t, now, botOpts))
         .filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
 }
