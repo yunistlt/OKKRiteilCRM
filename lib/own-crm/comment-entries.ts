@@ -44,12 +44,20 @@ export type CommentEntry = {
  */
 const STAMP = /^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?:[ ,]+(\d{2}):(\d{2}))?(?:\s*([^:\n]{0,60}):)?\s*/;
 
+/** Год записи без года: текущий, а если так дата ушла бы в будущее — прошлый. */
+function yearOfUndatedEntry(month: number, day: number, now: Date): number {
+    const year = now.getFullYear();
+    const candidate = new Date(year, month - 1, day);
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return candidate > tomorrow ? year - 1 : year;
+}
+
 /**
  * Лента записей из одного поля. Старые комментарии писались как придётся —
  * «29.09 приостановка счетов…», «01.10недозвон», — поэтому всё, что не
  * разобралось меткой, остаётся одной записью без даты, а не теряется.
  */
-export function parseComment(value: string | null | undefined): CommentEntry[] {
+export function parseComment(value: string | null | undefined, now: Date = new Date()): CommentEntry[] {
     const text = String(value ?? '').replace(/\r\n/g, '\n').trim();
     if (!text) return [];
 
@@ -62,8 +70,11 @@ export function parseComment(value: string | null | undefined): CommentEntry[] {
             if (current) entries.push(current);
             const [, dd, mm, yyyy, hh, mi] = match;
             // Года в старых записях нет — считаем текущий: комментарии ведут
-            // по идущим сейчас заказам, а для порядка в ленте год нужен.
-            const year = yyyy ?? String(new Date().getFullYear());
+            // по идущим сейчас заказам, а для порядка в ленте год нужен. Запись
+            // не может быть из будущего: «26.12» в декабрьском заказе, прочитанная
+            // 13 декабря, — это прошлый год (Анна по такой дате писала «последний
+            // контакт 26.12.2026» и советовала звонить в прошедшем январе).
+            const year = yyyy ?? String(yearOfUndatedEntry(Number(mm), Number(dd), now));
             current = {
                 at: `${year}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh ?? '00'}:${mi ?? '00'}:00`,
                 text: line.trim().slice(match[0].length).trim(),

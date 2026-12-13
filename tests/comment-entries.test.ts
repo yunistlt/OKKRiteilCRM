@@ -41,4 +41,12 @@ describe('старые записи без года', () => {
         expect(entries[0].text).toBe('недозвон');
         expect(entries[1].text).toBe('созвон');
     });
+
+    it('запись без года не уходит в будущее: «26.12», прочитанная 13.12, — прошлый год', () => {
+        const now = new Date(2026, 11, 13, 12, 0);
+        const entries = parseComment('26.12 ждёт ответа инженера\n10.12 недозвон', now);
+        const byText = new Map(entries.map((e) => [e.text, e.at]));
+        expect(byText.get('ждёт ответа инженера')).toBe('2025-12-26T00:00:00');
+        expect(byText.get('недозвон')).toBe('2026-12-10T00:00:00');
+    });
 });
