@@ -16,6 +16,7 @@ import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, missedReason, moscowClock } from '@/lib/sales-rop/missed-calls-rules';
+import { botSummary } from '@/lib/sales-rop/voicebot-rules';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
     BLOCK_TITLES,
@@ -723,7 +724,11 @@ export async function loadNow(params: {
                 orderCreated: m.orderCreated,
                 clientKnown: m.clientKnown,
             }, date),
-            advice: null,
+            // Что узнал голосовой помощник, если он звонил первым.
+            advice: (() => {
+                const said = botSummary(m.bot);
+                return said ? { action: said, why: null, offer: null } : null;
+            })(),
             phone: m.phone,
             contactDate: null,
             why: null,

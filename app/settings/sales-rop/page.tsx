@@ -533,6 +533,17 @@ function Field({
         );
     }
 
+    if (item.kind === 'longtext') {
+        return (
+            <textarea
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                rows={Math.min(24, Math.max(3, value.split('\n').length + 1))}
+                style={{ ...inputStyle, width: '100%', fontFamily: 'inherit', lineHeight: 1.4, resize: 'vertical' }}
+            />
+        );
+    }
+
     return <input value={value} onChange={(e) => onChange(e.target.value)} style={inputStyle} />;
 }
 

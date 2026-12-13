@@ -1,0 +1,140 @@
+/**
+ * Голосовой бот перезвона ↔ задачи «перезвонить» (решения владельца 13.12.2026).
+ *
+ * Сервер бота (ops/voicebot, Москва) сам ходит к нам — как воркер расшифровки:
+ *   1. GET  /api/telphin/voicebot/claim  — «дай, кому звонить»: задача с нового
+ *      номера, бот ещё не звонил, менеджер ещё не набирал, рабочее время.
+ *      Отмечаем событием missed_bot_call — второй раз эту задачу не выдадим.
+ *      Вместе с задачей отдаём тексты Ирины из настроек ИИ-РОП.
+ *   2. POST /api/telphin/voicebot/result — итог: что узнал бот. Пишем событием
+ *      missed_bot_result, менеджеру — сообщение. Задача остаётся менеджеру.
+ *
+ * Своих таблиц нет — события в журнале «Моего дня», как у задач пропущенных.
+ * Нагрузка: бот спрашивает раз в 20 с и только в рабочее время (≈3 запроса в минуту).
+ */
+import { supabase } from '@/utils/supabase';
+import { sendNotification } from '@/lib/notify/send';
+import {
+    EV_BOT_CALL,
+    EV_BOT_RESULT,
+    addEvent,
+    evaluateStored,
+    loadBotCalls,
+    loadMissedSettings,
+    loadStoredTasks,
+} from '@/lib/sales-rop/missed-calls';
+import { formatPhone, isWorkTime } from '@/lib/sales-rop/missed-calls-rules';
+import {
+    botSummary,
+    dialNumber,
+    pickBotTask,
+    type BotFacts,
+    type BotOutcome,
+} from '@/lib/sales-rop/voicebot-rules';
+
+export type VoicebotSettings = {
+    enabled: boolean;
+    maxAgeMinutes: number;
+    greeting: string;
+    prompt: string;
+};
+
+export async function loadVoicebotSettings(): Promise<VoicebotSettings> {
+    const { data } = await supabase.from('sales_rop_settings').select('key, value').like('key', 'voicebot_%');
+    const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
+    const age = Number(map.get('voicebot_max_age_minutes'));
+    return {
+        enabled: map.get('voicebot_enabled') === 'true',
+        maxAgeMinutes: Number.isFinite(age) && age > 0 ? age : 120,
+        greeting: (map.get('voicebot_greeting') ?? '').trim(),
+        prompt: (map.get('voicebot_prompt') ?? '').trim(),
+    };
+}
+
+export type BotClaim =
+    | { task: null; reason: string }
+    | { task: { id: number; dial: string; phone: string; orderNumber: string | null }; texts: { greeting: string; prompt: string } };
+
+/** Выдать боту одну задачу (или объяснить, почему нечего). */
+export async function claimBotCall(now = new Date()): Promise<BotClaim> {
+    const vb = await loadVoicebotSettings();
+    if (!vb.enabled) return { task: null, reason: 'помощник выключен в настройках' };
+    const s = await loadMissedSettings();
+    if (!s.enabled) return { task: null, reason: 'задачи пропущенных выключены' };
+    if (!isWorkTime(now, s.hours)) return { task: null, reason: 'нерабочее время' };
+
+    // Свежие задачи (с запасом на паузу) — старее бот не берёт.
+    const since = new Date(now.getTime() - (vb.maxAgeMinutes + 60) * 60e3).toISOString();
+    const stored = (await loadStoredTasks({ since })).filter((t) => t.state === 'open' && t.orderCreated && !t.clientKnown);
+    if (!stored.length) return { task: null, reason: 'нет новых номеров' };
+
+    const { tasks } = await evaluateStored(stored, s, now, false);
+    const pick = pickBotTask(tasks.map((t) => ({ ...t, botCalled: Boolean(t.bot) })), now, {
+        graceSeconds: s.graceSeconds,
+        maxAgeMinutes: vb.maxAgeMinutes,
+    });
+    if (!pick) return { task: null, reason: 'некому звонить' };
+    const dial = dialNumber(pick.phone);
+    if (!dial) return { task: null, reason: 'номер не набрать' };
+
+    // Повторная проверка прямо перед отметкой: второй запрос не должен взять ту же задачу.
+    if ((await loadBotCalls([pick.id])).has(pick.id)) return { task: null, reason: 'задачу уже взяли' };
+    await addEvent(EV_BOT_CALL, pick.managerId, now.toISOString(), pick.orderId, {
+        task_id: pick.id,
+        phone_key: pick.phone.replace(/\D/g, '').slice(-10),
+        phone: pick.phone,
+        claimed_at: now.toISOString(),
+    });
+    return {
+        task: { id: pick.id, dial, phone: pick.phone, orderNumber: pick.orderNumber },
+        texts: { greeting: vb.greeting, prompt: vb.prompt },
+    };
+}
+
+export type BotResultInput = {
+    taskId: number;
+    outcome: BotOutcome;
+    seconds: number;
+    facts: BotFacts;
+    dialog: Array<{ who: string; text?: string; t?: number }>;
+    endedAt?: string;
+};
+
+/** Итог звонка бота: событие в журнал и сообщение менеджеру. Задачу не закрывает. */
+export async function saveBotResult(input: BotResultInput, now = new Date()): Promise<{ ok: boolean; reason?: string }> {
+    const [task] = await loadStoredTasks({ ids: [input.taskId] });
+    if (!task) return { ok: false, reason: 'задачи нет' };
+    const bot = (await loadBotCalls([task.id])).get(task.id);
+    if (!bot) return { ok: false, reason: 'бот эту задачу не брал' };
+    if (bot.outcome) return { ok: true, reason: 'итог уже записан' };
+
+    const endedAt = input.endedAt ?? now.toISOString();
+    // Только слова сторон: служебные замеры бота в журнал не тащим.
+    const dialog = input.dialog
+        .filter((d) => (d.who === 'bot' || d.who === 'client') && d.text)
+        .slice(0, 40)
+        .map((d) => ({ who: d.who, text: String(d.text).slice(0, 500), t: d.t ?? null }));
+    await addEvent(EV_BOT_RESULT, task.managerId, endedAt, task.orderId, {
+        task_id: task.id,
+        phone_key: task.phoneKey,
+        outcome: input.outcome,
+        seconds: input.seconds,
+        facts: input.facts ?? {},
+        dialog,
+        ended_at: endedAt,
+    });
+
+    const summary = botSummary({ ...bot, endedAt, outcome: input.outcome, facts: input.facts ?? {}, seconds: input.seconds });
+    if (task.managerId && input.outcome !== 'no_answer' && input.outcome !== 'failed') {
+        const order = task.orderNumber ? ` (заявка №${task.orderNumber})` : '';
+        try {
+            await sendNotification('sales.missed_call_dm', `🤖 ${formatPhone(task.phone)}${order}\n${summary}\nЗадача «перезвонить» — у вас в «Моём дне».`, {
+                managerId: task.managerId,
+                fallbackToGroup: true,
+            });
+        } catch (e: any) {
+            console.warn('[voicebot] сообщение менеджеру не ушло:', e?.message);
+        }
+    }
+    return { ok: true };
+}

@@ -21,6 +21,8 @@ HOST, PORT = "127.0.0.1", int(os.environ.get("BOT_PORT", "9092"))
 ROOT = Path(__file__).parent
 CALLS = ROOT / "calls"
 CALLS.mkdir(exist_ok=True)
+TASKS = ROOT / "tasks"  # задачи от dispatch.py: <uuid>.json → .started → .result.json
+TASKS.mkdir(exist_ok=True)
 TTS_CACHE = ROOT / "tts-cache"
 TTS_CACHE.mkdir(exist_ok=True)
 SR = 8000
@@ -36,33 +38,34 @@ MAX_TURNS = 10
 END_SILENCE = float(os.environ.get("BOT_END_SILENCE", "0.6"))
 BARGE_IN = float(os.environ.get("BOT_BARGE_IN", "0.3"))
 
-# Без «мы не успели ответить» — правка владельца 13.12.2026.
-GREETING = ("Здравствуйте! Это Ирина, голосовой помощник завода ЗМК. Вы нам звонили. "
-            "Подскажите, пожалуйста, что вы хотели заказать?")
-NOT_HEARD = "Извините, вас не слышно. Повторите, пожалуйста."
-FALLBACK = "Извините, не расслышала. Повторите, пожалуйста."
-GOODBYE_SILENT = "Не слышу вас. Менеджер перезвонит вам позже. Всего доброго!"
+# Как начинают менеджеры в перезвонах: имя, ЗМК, «вы звонили, слушаю вас». Правки владельца 13.12.2026.
+GREETING = ("Алло, здравствуйте! Это Ирина, голосовой помощник, компания ЗМК. "
+            "Вы нам звонили — слушаю вас.")
+NOT_HEARD = "Алло? Вас плохо слышно."
+FALLBACK = "Ой, не расслышала, повторите, пожалуйста?"
+GOODBYE_SILENT = "Совсем не слышно вас. Менеджер вам перезвонит, всего доброго!"
 
-SYSTEM = """Ты — Ирина, голосовой помощник завода ЗМК. Ты перезваниваешь человеку, который звонил на завод,
-но ему не ответили. Говоришь по телефону: коротко, по-человечески, без канцелярита, одно-два предложения.
+SYSTEM = """Ты Ирина, голосовой помощник завода ЗМК. Перезваниваешь человеку, который только что звонил на завод.
 
-Завод делает: шкафы для легковоспламеняющихся жидкостей и газовых баллонов, шкафы и ящики для аккумуляторов,
-муфельные печи, сушильные шкафы и камеры, верстаки и промышленную мебель, консольные краны.
+Говори как живой человек по телефону: коротко, просто, тепло. Одна короткая фраза, максимум две.
+Можно «ага», «поняла», «хорошо», «конечно». Нельзя канцелярит: никаких «информация», «уточнение деталей»,
+«благодарю за обращение», «данный», «осуществить», «в рамках».
 
-Твоя задача — только понять, кто звонил:
-- КЛИЕНТ — человеку нужна наша продукция. Узнай одним вопросом, что его интересует, и всё:
-  подробно не расспрашивай (количество, размеры, объекты выяснит менеджер). Скажи, что передашь менеджеру
-  и он перезвонит, попрощайся, end=true.
-- НЕ КЛИЕНТ — сам что-то предлагает (услуги, рекламу, сотрудничество, поставки, кредиты, подбор персонала),
-  опрос, робот или спам. Вежливо и коротко прерви: «Спасибо, предложения мы рассматриваем только письменно —
-  отправьте, пожалуйста, на почту, она есть у нас на сайте». Попрощайся, end=true.
-- ОШИБСЯ НОМЕРОМ или не звонил — извинись, попрощайся, end=true.
+Завод делает шкафы для ЛВЖ и газовых баллонов, шкафы и ящики для аккумуляторов, муфельные печи,
+сушильные шкафы, верстаки и промышленную мебель, консольные краны.
 
-Правила:
-- Цены, сроки, наличие, характеристики не называй: «менеджер всё посчитает и скажет точно».
-- Если спрашивают что-то ещё — ответь в двух словах, что подскажет менеджер.
-- Просит живого человека — скажи, что менеджер перезвонит, end=true.
-- Не выдумывай того, чего человек не говорил. Не повторяй «спасибо за информацию».
+Задача одна — понять, кто звонил:
+- Нужна наша продукция → не расспрашивай подробно, этим займётся менеджер.
+  Скажи как менеджеры, например: «Ага, поняла. Передам менеджеру, он вам перезвонит. До свидания!» — end=true.
+- Человек сам что-то продаёт или предлагает (реклама, услуги, сотрудничество, поставки, кредиты), опрос, робот →
+  вежливо, но сразу: «Поняла. Такие предложения мы смотрим только письменно — пришлите, пожалуйста,
+  на почту, она есть у нас на сайте. Всего доброго!» — end=true.
+- Не звонил или ошибся → «Ой, извините, значит, ошибка. Хорошего дня!» — end=true.
+
+Ещё:
+- Про цены, сроки, наличие: «Это вам менеджер точно скажет, он перезвонит».
+- Просит живого человека → «Конечно, менеджер вам перезвонит», end=true.
+- Не выдумывай, чего человек не говорил. Не повторяй за ним его слова целиком.
 
 Отвечай строго JSON: {"say": "что сказать вслух", "end": false}"""
 
@@ -150,8 +153,8 @@ def llm_json(messages: list[dict], max_tokens=150) -> dict:
     return json.loads(m.group(0) if m else content)
 
 
-def llm_turn(history: list[dict]) -> dict:
-    data = llm_json([{"role": "system", "content": SYSTEM}] + history)
+def llm_turn(history: list[dict], system: str = SYSTEM) -> dict:
+    data = llm_json([{"role": "system", "content": system}] + history)
     return {"say": str(data.get("say") or "").strip(), "end": bool(data.get("end"))}
 
 
@@ -311,13 +314,27 @@ class Call:
                         return None
         return await asyncio.to_thread(transcribe, bytes(buf)) if speaking and buf else None
 
+    def task(self) -> dict:
+        """Задача от диспетчера (dispatch.py): тексты из настроек ОКК. Нет — встроенные."""
+        f = TASKS / f"{self.id}.json"
+        try:
+            return json.loads(f.read_text()) if f.exists() else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
     async def run(self):
         pump = asyncio.create_task(self.pump())
         await asyncio.sleep(0.3)
+        task = self.task()
+        texts = task.get("texts") or {}
+        greeting = (texts.get("greeting") or "").strip() or GREETING
+        self.system = (texts.get("prompt") or "").strip() or SYSTEM
+        if task:
+            (TASKS / f"{self.id}.started").write_text(str(time.time()))
         outcome = "done"
-        history: list[dict] = [{"role": "assistant", "content": json.dumps({"say": GREETING, "end": False}, ensure_ascii=False)}]
+        history: list[dict] = [{"role": "assistant", "content": json.dumps({"say": greeting, "end": False}, ensure_ascii=False)}]
         try:
-            barge = await self.speak(GREETING)
+            barge = await self.speak(greeting)
             silent = 0
             for _ in range(MAX_TURNS):
                 if self.closed:
@@ -341,7 +358,7 @@ class Call:
                 history.append({"role": "user", "content": answer})
                 t = time.monotonic()
                 try:
-                    turn = await asyncio.to_thread(llm_turn, history)
+                    turn = await asyncio.to_thread(llm_turn, history, self.system)
                 except Exception as e:  # noqa: BLE001
                     print("ИИ не ответил:", e, flush=True)
                     turn = {"say": FALLBACK, "end": False}
@@ -376,6 +393,8 @@ class Call:
         data = {"call": self.id, "outcome": outcome, "seconds": self.t(), "facts": self.facts,
                 "dialog": self.log, "meta": json.loads(os.environ.get("BOT_META", "{}"))}
         (CALLS / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
+        if (TASKS / f"{self.id}.json").exists():  # итог для диспетчера — он отправит в ОКК
+            (TASKS / f"{self.id}.result.json").write_text(json.dumps(data, ensure_ascii=False))
         print("звонок", name, outcome, flush=True)
 
 

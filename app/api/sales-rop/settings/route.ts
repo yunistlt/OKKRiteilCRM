@@ -91,7 +91,7 @@ export async function GET() {
 }
 
 const PutSchema = z.object({
-    changes: z.array(z.object({ key: z.string().min(1).max(64), value: z.string().max(2000) })).max(50).default([]),
+    changes: z.array(z.object({ key: z.string().min(1).max(64), value: z.string().max(8000) })).max(50).default([]),
     /** Личная нагрузка: пустая строка — «как у отдела». */
     managerLoads: z
         .array(z.object({ managerId: z.number().int().positive(), loadFactor: z.string().max(10) }))

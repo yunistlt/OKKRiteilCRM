@@ -1,0 +1,43 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { saveBotResult } from '@/lib/sales-rop/voicebot';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
+
+const Body = z.object({
+    taskId: z.number().int().positive(),
+    outcome: z.enum(['done', 'refused', 'silent', 'hung_up', 'too_long', 'no_answer', 'failed']),
+    seconds: z.number().min(0).max(3600),
+    facts: z.object({
+        kind: z.string().max(30).optional(),
+        product: z.string().max(500).optional(),
+        details: z.string().max(1000).optional(),
+        callback: z.string().max(300).optional(),
+        name: z.string().max(200).optional(),
+        company: z.string().max(300).optional(),
+        summary: z.string().max(1000).optional(),
+    }).partial().default({}),
+    dialog: z.array(z.object({ who: z.string(), text: z.string().optional(), t: z.number().optional() }).passthrough()).max(200).default([]),
+    endedAt: z.string().datetime().optional(),
+});
+
+/** Голосовой бот возвращает итог звонка по задаче (см. claim). */
+export async function POST(req: NextRequest) {
+    const token = process.env.STT_WORKER_TOKEN;
+    if (!token || req.headers.get('x-worker-token') !== token) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    const parsed = Body.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) return NextResponse.json({ error: 'Неверные данные' }, { status: 400 });
+    try {
+        const d = parsed.data;
+        // Неизвестный вид от модели не роняем — «не понять».
+        const kind = (['client', 'spam', 'wrong'] as const).find((k) => k === d.facts.kind) ?? 'unknown';
+        const r = await saveBotResult({ ...d, facts: { ...d.facts, kind } });
+        return NextResponse.json(r, { status: r.ok ? 200 : 404 });
+    } catch (e: any) {
+        console.error('[voicebot/result]', e?.message);
+        return NextResponse.json({ ok: false }, { status: 500 });
+    }
+}
