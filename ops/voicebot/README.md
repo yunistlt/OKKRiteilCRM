@@ -49,6 +49,7 @@ YANDEX_API_KEY=...   # отдельным файлом yandex.env
 ```
 
 Проверка без телефона: `BOT_PORT=9093 python bot.py` и `BOT_PORT=9093 python fake_call.py`.
+Перевод на менеджера без людей: `./venv/bin/python sim.py` (менеджер берёт) и `sim.py busy` (не берёт).
 
 ## Связь с ОКК
 
