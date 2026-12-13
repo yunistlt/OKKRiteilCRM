@@ -40,6 +40,13 @@ export async function sendNotification(
   text: string,
   ctx: NotifyContext = {},
 ): Promise<SendResult> {
+  // Выключатель из настроек уведомлений действует на все пути, а не только на
+  // Telegram. Раньше личное сообщение уходило в чат с Семёном до проверки, и
+  // выключенный план дня всё равно приходил менеджеру (владелец 13.12.2026:
+  // «не пишем никуда — план и так есть в „Моём дне“»).
+  const route = await resolveRoute(code, ctx);
+  if (!route.enabled) return { sent: false, skipped: 'disabled' };
+
   // Личные сообщения менеджеру — в чат с Семёном: советы нужны там, где человек
   // работает, а не в соседнем мессенджере (требование владельца 01.10.2026).
   // Telegram остаётся запасным путём: не нашли учётку — письмо уходит как раньше.
@@ -53,8 +60,6 @@ export async function sendNotification(
     if (delivered) return { sent: true, channel: 'consultant_chat' };
   }
 
-  const route = await resolveRoute(code, ctx);
-  if (!route.enabled) return { sent: false, skipped: 'disabled' };
   if (!route.token) return { sent: false, skipped: 'no_token' };
   if (!route.chatId) return { sent: false, skipped: 'no_chat' };
 
