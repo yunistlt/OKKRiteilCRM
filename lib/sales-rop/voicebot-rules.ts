@@ -7,7 +7,7 @@
  *     принимать за разговор менеджера — они вырезаются по окну звонка бота.
  * Сервер бота — `ops/voicebot/`, связь — `lib/sales-rop/voicebot.ts`.
  */
-import type { RawCallLite } from '@/lib/sales-rop/missed-calls-rules';
+import { isWorkTime, nextWorkStart, type RawCallLite, type WorkHours } from '@/lib/sales-rop/missed-calls-rules';
 
 export type BotOutcome = 'transferred' | 'done' | 'refused' | 'silent' | 'hung_up' | 'too_long' | 'no_answer' | 'failed';
 
@@ -81,15 +81,27 @@ export function clientWorkHour(shift: number | null | undefined, now: Date, hour
 }
 
 /**
+ * От чего считать давность пропущенного. Звонили в рабочее время — от звонка.
+ * Вечером, ночью, в выходной — от начала следующего рабочего дня: такие Ирина
+ * прозванивает утром первыми часами (владелец 13.12.2026: «ночные — тоже»).
+ */
+export function ageFrom(lastMissedAt: string, hours?: WorkHours): number {
+    const at = new Date(lastMissedAt);
+    if (!hours || isWorkTime(at, hours)) return at.getTime();
+    return nextWorkStart(at, hours).getTime();
+}
+
+/**
  * Какую задачу отдать боту сейчас: открытая, новый номер, бот ещё не звонил,
  * менеджер ещё не набирал, прошла пауза после пропущенного (человек мог
- * перезвонить сам), звонок не старше maxAgeMinutes и у клиента рабочее время.
+ * перезвонить сам), звонок не старше maxAgeMinutes (нерабочие часы не в счёт) и у
+ * клиента рабочее время.
  * Свежий — первым.
  */
 export function pickBotTask<T extends BotCandidate>(
     tasks: T[],
     now: Date,
-    opts: { graceSeconds: number; maxAgeMinutes: number; clientHours?: { from: number; to: number } },
+    opts: { graceSeconds: number; maxAgeMinutes: number; clientHours?: { from: number; to: number }; officeHours?: WorkHours },
 ): T | null {
     const nowMs = now.getTime();
     const fit = tasks.filter((t) => {
@@ -97,7 +109,7 @@ export function pickBotTask<T extends BotCandidate>(
         if (opts.clientHours && !clientWorkHour(t.clientShift, now, opts.clientHours)) return false;
         const last = new Date(t.lastMissedAt).getTime();
         if (nowMs - last < opts.graceSeconds * 1000) return false;
-        return nowMs - last <= opts.maxAgeMinutes * 60e3;
+        return nowMs - ageFrom(t.lastMissedAt, opts.officeHours) <= opts.maxAgeMinutes * 60e3;
     });
     fit.sort((a, b) => b.lastMissedAt.localeCompare(a.lastMissedAt));
     return fit[0] ?? null;
@@ -119,6 +131,16 @@ const OUTCOME_TEXT: Record<BotOutcome, string> = {
     no_answer: 'не дозвонился',
     failed: 'звонок сорвался',
 };
+
+/** Итог звонка помощника одной фразой — для экрана руководителя. */
+export function botOutcomeText(outcome: BotOutcome | null, facts: BotFacts | null | undefined): string {
+    if (!outcome) return 'звонит сейчас';
+    if (facts?.kind === 'spam') return 'не клиент — реклама';
+    if (facts?.kind === 'wrong') return 'ошибся номером';
+    if (outcome === 'transferred') return 'соединила с менеджером';
+    if (facts?.transfer) return 'менеджер не взял трубку';
+    return OUTCOME_TEXT[outcome] ?? outcome;
+}
 
 /** Строка для менеджера: что узнал бот. */
 export function botSummary(b: BotCallInfo | null | undefined): string | null {

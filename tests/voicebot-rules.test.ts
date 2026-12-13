@@ -29,6 +29,17 @@ describe('pickBotTask — кому звонит помощник', () => {
         expect(pickBotTask([{ ...base, clientShift: -1 }], now, hours)?.id).toBe(1);
         expect(pickBotTask([{ ...base, clientShift: null }], now, hours)?.id).toBe(1);
     });
+    it('ночной пропущенный утром — свежий: давность от начала рабочего дня', () => {
+        const office = { startHour: 9, endHour: 18 };
+        const night = { ...base, firstMissedAt: '2026-12-13T19:00:00Z', lastMissedAt: '2026-12-13T19:00:00Z' }; // 22:00 МСК вс
+        const at = (iso: string) => new Date(iso);
+        // пн 10:00 МСК — от 09:00 прошёл час
+        expect(pickBotTask([night], at('2026-12-14T07:00:00Z'), { ...opts, officeHours: office })?.id).toBe(1);
+        // пн 11:30 МСК — уже 2,5 часа
+        expect(pickBotTask([night], at('2026-12-14T08:30:00Z'), { ...opts, officeHours: office })).toBeNull();
+        // без учёта рабочих часов — как раньше, протух
+        expect(pickBotTask([night], at('2026-12-14T07:00:00Z'), opts)).toBeNull();
+    });
     it('свежий — первым', () => {
         const pick = pickBotTask([base, { ...base, id: 2, lastMissedAt: '2026-12-14T07:55:00Z' }], now, opts);
         expect(pick?.id).toBe(2);

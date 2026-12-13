@@ -30,6 +30,7 @@ import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import { DEFAULT_NOW_SETTINGS } from '@/lib/sales-rop/now-rules';
 import {
+    botOutcomeText,
     botSummary,
     dialNumber,
     pickBotTask,
@@ -85,8 +86,9 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
     const mskDate = new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
     if (!isWorkingDay(mskDate, await loadWorkCalendar())) return { task: null, reason: 'нерабочий день' };
 
-    // Свежие задачи (с запасом на паузу) — старее бот не берёт.
-    const since = new Date(now.getTime() - (vb.maxAgeMinutes + 60) * 60e3).toISOString();
+    // Свежие задачи. Нерабочие часы в давность не входят: пропущенные с вечера
+    // пятницы утром понедельника ещё свежие — поэтому смотрим на 4 дня назад.
+    const since = new Date(now.getTime() - 4 * 864e5).toISOString();
     const stored = (await loadStoredTasks({ since })).filter((t) => t.state === 'open' && t.orderCreated && !t.clientKnown);
     if (!stored.length) return { task: null, reason: 'нет новых номеров' };
 
@@ -109,7 +111,7 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
             clientShift: shiftByPhone.get(t.id) ?? (t.orderId ? moscowShiftByRegion(regionByOrder.get(Number(t.orderId))) : null),
         })),
         now,
-        { graceSeconds: s.graceSeconds, maxAgeMinutes: vb.maxAgeMinutes, clientHours: await loadClientHours() },
+        { graceSeconds: s.graceSeconds, maxAgeMinutes: vb.maxAgeMinutes, clientHours: await loadClientHours(), officeHours: s.hours },
     );
     if (!pick) return { task: null, reason: 'некому звонить' };
     const dial = dialNumber(pick.phone);
@@ -184,4 +186,73 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         }
     }
     return { ok: true };
+}
+
+/** День Ирины для «Дня отдела»: кому звонила сегодня и чем кончилось. */
+export type VoicebotDay = {
+    enabled: boolean;
+    calls: number;
+    transferred: number;
+    notClient: number;
+    noAnswer: number;
+    list: Array<{
+        at: string;
+        phone: string;
+        orderId: number | null;
+        orderNumber: string | null;
+        manager: string | null;
+        result: string;
+        summary: string | null;
+    }>;
+};
+
+export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
+    const date = new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
+    const [vb, { data }] = await Promise.all([
+        loadVoicebotSettings(),
+        supabase
+            .from('sales_rop_now_event')
+            .select('kind, manager_id, order_id, payload, created_at')
+            .in('kind', [EV_BOT_CALL, EV_BOT_RESULT])
+            .eq('plan_date', date)
+            .order('created_at', { ascending: true }),
+    ]);
+    const rows = (data ?? []) as any[];
+    const results = new Map<string, any>();
+    for (const r of rows) if (r.kind === EV_BOT_RESULT) results.set(String(r.payload?.task_id), r.payload ?? {});
+    const calls = rows.filter((r) => r.kind === EV_BOT_CALL);
+
+    const orderIds = Array.from(new Set(calls.map((c) => Number(c.order_id)).filter((x) => x > 0)));
+    const managerIds = Array.from(new Set(calls.map((c) => Number(c.manager_id)).filter((x) => x > 0)));
+    const [{ data: orders }, { data: managers }] = await Promise.all([
+        orderIds.length ? supabase.from('orders').select('id, number').in('id', orderIds) : Promise.resolve({ data: [] as any[] }),
+        managerIds.length ? supabase.from('managers').select('id, first_name, last_name').in('id', managerIds) : Promise.resolve({ data: [] as any[] }),
+    ]);
+    const numberBy = new Map(((orders ?? []) as any[]).map((o) => [Number(o.id), o.number ? String(o.number) : null]));
+    const nameBy = new Map(((managers ?? []) as any[]).map((m) => [Number(m.id), [m.last_name, m.first_name].filter(Boolean).join(' ') || null]));
+
+    const list = calls.map((c) => {
+        const res = results.get(String(c.payload?.task_id));
+        const outcome = (res?.outcome ?? null) as BotOutcome | null;
+        const facts = (res?.facts ?? {}) as BotFacts;
+        return {
+            at: String(c.payload?.claimed_at ?? c.created_at),
+            phone: formatPhone(String(c.payload?.phone ?? '')),
+            orderId: c.order_id == null ? null : Number(c.order_id),
+            orderNumber: c.order_id == null ? null : numberBy.get(Number(c.order_id)) ?? null,
+            manager: nameBy.get(Number(c.manager_id)) ?? null,
+            result: botOutcomeText(outcome, facts),
+            summary: facts.kind === 'client' || !facts.kind ? facts.summary || facts.product || null : null,
+            _outcome: outcome,
+            _facts: facts,
+        };
+    });
+    return {
+        enabled: vb.enabled,
+        calls: list.filter((x) => x._outcome && x._outcome !== 'no_answer' && x._outcome !== 'failed').length,
+        transferred: list.filter((x) => x._outcome === 'transferred').length,
+        notClient: list.filter((x) => x._facts.kind === 'spam' || x._facts.kind === 'wrong').length,
+        noAnswer: list.filter((x) => x._outcome === 'no_answer' || x._outcome === 'failed').length,
+        list: list.reverse().map(({ _outcome, _facts, ...rest }) => rest),
+    };
 }

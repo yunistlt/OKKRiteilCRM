@@ -16,6 +16,7 @@
  * «План на сейчас» — дневная норма, пропорциональная прошедшей доле рабочего
  * дня: в 13:30 при дне 9–18 это половина нормы.
  */
+import { loadVoicebotDay, type VoicebotDay } from '@/lib/sales-rop/voicebot';
 import { supabase } from '@/utils/supabase';
 import { loadMetrics, loadPlan, loadQueue, type NextAction } from '@/lib/analytics/my-day';
 import { loadPresaleOrders, loadSettings } from '@/lib/sales-rop/service';
@@ -109,6 +110,8 @@ export type TeamDay = {
     workday: { start: number; end: number };
     norms: { talks: number | null; letters: number | null; tasks: number | null; bigDeal: number };
     managers: ManagerDay[];
+    /** Ирина — ИИ-менеджер: перезвон по пропущенным. null — не загрузилось. */
+    voicebot: VoicebotDay | null;
 };
 
 /** Доля прошедшего рабочего дня по заводскому времени. */
@@ -388,5 +391,6 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
         workday: { start: settings.workdayStartHour, end: settings.workdayEndHour },
         norms: { talks: talksNorm, letters: lettersNorm, tasks: settings.dailyTarget, bigDeal: settings.bigDealAmount },
         managers,
+        voicebot: await loadVoicebotDay(now).catch(() => null),
     };
 }
