@@ -2,11 +2,12 @@
 Голосовой бот перезвона (пробник).
 
 Asterisk отдаёт звук звонка по AudioSocket (TCP, 8 кГц, 16 бит, моно, кадры 20 мс).
-Голос — Яндекс SpeechKit (LiveTTS, Ирина), слух — GigaAM на сервере.
-Бот: говорит фразу → слушает ответ до паузы → распознаёт GigaAM → следующая фраза.
-Сценарий фиксированный, без ИИ в разговоре. Итог пишется в calls/<uuid>.json.
+Слух — GigaAM на сервере, голос — Яндекс SpeechKit (LiveTTS, Ирина),
+разговор ведёт YandexGPT: отвечает на вопросы клиента и собирает, что ему нужно.
+Клиент может перебить бота — бот замолкает и слушает.
+Итог пишется в calls/<время>-<id>.json (+ .wav входящего звука).
 """
-import asyncio, json, os, struct, time, uuid as uuidlib, wave
+import asyncio, base64, hashlib, json, os, re, struct, threading, time, urllib.request, uuid as uuidlib, wave
 from pathlib import Path
 
 import numpy as np
@@ -20,72 +21,104 @@ HOST, PORT = "127.0.0.1", int(os.environ.get("BOT_PORT", "9092"))
 ROOT = Path(__file__).parent
 CALLS = ROOT / "calls"
 CALLS.mkdir(exist_ok=True)
-SR = 8000
-FRAME = 320  # 20 мс, 160 отсчётов по 2 байта
-# Голос — Яндекс SpeechKit, «живой» синтез (LiveTTS), голос Ирина.
-YANDEX_MODEL = os.environ.get("BOT_TTS_MODEL", "livetts")
-YANDEX_VOICE = os.environ.get("BOT_VOICE", "irina")
 TTS_CACHE = ROOT / "tts-cache"
 TTS_CACHE.mkdir(exist_ok=True)
+SR = 8000
+FRAME = 320  # 20 мс: 160 отсчётов по 2 байта
+VAD_BYTES = 512  # VAD на 8 кГц ест по 256 отсчётов (32 мс)
 
-SCRIPT = [
-    ("greet", "Здравствуйте! Это голосовой помощник завода ЗМК. Вы нам звонили, а мы не успели ответить. "
-              "Подскажите, пожалуйста, что вы хотели заказать?"),
-    ("details", "Поняла. Уточните, пожалуйста, количество, размеры или для какого объекта это нужно?"),
-    ("when", "Спасибо. Когда вам удобно, чтобы менеджер перезвонил?"),
-]
-BYE = "Спасибо! Всё передам менеджеру, он с вами свяжется. Всего доброго!"
-SORRY = "Извините за беспокойство. Всего доброго!"
-REPEAT = "Извините, вас не слышно. Повторите, пожалуйста."
-STOP_WORDS = ("не звонил", "ошиблись", "не надо", "не нужно", "не интересно", "не беспокойте")
+YANDEX_MODEL = os.environ.get("BOT_TTS_MODEL", "livetts")
+YANDEX_VOICE = os.environ.get("BOT_VOICE", "irina")
+LLM_MODEL = os.environ.get("BOT_LLM", "yandexgpt-5.1/latest")  # 0,3–0,4 с на ответ (замер 13.12.2026)
+MAX_TURNS = 10
+
+# Пауза, после которой фраза клиента считается законченной, и порог перебивания.
+END_SILENCE = float(os.environ.get("BOT_END_SILENCE", "0.6"))
+BARGE_IN = float(os.environ.get("BOT_BARGE_IN", "0.3"))
+
+GREETING = ("Здравствуйте! Это Ирина, голосовой помощник завода ЗМК. Вы нам звонили, "
+            "а мы не успели ответить. Подскажите, пожалуйста, что вы хотели заказать?")
+NOT_HEARD = "Извините, вас не слышно. Повторите, пожалуйста."
+FALLBACK = "Извините, не расслышала. Повторите, пожалуйста."
+GOODBYE_SILENT = "Не слышу вас. Менеджер перезвонит вам позже. Всего доброго!"
+
+SYSTEM = """Ты — Ирина, голосовой помощник завода ЗМК. Ты перезваниваешь человеку, который звонил на завод,
+но ему не ответили. Говоришь по телефону: коротко, по-человечески, без канцелярита, 1–2 предложения за раз.
+
+Завод делает: шкафы для легковоспламеняющихся жидкостей и газовых баллонов, шкафы и ящики для аккумуляторов,
+муфельные печи, сушильные шкафы и камеры, верстаки и промышленную мебель, консольные краны.
+
+Цель разговора — подготовить заявку для менеджера. Выясни по очереди, не всё сразу:
+1) что нужно (изделие);
+2) подробности: количество, размеры или объём, для какого объекта;
+3) когда удобно, чтобы менеджер перезвонил;
+4) если удобно к слову — как зовут и какая компания.
+
+Правила:
+- Цены, сроки, наличие и технические характеристики не называй и не обещай: «менеджер посчитает и скажет точно».
+- На вопрос клиента отвечай коротко и возвращайся к своему вопросу.
+- Если человек не звонил, ошибся, не интересно или просит не звонить — извинись, попрощайся, end=true.
+- Если просит живого человека — скажи, что передашь менеджеру и он перезвонит, end=true.
+- Когда выяснила изделие и когда перезвонить — поблагодари, скажи, что всё передашь менеджеру, попрощайся, end=true.
+- Не выдумывай того, чего клиент не говорил.
+- Не начинай каждую фразу с «Спасибо за информацию» — говори разнообразно и естественно.
+
+Отвечай строго JSON: {"say": "что сказать вслух", "end": false}"""
+
+FACTS_PROMPT = """Ниже разговор голосового помощника завода с клиентом. Выпиши, что сообщил клиент.
+Ничего не додумывай: чего не было — пустая строка. Ответ строго JSON:
+{"product": "что нужно", "details": "количество, размеры, объект", "callback": "когда перезвонить",
+ "name": "имя", "company": "компания", "summary": "суть для менеджера одной фразой"}"""
+
+
+def env(name: str) -> str:
+    for line in (ROOT / "yandex.env").read_text().splitlines():
+        if line.startswith(name + "="):
+            return line.split("=", 1)[1].strip()
+    raise RuntimeError(f"нет {name} в yandex.env")
+
+
+def yandex_post(url: str, body: dict, timeout=20):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
+        "Authorization": f"Api-Key {env('YANDEX_API_KEY')}", "Content-Type": "application/json"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+# ---------- голос ----------
+
+def tts_stream(text: str):
+    """Яндекс SpeechKit v3 отдаёт звук кусками — отдаём их по мере прихода."""
+    with yandex_post("https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis", {
+        "model": YANDEX_MODEL, "text": text, "hints": [{"voice": YANDEX_VOICE}],
+        "outputAudioSpec": {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": SR}},
+    }) as resp:
+        for raw in resp:
+            line = raw.strip()
+            if not line:
+                continue
+            data = ((json.loads(line).get("result") or {}).get("audioChunk") or {}).get("data")
+            if data:
+                yield base64.b64decode(data)
+
+
+def tts_cache_file(text: str) -> Path:
+    return TTS_CACHE / (hashlib.sha1(f"{YANDEX_MODEL}|{YANDEX_VOICE}|{text}".encode()).hexdigest() + ".pcm")
+
+
+# ---------- слух ----------
 
 print("загрузка моделей…", flush=True)
 VAD, _ = torch.hub.load("snakers4/silero-vad", "silero_vad", trust_repo=True)
 import gigaam  # noqa: E402
 ASR = gigaam.load_model("v3_e2e_rnnt", device="cpu", fp16_encoder=False)
+VAD_LOCK = threading.Lock()
 print("готово", flush=True)
 
-_tts_cache: dict[str, bytes] = {}
 
-
-def yandex_key() -> str:
-    for line in (ROOT / "yandex.env").read_text().splitlines():
-        if line.startswith("YANDEX_API_KEY="):
-            return line.split("=", 1)[1].strip()
-    raise RuntimeError("нет YANDEX_API_KEY в yandex.env")
-
-
-def synth(text: str) -> bytes:
-    """Яндекс SpeechKit v3: 8 кГц, 16 бит, моно — как в телефоне."""
-    import base64, urllib.request
-    body = json.dumps({
-        "model": YANDEX_MODEL,
-        "text": text,
-        "hints": [{"voice": YANDEX_VOICE}],
-        "outputAudioSpec": {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": SR}},
-    }).encode()
-    req = urllib.request.Request(
-        "https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis", data=body,
-        headers={"Authorization": f"Api-Key {yandex_key()}", "Content-Type": "application/json"})
-    pcm = bytearray()
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        for line in resp.read().decode().splitlines():
-            if line.strip():
-                chunk = ((json.loads(line).get("result") or {}).get("audioChunk") or {}).get("data")
-                if chunk:
-                    pcm += base64.b64decode(chunk)
-    return bytes(pcm)
-
-
-def say_pcm(text: str) -> bytes:
-    """Фразы сценария синтезируются один раз и лежат на диске — платим за них однократно."""
-    if text not in _tts_cache:
-        import hashlib
-        f = TTS_CACHE / (hashlib.sha1(f"{YANDEX_MODEL}|{YANDEX_VOICE}|{text}".encode()).hexdigest() + ".pcm")
-        if not f.exists():
-            f.write_bytes(synth(text))
-        _tts_cache[text] = f.read_bytes() + b"\x00" * FRAME * 10  # 200 мс тишины в конце
-    return _tts_cache[text]
+def vad_prob(piece: bytes) -> float:
+    x = torch.from_numpy(np.frombuffer(piece, "<i2").astype(np.float32) / 32768)
+    with VAD_LOCK:
+        return VAD(x, SR).item()
 
 
 def transcribe(pcm: bytes) -> str:
@@ -98,6 +131,36 @@ def transcribe(pcm: bytes) -> str:
         tmp.unlink(missing_ok=True)
 
 
+# ---------- ИИ ----------
+
+def llm_json(messages: list[dict], max_tokens=150) -> dict:
+    with yandex_post("https://llm.api.cloud.yandex.net/v1/chat/completions", {
+        "model": f"gpt://{env('YANDEX_FOLDER_ID')}/{LLM_MODEL}",
+        "temperature": 0.3, "max_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
+        "messages": messages,
+    }, timeout=15) as resp:
+        content = json.loads(resp.read())["choices"][0]["message"]["content"]
+    m = re.search(r"\{.*\}", content, re.S)
+    return json.loads(m.group(0) if m else content)
+
+
+def llm_turn(history: list[dict]) -> dict:
+    data = llm_json([{"role": "system", "content": SYSTEM}] + history)
+    return {"say": str(data.get("say") or "").strip(), "end": bool(data.get("end"))}
+
+
+def llm_facts(dialog: list[dict]) -> dict:
+    """Заявка для менеджера — один раз после звонка, на задержку разговора не влияет."""
+    text = "\n".join(f"{'Помощник' if d['who'] == 'bot' else 'Клиент'}: {d['text']}"
+                     for d in dialog if d.get("who") in ("bot", "client") and d.get("text"))
+    if "Клиент:" not in text:
+        return {}
+    return llm_json([{"role": "system", "content": FACTS_PROMPT}, {"role": "user", "content": text}], 300)
+
+
+# ---------- звонок ----------
+
 class Call:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.r, self.w = reader, writer
@@ -107,9 +170,13 @@ class Call:
         self.rec_in = bytearray()
         self.started = time.time()
         self.closed = False
+        self.facts: dict = {}
+
+    def t(self) -> float:
+        return round(time.time() - self.started, 1)
 
     async def pump(self):
-        """Читает сообщения AudioSocket: 0x01 — id звонка, 0x10 — звук, 0x00 — отбой."""
+        """Читает AudioSocket: 0x01 — id звонка, 0x10 — звук, 0x00 — отбой."""
         try:
             while True:
                 head = await self.r.readexactly(3)
@@ -127,82 +194,161 @@ class Call:
         self.closed = True
         await self.inbox.put(None)
 
-    async def speak(self, text: str):
-        self.log.append({"who": "bot", "text": text, "t": round(time.time() - self.started, 1)})
-        pcm = say_pcm(text)
-        t0 = time.monotonic()
-        for i in range(0, len(pcm), FRAME):
-            if self.closed:
-                return
-            chunk = pcm[i:i + FRAME].ljust(FRAME, b"\x00")
-            self.w.write(b"\x10" + struct.pack(">H", FRAME) + chunk)
-            await self.w.drain()
-            # держим темп 20 мс на кадр
-            await asyncio.sleep(max(0, t0 + (i // FRAME + 1) * 0.02 - time.monotonic()))
-        while not self.inbox.empty():  # то, что пришло, пока бот говорил, не слушаем
-            self.inbox.get_nowait()
+    async def speak(self, text: str) -> bytes | None:
+        """Говорит фразу. Если клиент перебил — замолкает и отдаёт начало его речи."""
+        self.log.append({"who": "bot", "text": text, "t": self.t()})
+        loop = asyncio.get_running_loop()
+        audio: asyncio.Queue[bytes | None] = asyncio.Queue()
+        cache = tts_cache_file(text)
 
-    async def listen(self, max_wait=8.0, max_len=20.0, tail=0.8) -> str | None:
-        """Ждёт фразу: начало речи по VAD, конец — пауза tail секунд."""
-        VAD.reset_states()
-        buf, pending = bytearray(), bytearray()
-        speaking, silence, waited, heard = False, 0.0, 0.0, 0.0
+        if cache.exists():
+            audio.put_nowait(cache.read_bytes())
+            audio.put_nowait(None)
+        else:
+            def produce():
+                got = bytearray()
+                try:
+                    for chunk in tts_stream(text):
+                        got += chunk
+                        loop.call_soon_threadsafe(audio.put_nowait, chunk)
+                    cache.write_bytes(bytes(got))
+                except Exception as e:  # noqa: BLE001
+                    print("голос не синтезировался:", e, flush=True)
+                loop.call_soon_threadsafe(audio.put_nowait, None)
+            threading.Thread(target=produce, daemon=True).start()
+
+        with VAD_LOCK:
+            VAD.reset_states()
+        pending, heard, speech = bytearray(), bytearray(), 0.0
+        out = bytearray()
+        done_audio = False
+        t0 = time.monotonic()
+        sent = 0
+        tail_frames = 10  # 200 мс тишины в конце фразы
+        while not self.closed:
+            while not done_audio and len(out) < FRAME:
+                try:
+                    chunk = audio.get_nowait() if out else await asyncio.wait_for(audio.get(), 5)
+                except (asyncio.QueueEmpty, asyncio.TimeoutError):
+                    break
+                if chunk is None:
+                    done_audio = True
+                else:
+                    out += chunk
+            if not out and done_audio:
+                if tail_frames == 0:
+                    break
+                tail_frames -= 1
+                out += b"\x00" * FRAME
+            if out:
+                frame, out = bytes(out[:FRAME]).ljust(FRAME, b"\x00"), out[FRAME:]
+                self.w.write(b"\x10" + struct.pack(">H", FRAME) + frame)
+                await self.w.drain()
+                sent += 1
+                await asyncio.sleep(max(0, t0 + sent * 0.02 - time.monotonic()))
+            # слушаем клиента, пока говорим: вдруг перебивает
+            while not self.inbox.empty():
+                chunk = self.inbox.get_nowait()
+                if chunk is None:
+                    self.closed = True
+                    break
+                pending += chunk
+                while len(pending) >= VAD_BYTES:
+                    piece, pending = bytes(pending[:VAD_BYTES]), pending[VAD_BYTES:]
+                    heard = (heard + piece)[-SR:]  # последние полсекунды
+                    if vad_prob(piece) > 0.7:
+                        speech += 256 / SR
+                        if speech >= BARGE_IN:
+                            self.log.append({"who": "bot", "event": "перебили", "t": self.t()})
+                            return bytes(heard)
+                    else:
+                        speech = 0.0
+        return None
+
+    async def listen(self, prefix: bytes | None = None, max_wait=7.0, max_len=25.0) -> str | None:
+        """Ждёт фразу клиента: начало по VAD, конец — пауза END_SILENCE."""
+        with VAD_LOCK:
+            VAD.reset_states()
+        speaking = bool(prefix)
+        buf, pending = bytearray(prefix or b""), bytearray()
+        silence = waited = heard = 0.0
         while True:
             try:
                 chunk = await asyncio.wait_for(self.inbox.get(), timeout=1.0)
             except asyncio.TimeoutError:
                 chunk = b""
+                if not speaking:
+                    waited += 1.0
+                    if waited >= max_wait:
+                        return None
+                continue
             if chunk is None:
                 break
             pending += chunk
-            while len(pending) >= 512:  # VAD на 8 кГц ест по 256 отсчётов
-                piece, pending = bytes(pending[:512]), pending[512:]
-                x = torch.from_numpy(np.frombuffer(piece, "<i2").astype(np.float32) / 32768)
-                p = VAD(x, SR).item()
+            while len(pending) >= VAD_BYTES:
+                piece, pending = bytes(pending[:VAD_BYTES]), pending[VAD_BYTES:]
+                p = vad_prob(piece)
                 dt = 256 / SR
                 if speaking:
                     buf += piece
                     heard += dt
                     silence = silence + dt if p < 0.35 else 0.0
-                    if silence >= tail or heard >= max_len:
-                        return await asyncio.to_thread(transcribe, bytes(buf))
+                    if silence >= END_SILENCE or heard >= max_len:
+                        t = time.monotonic()
+                        text = await asyncio.to_thread(transcribe, bytes(buf))
+                        self.log.append({"who": "asr_ms", "v": int((time.monotonic() - t) * 1000)})
+                        return text
                 elif p > 0.6:
                     speaking, buf = True, bytearray(piece)
                 else:
                     waited += dt
                     if waited >= max_wait:
                         return None
-            if not chunk:
-                waited += 1.0
-                if not speaking and waited >= max_wait:
-                    return None
         return await asyncio.to_thread(transcribe, bytes(buf)) if speaking and buf else None
 
     async def run(self):
         pump = asyncio.create_task(self.pump())
         await asyncio.sleep(0.3)
         outcome = "done"
+        history: list[dict] = [{"role": "assistant", "content": json.dumps({"say": GREETING, "end": False}, ensure_ascii=False)}]
         try:
-            for step, phrase in SCRIPT:
-                answer = None
-                for attempt in range(2):
-                    await self.speak(phrase if attempt == 0 else REPEAT)
-                    answer = await self.listen()
-                    if answer or self.closed:
-                        break
+            barge = await self.speak(GREETING)
+            silent = 0
+            for _ in range(MAX_TURNS):
                 if self.closed:
                     outcome = "hung_up"
                     break
-                self.log.append({"who": "client", "step": step, "text": answer or "", "t": round(time.time() - self.started, 1)})
-                if answer and any(w in answer.lower() for w in STOP_WORDS):
-                    await self.speak(SORRY)
-                    outcome = "refused"
+                answer = await self.listen(prefix=barge)
+                barge = None
+                if self.closed and not answer:
+                    outcome = "hung_up"
                     break
                 if not answer:
-                    outcome = "silent"
+                    silent += 1
+                    if silent >= 2:
+                        await self.speak(GOODBYE_SILENT)
+                        outcome = "silent"
+                        break
+                    barge = await self.speak(NOT_HEARD)
+                    continue
+                silent = 0
+                self.log.append({"who": "client", "text": answer, "t": self.t()})
+                history.append({"role": "user", "content": answer})
+                t = time.monotonic()
+                try:
+                    turn = await asyncio.to_thread(llm_turn, history)
+                except Exception as e:  # noqa: BLE001
+                    print("ИИ не ответил:", e, flush=True)
+                    turn = {"say": FALLBACK, "end": False}
+                self.log.append({"who": "llm_ms", "v": int((time.monotonic() - t) * 1000)})
+                say = turn["say"] or FALLBACK
+                history.append({"role": "assistant", "content": json.dumps(turn, ensure_ascii=False)})
+                barge = await self.speak(say)
+                if turn["end"] and not barge:
+                    outcome = "done"
                     break
             else:
-                await self.speak(BYE)
+                outcome = "too_long"
         finally:
             if not self.closed:
                 try:
@@ -212,13 +358,17 @@ class Call:
                     pass
             self.w.close()
             pump.cancel()
+            try:
+                self.facts = await asyncio.to_thread(llm_facts, self.log)
+            except Exception as e:  # noqa: BLE001
+                print("заявка не собралась:", e, flush=True)
             self.save(outcome)
 
     def save(self, outcome: str):
         name = time.strftime("%Y%m%d-%H%M%S") + "-" + self.id[:8]
         with wave.open(str(CALLS / f"{name}.wav"), "wb") as f:
             f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes(bytes(self.rec_in))
-        data = {"call": self.id, "outcome": outcome, "seconds": round(time.time() - self.started, 1),
+        data = {"call": self.id, "outcome": outcome, "seconds": self.t(), "facts": self.facts,
                 "dialog": self.log, "meta": json.loads(os.environ.get("BOT_META", "{}"))}
         (CALLS / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
         print("звонок", name, outcome, flush=True)
@@ -229,10 +379,9 @@ async def handle(reader, writer):
 
 
 async def main():
-    for _, phrase in SCRIPT:  # прогрев голоса
-        say_pcm(phrase)
-    for phrase in (BYE, SORRY, REPEAT):
-        say_pcm(phrase)
+    for phrase in (GREETING, NOT_HEARD, FALLBACK, GOODBYE_SILENT):  # постоянные фразы — заранее
+        if not tts_cache_file(phrase).exists():
+            tts_cache_file(phrase).write_bytes(b"".join(tts_stream(phrase)))
     server = await asyncio.start_server(handle, HOST, PORT)
     print(f"слушаю {HOST}:{PORT}", flush=True)
     async with server:
