@@ -19,15 +19,15 @@
  * решения отсюда.
  */
 
-export type NowBlock = 'missed' | 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
+export type NowBlock = 'missed' | 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'off';
 
 /** Блоки по порядку. «off» — не работа менеджера, в очередь не попадает. */
 /**
  * Порядок блоков: новые — сразу после горячих (владелец 11.12.2026).
  * Пропущенный звонок — выше всего (владелец 13.12.2026: «самая приоритетная,
- * самая горячая задача»).
+ * самая горячая задача»). Тендеров в дне нет (владелец 13.12.2026).
  */
-export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['missed', 'hot', 'new', 'work', 'postponed', 'development', 'tender'];
+export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['missed', 'hot', 'new', 'work', 'postponed', 'development'];
 
 export const BLOCK_TITLES: Record<NowBlock, string> = {
     missed: 'Пропущенные звонки — перезвонить',
@@ -36,7 +36,6 @@ export const BLOCK_TITLES: Record<NowBlock, string> = {
     new: 'Новые заявки',
     postponed: 'Отложенные',
     development: 'Развитие клиентов',
-    tender: 'Тендеры',
     off: 'Не работа менеджера',
 };
 
@@ -56,12 +55,9 @@ export const DEFAULT_STATUS_BLOCKS: Record<string, NowBlock> = {
     'novyi-1': 'new',
     'zapros-kontaktov': 'new',
     otlozeno: 'postponed',
-    tender: 'tender',
-    'ozhidanie-vykhoda-tendera': 'tender',
-    'dubl-na-tender': 'tender',
-    'tender-razmeshen': 'tender',
-    // «Отмена: Дубль на тендер» (tender-s-dubliruyuschimi-zayavkami) — это
-    // отмена, а не тендер: в план не идёт.
+    // Тендеры (tender, ozhidanie-vykhoda-tendera, dubl-na-tender,
+    // tender-razmeshen) в день не идут — владелец 13.12.2026: по ним менеджер
+    // работает сам из списка «Заказы». Статус без блока = «off».
 };
 
 /**
@@ -101,8 +97,6 @@ export type NowSettings = {
     noAnswerReturnMinutes: number;
     /** Сколько недозвонов закрывают заказ на сегодня. */
     noAnswerLimit: number;
-    /** Сколько просроченных тендеров добавлять в день: долг раскладывается на несколько дней. */
-    overdueTendersPerDay: number;
     /** Конец рабочего дня по Москве: после него новых порций просрочек не даём. */
     dayEnd: string;
 };
@@ -113,7 +107,6 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
     clientTo: 18,
     noAnswerReturnMinutes: 120,
     noAnswerLimit: 3,
-    overdueTendersPerDay: 20,
     dayEnd: '18:00',
 };
 
@@ -446,32 +439,19 @@ export const NOW_DONE_RULE =
     + 'Три недозвона за день тоже закрывают заказ.';
 
 /**
- * Просроченные тендеры — долгом по частям (владелец 10.12.2026): у Гордеевой
- * их 260 с июня, и все разом в один день превратили бы план в список на
- * неделю. Берём самые старые; отработанные (дата сдвинута вперёд) уходят,
- * на их место завтра встают следующие.
- */
-export function pickOverdueTenders<T extends { contact_date?: string | null; totalsumm?: number | null }>(rows: T[], perDay: number): T[] {
-    return [...rows]
-        .sort((a, b) => String(a.contact_date ?? '').localeCompare(String(b.contact_date ?? '')) || Number(b.totalsumm ?? 0) - Number(a.totalsumm ?? 0))
-        .slice(0, Math.max(0, perDay));
-}
-
-/**
  * Счётчик дня в полосе над экраном (просьба ОП 11.12.2026: «сколько на
  * сегодня, сколько сделано, сколько осталось — чтобы понимать, когда откроются
- * Заказы»). Считаем ровно то, по чему открываются «Заказы»: порции
- * просроченных тендеров сверх плана (extra) — бонус и в счёт не идут.
+ * Заказы»). Считаем ровно то, по чему открываются «Заказы».
  */
 export type DayProgress = { planRead: boolean; total: number; done: number; left: number };
 
 export function dayProgressOf(day: {
     planRead: boolean;
-    queue: Array<{ extra?: boolean }>;
-    done: Array<{ extra?: boolean }>;
+    queue: unknown[];
+    done: unknown[];
 }): DayProgress {
-    const left = day.queue.filter((c) => !c.extra).length;
-    const done = day.done.filter((c) => !c.extra).length;
+    const left = day.queue.length;
+    const done = day.done.length;
     return { planRead: day.planRead, total: left + done, done, left };
 }
 

@@ -248,7 +248,7 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
     const closeBy = new Map<number, any>();
     for (const c of (closes ?? []) as any[]) closeBy.set(Number(c.payload?.task_id), c.payload);
 
-    return list.map((t) => {
+    const stored = list.map((t) => {
         const p = t.payload ?? {};
         const c = closeBy.get(Number(t.id));
         return {
@@ -266,7 +266,30 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
             state: (c?.state ?? 'open') as MissedState,
             closeReason: c?.reason ?? null,
             closedAt: c?.closed_at ?? null,
-        };
+        } as StoredTask;
+    });
+    return withCurrentService(stored);
+}
+
+/**
+ * Рекламация / производство — по статусу заказа СЕЙЧАС, а не на момент звонка
+ * (владелец 13.12.2026: такие звонки менеджерам не идут). Иначе задача,
+ * заведённая до правила или до смены статуса, так и висела бы у менеджера.
+ * Закрытые не трогаем — это история.
+ */
+async function withCurrentService(list: StoredTask[]): Promise<StoredTask[]> {
+    const ids = Array.from(new Set(list.filter((t) => t.state === 'open' && t.clientKnown && t.orderId).map((t) => Number(t.orderId))));
+    if (!ids.length) return list;
+    const [{ data: orders }, s] = await Promise.all([
+        supabase.from('orders').select('id, status').in('id', ids),
+        loadMissedSettings(),
+    ]);
+    const statusOf = new Map(((orders ?? []) as any[]).map((o) => [Number(o.id), String(o.status ?? '')]));
+    return list.map((t) => {
+        if (t.state !== 'open' || !t.clientKnown || !t.orderId || !statusOf.has(Number(t.orderId))) return t;
+        const st = statusOf.get(Number(t.orderId))!;
+        const service: ServiceKind | null = s.bot.complaintStatuses.has(st) ? 'complaint' : s.bot.shippingStatuses.has(st) ? 'shipping' : null;
+        return { ...t, service };
     });
 }
 
@@ -604,31 +627,10 @@ export async function loadBotCalls(taskIds: number[]): Promise<Map<number, BotCa
 }
 
 /** Состояние задач по звонкам: попытки, срок, закрытие. Закрытые пишутся событием. */
-/**
- * Рекламация / производство — по ТЕКУЩЕМУ статусу заказа задачи, а не только
- * по отметке при заведении: так ловятся и задачи, заведённые до правила, и
- * заказ, ушедший в рекламацию позже. Своему клиенту с живой сделкой задача
- * указывает на живой заказ — его статус рабочий, это не сюда.
- */
-async function serviceByOrderStatus(list: StoredTask[], s: MissedSettings): Promise<Map<number, ServiceKind>> {
-    const out = new Map<number, ServiceKind>();
-    const need = list.filter((t) => t.clientKnown && !t.service && t.orderId);
-    if (!need.length || (!s.bot.complaintStatuses.size && !s.bot.shippingStatuses.size)) return out;
-    const { data } = await supabase.from('orders').select('id, status').in('id', Array.from(new Set(need.map((t) => Number(t.orderId)))));
-    const statusOf = new Map(((data ?? []) as any[]).map((o) => [Number(o.id), String(o.status ?? '')]));
-    for (const t of need) {
-        const st = statusOf.get(Number(t.orderId)) ?? '';
-        if (s.bot.complaintStatuses.has(st)) out.set(t.id, 'complaint');
-        else if (s.bot.shippingStatuses.has(st)) out.set(t.id, 'shipping');
-    }
-    return out;
-}
-
 export async function evaluateStored(list: StoredTask[], s: MissedSettings, now: Date, write: boolean): Promise<{ tasks: MissedTask[]; closed: number }> {
     if (!list.length) return { tasks: [], closed: 0 };
     const calls = await callsByKey(Array.from(new Set(list.map((t) => t.phoneKey))), list.map((t) => t.firstMissedAt).sort()[0]);
     const bots = await loadBotCalls(list.map((t) => t.id));
-    const serviceNow = await serviceByOrderStatus(list, s);
     let closed = 0;
     const tasks: MissedTask[] = [];
     for (const t of list) {
@@ -667,7 +669,7 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
             orderNumber: t.orderNumber,
             orderCreated: t.orderCreated,
             clientKnown: t.clientKnown,
-            service: t.service ?? serviceNow.get(t.id) ?? null,
+            service: t.service,
             state,
             closeReason,
             closedAt,
@@ -729,22 +731,28 @@ export async function loadMissedForManager(params: {
     dayTo: string;
     refresh: boolean;
     now?: Date;
-}): Promise<MissedTask[]> {
+}): Promise<{ tasks: MissedTask[]; awaitingOrderIds: number[] }> {
     const settings = await loadMissedSettings();
-    if (!settings.enabled) return [];
+    if (!settings.enabled) return { tasks: [], awaitingOrderIds: [] };
     const stored = await loadStoredTasks({ managerId: params.managerId });
     const relevant = stored.filter((t) => t.state === 'open' || (t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
     const now = params.now ?? new Date();
     const { tasks } = await evaluateStored(relevant, settings, now, params.refresh);
     // Пока задачу может взять Василиса, менеджер её не видит.
+    // Заказы этих задач менеджеру тоже не показываем: заявка по новому номеру
+    // иначе встала бы в «Новые» по дате контакта раньше звонка Василисы.
     const botOpts = { enabled: settings.bot.enabled };
-    return tasks
-        // Рекламация и производство — не продажи: этими заказами занимаются
-        // специалист по рекламациям и логист, в «Мой день» менеджеру не идут
-        // (владелец 13.12.2026). Звонит Василиса и соединяет с ними.
-        .filter((t) => !t.service)
-        .filter((t) => !awaitingBot(t, now, botOpts))
-        .filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
+    const awaiting = tasks.filter((t) => awaitingBot(t, now, botOpts));
+    return {
+        tasks: tasks
+            // Рекламация и производство — не продажи: этими заказами занимаются
+            // специалист по рекламациям и логист, в «Мой день» менеджеру не идут
+            // (владелец 13.12.2026). Звонит Василиса и соединяет с ними.
+            .filter((t) => !t.service)
+            .filter((t) => !awaiting.includes(t))
+            .filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo)),
+        awaitingOrderIds: awaiting.map((t) => Number(t.orderId)).filter(Boolean),
+    };
 }
 
 export type MissedDayStats = {
