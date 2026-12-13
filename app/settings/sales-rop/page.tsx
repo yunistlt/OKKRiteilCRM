@@ -455,7 +455,9 @@ function Field({
         );
     }
 
-    if (item.kind === 'codes') {
+    if (item.kind === 'codes' || item.kind === 'statuses') {
+        // statuses — любые живые статусы: рекламация и производство нерабочие, но выбирать их нужно.
+        const anyStatus = item.kind === 'statuses';
         const picked = new Set(value.split(',').map((x) => x.trim()).filter(Boolean));
         const toggle = (code: string) => {
             const next = new Set(picked);
@@ -468,8 +470,9 @@ function Field({
         // Бот работает только с «рабочими» статусами — в остальных заказ и так
         // не попадает в план, и галочка там ничего не меняет. Предлагаем только
         // те, где выбор имеет смысл.
-        const shown = refs.statuses.filter((s) => (s.active && s.working) || picked.has(s.code));
-        const stale = shown.filter((s) => !s.active || !s.working).length;
+        const fits = (s: { active: boolean; working: boolean }) => s.active && (anyStatus || s.working);
+        const shown = refs.statuses.filter((s) => fits(s) || picked.has(s.code));
+        const stale = shown.filter((s) => !fits(s)).length;
         return (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, maxHeight: 220, overflowY: 'auto' }}>
                 {stale > 0 && (
@@ -485,9 +488,9 @@ function Field({
                             key={s.code}
                             onClick={() => toggle(s.code)}
                             style={{
-                                background: on ? (s.active && s.working ? '#0057d9' : '#b26a00') : '#fff',
+                                background: on ? (fits(s) ? '#0057d9' : '#b26a00') : '#fff',
                                 color: on ? '#fff' : '#333',
-                                border: '1px solid ' + (on ? (s.active && s.working ? '#0057d9' : '#b26a00') : '#ddd'),
+                                border: '1px solid ' + (on ? (fits(s) ? '#0057d9' : '#b26a00') : '#ddd'),
                                 borderRadius: 0,
                                 padding: '3px 8px',
                                 fontSize: 12,
@@ -495,7 +498,7 @@ function Field({
                             }}
                         >
                             {s.name}
-                            {!s.active ? ' · нет в CRM' : !s.working ? ' · нерабочий' : ''}
+                            {!s.active ? ' · нет в CRM' : !anyStatus && !s.working ? ' · нерабочий' : ''}
                         </button>
                     );
                 })}

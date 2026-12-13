@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botSummary, clientWorkHour, dialNumber, pickBotTask, withoutBotCalls, type BotCandidate } from '@/lib/sales-rop/voicebot-rules';
+import { awaitingBot, botSummary, clientWorkHour, dialNumber, isBotTask, pickBotTask, withoutBotCalls, type BotCandidate } from '@/lib/sales-rop/voicebot-rules';
 
 const now = new Date('2026-12-14T08:00:00Z'); // 11:00 МСК
 const base: BotCandidate = {
@@ -90,5 +90,34 @@ describe('clientWorkHour — рабочее время у клиента', () =>
     });
     it('пояс не известен — решает рабочее время Москвы', () => {
         expect(clientWorkHour(null, new Date('2026-12-14T20:00:00Z'), h)).toBe(true);
+    });
+});
+
+describe('рекламация и производство — тоже Ирина (владелец 13.12.2026)', () => {
+    it('известный номер с рекламацией — задача Ирины; просто известный — нет', () => {
+        expect(isBotTask({ orderCreated: false, clientKnown: true, service: 'complaint' })).toBe(true);
+        expect(isBotTask({ orderCreated: false, clientKnown: true, service: null })).toBe(false);
+        expect(pickBotTask([{ ...base, orderCreated: false, clientKnown: true, service: 'shipping' }], now, opts)?.id).toBe(1);
+    });
+});
+
+describe('awaitingBot — новый номер менеджеру только после Ирины', () => {
+    const o = { enabled: true, maxAgeMinutes: 120, officeHours: { startHour: 9, endHour: 21 } };
+    const t = { ...base, bot: null as any };
+    it('Ирина ещё может позвонить — менеджер не видит', () => {
+        expect(awaitingBot(t, now, o)).toBe(true);
+    });
+    it('помощник выключен, свой клиент, менеджер уже набирал — видит', () => {
+        expect(awaitingBot(t, now, { ...o, enabled: false })).toBe(false);
+        expect(awaitingBot({ ...t, clientKnown: true, orderCreated: false }, now, o)).toBe(false);
+        expect(awaitingBot({ ...t, attempts: 1 }, now, o)).toBe(false);
+    });
+    it('Ирина вернула итог или сорвалась — видит; звонит сейчас — ждёт', () => {
+        expect(awaitingBot({ ...t, bot: { claimedAt: '2026-12-14T07:58:00Z', outcome: 'no_answer' } }, now, o)).toBe(false);
+        expect(awaitingBot({ ...t, bot: { claimedAt: '2026-12-14T07:58:00Z', outcome: null } }, now, o)).toBe(true);
+        expect(awaitingBot({ ...t, bot: { claimedAt: '2026-12-14T07:40:00Z', outcome: null } }, now, o)).toBe(false);
+    });
+    it('устарел — Ирина не возьмёт, видит менеджер', () => {
+        expect(awaitingBot({ ...t, lastMissedAt: '2026-12-11T10:00:00Z' }, now, o)).toBe(false); // пятница 13:00 МСК
     });
 });

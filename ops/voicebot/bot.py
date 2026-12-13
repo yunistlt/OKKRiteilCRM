@@ -161,7 +161,47 @@ def llm_json(messages: list[dict], max_tokens=150) -> dict:
 
 def llm_turn(history: list[dict], system: str = SYSTEM) -> dict:
     data = llm_json([{"role": "system", "content": system}] + history)
-    return {"say": str(data.get("say") or "").strip(), "end": bool(data.get("end")), "transfer": bool(data.get("transfer"))}
+    return {"say": str(data.get("say") or "").strip(), "end": bool(data.get("end")), "transfer": bool(data.get("transfer")),
+            "to": str(data.get("to") or "").strip()}
+
+
+# ---------- кто свободен (ОКК спрашивает Телфин) ----------
+
+def okk_env() -> dict:
+    """Адрес и ключ ОКК — тот же файл, что у диспетчера и воркера расшифровки."""
+    out = {}
+    try:
+        for line in Path(os.environ.get("WORKER_ENV", "/root/stt/worker.env")).read_text().splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return out
+
+
+SIM_EXTS = ("sim", "busy")  # симуляция (sim.py): робот-менеджер в Asterisk вместо Телфина
+
+
+def free_extensions(exts: list[str]) -> list[str]:
+    """Кто из добавочных сейчас без разговора. ОКК не ответил — звоним всем."""
+    if not exts or all(e in SIM_EXTS for e in exts):
+        return exts
+    env = okk_env()
+    try:
+        req = urllib.request.Request(env["OKK_BASE"].rstrip("/") + "/api/telphin/voicebot/free",
+                                     data=json.dumps({"extensions": exts}).encode(),
+                                     headers={"x-worker-token": env["STT_WORKER_TOKEN"], "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            return [str(x) for x in json.loads(resp.read()).get("free", exts)]
+    except Exception as e:  # noqa: BLE001
+        print("ОКК не сказал, кто свободен:", e, flush=True)
+        return exts
+
+
+def dial_string(exts: list[str]) -> str:
+    """Строка набора для Asterisk: звоним всем свободным сразу, берёт первый."""
+    return "&".join(f"Local/{e}@vb-sim-manager/n" if e in SIM_EXTS else f"PJSIP/{e}@telphin" for e in exts)
 
 
 def llm_facts(dialog: list[dict]) -> dict:
@@ -180,6 +220,7 @@ class Call:
         self.r, self.w = reader, writer
         self.id = "?"
         self.transfer = False       # ИИ решил соединить с менеджером
+        self.route = "sales"        # куда: sales / complaint / shipping
         self.transferring = False   # файлы для Asterisk готовы
         self.task_info: dict = {}
         self.facts: dict = {}
@@ -340,6 +381,10 @@ class Call:
         texts = task.get("texts") or {}
         greeting = (texts.get("greeting") or "").strip() or GREETING
         self.system = (texts.get("prompt") or "").strip() or SYSTEM
+        # ОКК дописывает, куда соединять по этой задаче (рекламация, сроки, продажа).
+        routing = (texts.get("routing") or "").strip()
+        if routing:
+            self.system = self.system + "\n\n" + routing
         if task:
             (TASKS / f"{self.id}.started").write_text(str(time.time()))
         outcome = "done"
@@ -380,11 +425,12 @@ class Call:
                 if turn["end"] and not barge:
                     outcome = "done"
                     self.transfer = bool(turn.get("transfer"))
+                    self.route = turn.get("to") or "sales"
                     break
             else:
                 outcome = "too_long"
         finally:
-            if self.transfer and not self.closed and self.task_info.get("extension"):
+            if self.transfer and not self.closed and self.transfer_exts():
                 await self.prepare_transfer()
             if not self.closed:
                 try:
@@ -401,18 +447,35 @@ class Call:
                     print("заявка не собралась:", e, flush=True)
             self.save(outcome)
 
+    def transfer_exts(self) -> list[str]:
+        """Добавочные по маршруту, который выбрал ИИ; нет такого — продажи; старая задача — один добавочный."""
+        routes = self.task_info.get("transfer") or {}
+        exts = routes.get(self.route) or routes.get("sales") or []
+        if not exts and self.task_info.get("extension"):
+            exts = [str(self.task_info["extension"])]
+        return [str(e) for e in exts if str(e).strip()]
+
     async def prepare_transfer(self):
-        """Перед переводом: заявка для подсказки менеджеру, затем файл с добавочным для Asterisk."""
+        """Перед переводом: кто свободен, заявка для подсказки, файл со строкой набора для Asterisk."""
+        free = await asyncio.to_thread(free_extensions, self.transfer_exts())
+        if not free:
+            self.facts = {**(self.facts or {}), "transfer": "все заняты"}
+            if not self.closed:
+                await self.speak(BUSY)
+            return
         try:
             self.facts = await asyncio.to_thread(llm_facts, self.log)
         except Exception as e:  # noqa: BLE001
             print("заявка не собралась:", e, flush=True)
-        what = (self.facts or {}).get("summary") or (self.facts or {}).get("product") or "клиент хочет поговорить с менеджером"
-        whisper = f"Клиент с пропущенного звонка. {what}. Соединяю."
+        what = (self.facts or {}).get("summary") or (self.facts or {}).get("product") or "клиент хочет поговорить"
+        order = self.task_info.get("orderNumber")
+        head = {"complaint": f"Звонок по рекламации{f' заказа {order}' if order else ''}",
+                "shipping": f"Вопрос по сроку и отгрузке{f' заказа {order}' if order else ''}"}.get(self.route, "Клиент с пропущенного звонка")
+        whisper = f"{head}. {what}. Соединяю."
         try:
             pcm = await asyncio.to_thread(lambda: b"".join(tts_stream(whisper)))
             (SPOOL / f"{self.id}.whisper.sln").write_bytes(pcm)
-            (SPOOL / f"{self.id}.transfer").write_text(str(self.task_info["extension"]))
+            (SPOOL / f"{self.id}.transfer").write_text(dial_string(free))
             self.transferring = True
         except Exception as e:  # noqa: BLE001
             print("перевод не подготовлен:", e, flush=True)
@@ -423,7 +486,7 @@ class Call:
             f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes(bytes(self.rec_in))
         data = {"call": self.id, "outcome": outcome, "seconds": self.t(), "facts": self.facts,
                 "dialog": self.log, "meta": json.loads(os.environ.get("BOT_META", "{}")),
-                "transfer": self.transferring}
+                "transfer": self.transferring, "route": self.route}
         (CALLS / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
         if (TASKS / f"{self.id}.json").exists():  # итог для диспетчера — он отправит в ОКК
             (TASKS / f"{self.id}.result.json").write_text(json.dumps(data, ensure_ascii=False))
