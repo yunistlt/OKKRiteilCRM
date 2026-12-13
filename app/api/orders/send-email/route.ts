@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
+import { clientDevNoMail } from '@/lib/own-crm/client-dev-guard';
 import { supabase } from '@/utils/supabase';
 import { findSendByClientKey, getLastOrderEmailSend } from '@/lib/order-email-log';
 import { deliverOrderLetter, LetterProblem, nextThreadSeq } from '@/lib/orders/deliver-letter';
@@ -139,6 +140,7 @@ export async function POST(req: Request) {
     if (!session || !['admin', 'rop', 'okk', 'manager', 'client_dev', 'logistics'].includes(session.user.role)) {
         return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
+    { const deny = clientDevNoMail(session); if (deny) return deny; }
 
     let body: z.infer<typeof BodySchema>;
     try {

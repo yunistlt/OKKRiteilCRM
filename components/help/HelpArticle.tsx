@@ -89,11 +89,25 @@ export default function HelpArticle({ content }: { content: string }) {
                     );
                 }
 
+                /**
+                 * Заголовок — только первая строка блока. Текст сразу под ним
+                 * без пустой строки — обычный абзац со ссылками, а не часть
+                 * заголовка (иначе «[текст](/адрес)» висел сырой разметкой).
+                 */
                 if (text.startsWith('## ')) {
+                    const [head, ...after] = text.split('\n');
+                    const rest = after.join('\n').trim();
                     return (
-                        <h2 key={index} className="border-b border-gray-200 pb-1 pt-5 text-lg font-bold text-gray-900">
-                            {text.slice(3)}
-                        </h2>
+                        <Fragment key={index}>
+                            <h2 className="border-b border-gray-200 pb-1 pt-5 text-lg font-bold text-gray-900">
+                                {head.slice(3)}
+                            </h2>
+                            {rest && (
+                                <p className="whitespace-pre-line text-sm leading-relaxed text-gray-700">
+                                    {inline(rest)}
+                                </p>
+                            )}
+                        </Fragment>
                     );
                 }
 

@@ -161,10 +161,13 @@ export default function Trainer() {
         if (p.current && courses.some((c) => c.id === p.current?.course)) {
             setRun(p.current);
         } else if (!p.offered && courses.length === 1 && user?.role !== 'admin') {
-            // Новому сотруднику курс предлагаем сам, один раз.
-            setMenuOpen(true);
-            writeProgress(userId, { ...p, offered: true });
-            setProgress({ ...p, offered: true });
+            // При первом входе нового сотрудника курс запускается сам, с первого
+            // урока (владелец 13.12.2026). Один раз: дальше — кнопкой «Тренажёр».
+            const first = { course: courses[0].id, lesson: 0, step: 0, misses: 0 };
+            const next = { ...p, offered: true, current: first };
+            writeProgress(userId, next);
+            setProgress(next);
+            setRun(first);
         }
     }, [userId, courses, user?.role]);
 
