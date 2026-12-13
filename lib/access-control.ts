@@ -15,11 +15,12 @@ export type RoleCapabilityProfile = {
     canRunBulkOperations: boolean;
 };
 
-export const ROLE_DISPLAY_ORDER: AppRole[] = ['admin', 'manager', 'okk', 'rop', 'logistics', 'logistics_view', 'jurist', 'buhgalter', 'demo'];
+export const ROLE_DISPLAY_ORDER: AppRole[] = ['admin', 'manager', 'client_dev', 'okk', 'rop', 'logistics', 'logistics_view', 'jurist', 'buhgalter', 'demo'];
 
 export const ROLE_LABELS: Record<AppRole, string> = {
     admin: 'Админ',
     manager: 'Менеджер ОП',
+    client_dev: 'Менеджер по развитию клиентов',
     okk: 'Контролёр ОКК',
     rop: 'РОП',
     logistics: 'Логистика и закупки',
@@ -55,6 +56,20 @@ export const DEFAULT_ROLE_CAPABILITIES: RoleCapabilityProfile[] = [
     },
     {
         role: 'manager',
+        dataScope: 'own',
+        editScope: 'own',
+        canViewAnalytics: false,
+        canViewAudit: false,
+        canViewSalary: false,
+        canViewSettings: false,
+        canManageUsers: false,
+        canRunBulkOperations: false,
+    },
+    {
+        // Менеджер по развитию клиентов: те же права, что у менеджера ОП, на
+        // своих клиентов, заказы, звонки и письма; новые заявки ему не
+        // назначаются (решение владельца 13.12.2026, lib/sales-roles.ts).
+        role: 'client_dev',
         dataScope: 'own',
         editScope: 'own',
         canViewAnalytics: false,

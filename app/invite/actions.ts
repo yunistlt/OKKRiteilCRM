@@ -5,6 +5,7 @@ import { APP_ROLES, getDefaultPathForRole } from '@/lib/rbac';
 import type { AppRole } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export type InvitationPublicInfo = {
     valid: boolean;
     role: AppRole | null;
@@ -92,7 +93,7 @@ export async function acceptInvitation(input: {
 
         const role = normalizeRole(invitation.role);
         const retailCrmManagerId =
-            role === 'manager' && typeof invitation.retail_crm_manager_id === 'number'
+            isSalesManagerRole(role) && typeof invitation.retail_crm_manager_id === 'number'
                 ? invitation.retail_crm_manager_id
                 : null;
 

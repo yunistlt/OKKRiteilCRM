@@ -1,6 +1,7 @@
 import { supabase } from '@/utils/supabase';
 import { editOrder } from '@/lib/own-crm/edit-order';
 import { loadSettings } from '@/lib/sales-rop/service';
+import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 
 // Конвейер заявок: ночью — в пул, днём — пачками обратно.
 //
@@ -60,6 +61,10 @@ export async function parkQueue(planDate: string, opts: { dryRun?: boolean } = {
     const siteById = new Map<number, string>(((sites ?? []) as any[]).map((r) => [Number(r.order_id), r.site || '']));
 
     const perManager = new Map<number, number>();
+    // Менеджер по развитию клиентов в конвейере не участвует: в его плане
+    // чужие старые заказы его клиентов, и возврат «владельцу задачи» переписал
+    // бы их на него (решение владельца 13.12.2026 — новые заявки ему не идут).
+    const devManagers = await getClientDevManagerIds();
 
     for (const t of (tasks ?? []) as any[]) {
         const ownerId = t.manager_id === null ? null : Number(t.manager_id);
@@ -69,6 +74,10 @@ export async function parkQueue(planDate: string, opts: { dryRun?: boolean } = {
             continue;
         }
         if (only.length > 0 && !only.includes(ownerId)) {
+            result.skipped += 1;
+            continue;
+        }
+        if (devManagers.has(ownerId)) {
             result.skipped += 1;
             continue;
         }

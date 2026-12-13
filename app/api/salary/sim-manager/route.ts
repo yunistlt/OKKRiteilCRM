@@ -9,6 +9,7 @@ import { getPlansForPeriod, resolveManagerComp } from '@/lib/salary/schemes';
 import { resolveManagerGrades } from '@/lib/salary/grades';
 import { toSimBase, type SimManagerBase } from '@/lib/salary/sim-shared';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
@@ -19,7 +20,7 @@ export const maxDuration = 300;
 export async function GET(req: Request) {
     try {
         const session = await getSession();
-        if (!hasAnyRole(session, ['admin', 'rop', 'manager'])) {
+        if (!hasAnyRole(session, ['admin', 'rop', 'manager', 'client_dev'])) {
             return NextResponse.json({ error: 'Доступ запрещен' }, { status: 403 });
         }
         const url = new URL(req.url);
@@ -33,7 +34,7 @@ export async function GET(req: Request) {
         const role = session?.user?.role;
         const ownId = session?.user?.retail_crm_manager_id ?? null;
         let id: number;
-        if (role === 'manager') {
+        if (isSalesManagerRole(role)) {
             if (ownId == null) return NextResponse.json({ error: 'Профиль не привязан к менеджеру RetailCRM' }, { status: 400 });
             id = ownId;
         } else {

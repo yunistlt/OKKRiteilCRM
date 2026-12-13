@@ -136,7 +136,7 @@ export async function POST(req: Request) {
     // Логист отвечает клиенту по тем же заказам: перенос сроков, готовность
     // товара, доплата остатка перед отгрузкой (Екатерина Симонова, 14.10.2026 —
     // вкладка «Переписка» открывалась, а «Отправить» отвечало 403).
-    if (!session || !['admin', 'rop', 'okk', 'manager', 'logistics'].includes(session.user.role)) {
+    if (!session || !['admin', 'rop', 'okk', 'manager', 'client_dev', 'logistics'].includes(session.user.role)) {
         return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
 

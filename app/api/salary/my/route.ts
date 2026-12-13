@@ -18,7 +18,7 @@ export const maxDuration = 60; // открытый период считаетс
 export async function GET(req: Request) {
     try {
         const session = await getSession();
-        if (!hasAnyRole(session, ['admin', 'rop', 'manager'])) {
+        if (!hasAnyRole(session, ['admin', 'rop', 'manager', 'client_dev'])) {
             return NextResponse.json({ error: 'Доступ запрещен' }, { status: 403 });
         }
 

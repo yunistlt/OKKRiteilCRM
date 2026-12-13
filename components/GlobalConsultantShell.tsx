@@ -13,6 +13,7 @@ import { useDayPlan } from '@/components/sales-rop/DayPlanContext';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useWorkMode } from '@/components/sales-rop/useWorkMode';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 /**
  * Экраны без правой колонки.
  *
@@ -29,7 +30,7 @@ function hideConsultantPath(pathname: string, role?: string | null, myDayMode?: 
     // нужны, как на любом рабочем экране (владелец 10.12.2026). «По Списку
     // заказов» и день отдела у руководителя — без колонки, как было.
     if (pathname.startsWith('/analytics/now')) return false;
-    if (pathname === '/analytics' && role === 'manager' && myDayMode) return false;
+    if (pathname === '/analytics' && isSalesManagerRole(role) && myDayMode) return false;
     return (
         pathname === '/login' ||
         pathname.startsWith('/analytics') ||
@@ -44,7 +45,7 @@ function GlobalConsultantShellContent({ children }: { children: React.ReactNode 
     // Утреннее окно: первый вход за день начинается с чтения плана.
     const { user } = useAuth();
     const role = user?.role ? String(user.role) : null;
-    const myDayMode = useWorkMode(role === 'manager' && pathname === '/analytics') === 'my_day';
+    const myDayMode = useWorkMode(isSalesManagerRole(role) && pathname === '/analytics') === 'my_day';
     const { morningPlan, markRead } = useMorningPlan(hideConsultantPath(pathname, role, myDayMode));
     // Ширину правой колонки человек тянет сам и она запоминается.
     const { width, startResize } = useColumnWidth();

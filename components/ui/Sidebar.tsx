@@ -10,6 +10,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { resolveAvatarSrc } from '@/lib/profile/avatar';
 import { NAV_GROUPS, type NavGroup } from '@/lib/nav';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 const BUILD_SHA = process.env.NEXT_PUBLIC_BUILD_SHA || '';
 const BUILD_TIME = process.env.NEXT_PUBLIC_BUILD_TIME || '';
 
@@ -17,7 +18,7 @@ export default function Sidebar() {
     const pathname = usePathname();
     const searchParams = useSearchParams();
     const { user, permissionRules } = useAuth();
-    const ordersLocked = useOrdersLocked(String(user?.role ?? '') === 'manager', pathname);
+    const ordersLocked = useOrdersLocked(isSalesManagerRole(user?.role), pathname);
     /**
      * Свёрнуто ли меню — личная настройка человека, а не состояние страницы:
      * она переживает обновление и переезжает за ним на другой компьютер

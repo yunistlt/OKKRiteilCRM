@@ -1,5 +1,6 @@
 import type { AppRole } from '@/lib/auth';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export type LegalIntent = 'returns' | 'nda' | 'counterparty' | 'contracts' | 'escalation' | 'general';
 
 export type LegalFallbackStrategy = 'kb_direct' | 'kb_ai' | 'needs_human' | 'out_of_scope';
@@ -105,7 +106,7 @@ export function sanitizeLegalContextForRole(
             : maskValue(sanitized.counterpartyInn, 4);
     }
 
-    if (role === 'manager') {
+    if (isSalesManagerRole(role)) {
         delete sanitized.internalApprovalThreshold;
         delete sanitized.internalNotes;
         delete sanitized.penaltyMatrix;

@@ -10,6 +10,7 @@ import { useAsyncAction } from '@/components/ui/useAsyncAction';
 import Spinner from '@/components/ui/Spinner';
 import { FormError } from '@/components/ui/FormError';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export default function ProfilePage() {
     const router = useRouter();
     // Мгновенный отклик на клик (golds/GOLD_DESIGN_UX.md §2)
@@ -30,7 +31,7 @@ export default function ProfilePage() {
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
     const [avatarUrl, setAvatarUrl] = useState('');
-    const isManagerBound = user?.role === 'manager' && !!user?.retail_crm_manager_id;
+    const isManagerBound = isSalesManagerRole(user?.role) && !!user?.retail_crm_manager_id;
 
     useEffect(() => {
         fetch('/api/auth/profile')

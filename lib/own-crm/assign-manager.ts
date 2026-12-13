@@ -16,6 +16,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { getAssignmentContext, resolveAssignment } from '@/lib/email/assign';
+import { isClientDevManager } from '@/lib/client-dev-managers';
 
 export type ManagerAssignment = {
     managerId: number;
@@ -47,9 +48,18 @@ export async function assignManagerForNewOrder(params: {
     managerId?: number | string | null;
     email?: string | null;
     phone?: string | null;
+    /**
+     * Менеджеру по развитию клиентов новые заявки не назначаются ни в каком
+     * случае (решение владельца 13.12.2026, lib/sales-roles.ts). Исключение
+     * ставит сам вызывающий, и только два: заказ заводит руками сам этот
+     * менеджер, или это звонок от клиента, закреплённого за ним.
+     */
+    allowClientDev?: boolean;
 }): Promise<ManagerAssignment> {
     const asked = await usable(params.managerId);
-    if (asked) return { managerId: asked, reason: 'менеджер указан в заявке' };
+    if (asked && (params.allowClientDev || !(await isClientDevManager(asked)))) {
+        return { managerId: asked, reason: 'менеджер указан в заявке' };
+    }
 
     const ctx = await getAssignmentContext();
     if (!ctx.pool.length) {
@@ -64,13 +74,15 @@ export async function assignManagerForNewOrder(params: {
     );
 
     const chosen = await usable(assignment.managerId);
-    if (chosen) return { managerId: chosen, reason: assignment.reason };
+    // Пул уже без менеджеров развития (getManagerPool), проверка — на случай
+    // роли, выданной минуту назад.
+    if (chosen && !(await isClientDevManager(chosen))) return { managerId: chosen, reason: assignment.reason };
 
     // Распределение назвало менеджера, которого RetailCRM не примет (уволен,
     // выключен) — берём любого живого из пула, но заявку без владельца не оставляем.
     for (const id of ctx.pool) {
         const fallback = await usable(id);
-        if (fallback) {
+        if (fallback && !(await isClientDevManager(fallback))) {
             return { managerId: fallback, reason: `в пуле остался один живой менеджер (${ctx.managerNames[fallback] || fallback})` };
         }
     }

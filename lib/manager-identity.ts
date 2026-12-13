@@ -1,6 +1,7 @@
 import type { AppSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 type AccountIdentity = {
     retail_crm_manager_id?: number | null;
     first_name?: string | null;
@@ -114,5 +115,5 @@ export async function enrichSessionWithManagerIdentity(session: AppSession | nul
 }
 
 export function isManagerBoundAccount(entity: { role?: string | null; retail_crm_manager_id?: number | null } | null | undefined) {
-    return entity?.role === 'manager' && !!entity?.retail_crm_manager_id;
+    return isSalesManagerRole(entity?.role) && !!entity?.retail_crm_manager_id;
 }

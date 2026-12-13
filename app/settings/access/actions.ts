@@ -9,6 +9,7 @@ import { clearRouteRulesCache } from '@/lib/rbac-server';
 import { supabase } from '@/utils/supabase';
 import { getSupabaseAdmin } from '@/utils/supabase-admin';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export type AccessAccount = {
     id: string;
     source: 'profile' | 'legacy';
@@ -365,7 +366,7 @@ export async function updateAccessAccount(input: {
 }): Promise<AccessActionResult> {
     try {
         const role = normalizeRole(input.role);
-        const retailCrmManagerId = role === 'manager' ? normalizeManagerId(input.retail_crm_manager_id) : null;
+        const retailCrmManagerId = isSalesManagerRole(role) ? normalizeManagerId(input.retail_crm_manager_id) : null;
         const updates = {
             role,
             username: input.username?.trim() || null,
@@ -432,7 +433,7 @@ export async function createAccessAccount(input: {
 
         const role = normalizeRole(input.role);
         const accountType = input.accountType;
-        const retailCrmManagerId = role === 'manager' ? normalizeManagerId(input.retail_crm_manager_id) : null;
+        const retailCrmManagerId = isSalesManagerRole(role) ? normalizeManagerId(input.retail_crm_manager_id) : null;
 
         if (accountType === 'profile') {
             const profileEmail = input.email?.trim() || (role === 'demo' ? `${username.toLowerCase()}@demo.local` : '');
@@ -652,7 +653,7 @@ export async function createAccessInvitation(input: {
 }): Promise<AccessActionResult & { invitation?: AccessInvitation }> {
     try {
         const role = normalizeRole(input.role);
-        const retailCrmManagerId = role === 'manager' ? normalizeManagerId(input.retail_crm_manager_id) : null;
+        const retailCrmManagerId = isSalesManagerRole(role) ? normalizeManagerId(input.retail_crm_manager_id) : null;
 
         const { data, error } = await supabase
             .from('access_invitations')

@@ -32,6 +32,12 @@ export type NewOrderItem = {
 };
 
 export type NewOrder = {
+    /**
+     * Оставить заказ за менеджером по развитию клиентов, если он указан.
+     * Ставит только обработчик, который убедился, что заказ заводит сам этот
+     * менеджер (lib/sales-roles.ts).
+     */
+    allowClientDev?: boolean;
     /** Покупатель в RetailCRM, если уже известен. */
     customerId?: number | null;
     contactName?: string | null;
@@ -143,6 +149,7 @@ export async function createManagerOrder(order: NewOrder): Promise<CreatedOrder>
         managerId: order.managerId,
         email: order.email,
         phone: order.phone,
+        allowClientDev: order.allowClientDev === true,
     });
     const managerId = assignment.managerId;
 

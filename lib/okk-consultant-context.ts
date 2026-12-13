@@ -3,6 +3,7 @@ import { supabase } from '@/utils/supabase';
 import { statusNamesByCode } from '@/lib/own-crm/status-code';
 import { countOrderEventsByField, COMMENT_FIELD_PATTERNS, EMAIL_FIELD_PATTERNS } from '@/lib/order-events';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 const CONTEXT_CACHE_TTL_MS = 1000 * 60 * 2;
 
 const orderContextCache = new Map<string, { value: ConsultantOrder; cachedAt: number }>();
@@ -46,7 +47,7 @@ export async function loadConsultantOrder(orderId: number, userRole: string, ret
     if (!orderRow && !scoreRow) throw new Error('Заказ не найден');
 
     const managerId = orderRow?.manager_id ?? scoreRow?.manager_id ?? null;
-    if (userRole === 'manager' && retailCrmManagerId && managerId && managerId !== retailCrmManagerId) {
+    if (isSalesManagerRole(userRole) && retailCrmManagerId && managerId && managerId !== retailCrmManagerId) {
         throw new Error('Недостаточно прав для этого заказа');
     }
 

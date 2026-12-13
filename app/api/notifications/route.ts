@@ -18,6 +18,7 @@ import { phoneTail } from '@/lib/orders-filter';
 import { findOrdersByPhones } from '@/lib/orders-by-phone';
 import { taskSourceOf, type NotificationItem } from '@/lib/notifications/items';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export const dynamic = 'force-dynamic';
 
 /** За сколько дней показываем ленту. Глубже человек уходит в сами разделы. */
@@ -30,7 +31,7 @@ export async function GET() {
     const since = new Date(Date.now() - DAYS * 24 * 60 * 60 * 1000).toISOString();
     const managerId = session.user.retail_crm_manager_id;
     // Менеджер видит своё, остальные роли — всё: им нужна картина по отделу.
-    const onlyMine = session.user.role === 'manager' && managerId;
+    const onlyMine = isSalesManagerRole(session.user.role) && managerId;
 
     const [mails, tasks, calls, reads] = await Promise.all([
         supabase

@@ -8,6 +8,7 @@ import { APP_ROLES } from '@/lib/rbac';
 import { DATA_SCOPE_LABELS, DEFAULT_ROLE_CAPABILITIES, EDIT_SCOPE_LABELS, ROLE_DISPLAY_ORDER, ROLE_LABELS, RoleCapabilityProfile } from '@/lib/access-control';
 import { AccessAccount, AccessInvitation, AccessManagerOption, createAccessAccount, createAccessInvitation, deleteAccessAccount, revokeAccessInvitation, saveRoleCapabilities, saveRoutePermissions, updateAccessAccount } from './actions';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 const ACCOUNT_SOURCE_LABELS = {
     profile: 'Основной аккаунт',
     legacy: 'Локальный аккаунт',
@@ -541,7 +542,7 @@ CREATE TABLE IF NOT EXISTS public.access_invitations (
                                     </div>
                                     <div className="md:col-span-8">
                                         <label className="block text-[10px] font-black uppercase tracking-widest text-gray-400 mb-1.5">Привязка к менеджеру RetailCRM</label>
-                                        <select value={account.retail_crm_manager_id || ''} onChange={(event) => handleAccountField(account.id, account.source, 'retail_crm_manager_id', event.target.value ? Number(event.target.value) : null)} className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm" disabled={account.role !== 'manager'}>
+                                        <select value={account.retail_crm_manager_id || ''} onChange={(event) => handleAccountField(account.id, account.source, 'retail_crm_manager_id', event.target.value ? Number(event.target.value) : null)} className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm" disabled={!isSalesManagerRole(account.role)}>
                                             <option value="">Без привязки</option>
                                             {initialManagers.map((manager) => <option key={manager.id} value={manager.id}>{manager.label}{manager.active ? '' : ' (не активен)'}</option>)}
                                         </select>
@@ -607,7 +608,7 @@ CREATE TABLE IF NOT EXISTS public.access_invitations (
                                 <select value={newAccount.role} onChange={(event) => setNewAccount((current) => ({ ...current, role: event.target.value as AppRole }))} className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm">
                                     {APP_ROLES.map((role) => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
                                 </select>
-                                <select value={newAccount.retail_crm_manager_id} onChange={(event) => setNewAccount((current) => ({ ...current, retail_crm_manager_id: event.target.value }))} className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm" disabled={newAccount.role !== 'manager'}>
+                                <select value={newAccount.retail_crm_manager_id} onChange={(event) => setNewAccount((current) => ({ ...current, retail_crm_manager_id: event.target.value }))} className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm" disabled={!isSalesManagerRole(newAccount.role)}>
                                     <option value="">Без привязки</option>
                                     {initialManagers.map((manager) => <option key={manager.id} value={manager.id}>{manager.label}</option>)}
                                 </select>

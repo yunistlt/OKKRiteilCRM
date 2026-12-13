@@ -176,7 +176,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
 export async function PATCH(request: Request, { params }: { params: { id: string } }) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
-    if (!hasAnyRole(session, ['admin', 'okk', 'rop', 'manager'])) {
+    if (!hasAnyRole(session, ['admin', 'okk', 'rop', 'manager', 'client_dev'])) {
         return NextResponse.json({ error: 'Менять менеджера клиента может отдел продаж' }, { status: 403 });
     }
 

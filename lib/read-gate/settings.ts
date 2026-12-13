@@ -35,7 +35,7 @@ export const READ_GATE_DEFAULTS: ReadGateSettings = {
     deferMinutes: 60,
     deferPerDay: 1,
     maxSeconds: 60,
-    roles: ['manager'],
+    roles: ['manager', 'client_dev'],
 };
 
 export async function loadReadGateSettings(): Promise<ReadGateSettings> {

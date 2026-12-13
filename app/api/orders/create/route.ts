@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { createManagerOrder, validateNewOrder } from '@/lib/own-crm/create-order';
+import { isClientDevRole } from '@/lib/sales-roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,6 +56,10 @@ export async function POST(request: Request) {
         ...parsed.data,
         managerId: parsed.data.managerId ?? session.user.retail_crm_manager_id ?? null,
     };
+    // Менеджер по развитию клиентов заводит заказ себе сам — это его сделка с
+    // разбуженным клиентом, а не новая заявка из потока (решение 13.12.2026).
+    const ownOrder = isClientDevRole(session.user.role)
+        && Number(order.managerId) === Number(session.user.retail_crm_manager_id);
 
     const problems = validateNewOrder(order as any);
     if (problems.length) {
@@ -62,7 +67,7 @@ export async function POST(request: Request) {
     }
 
     try {
-        const created = await createManagerOrder(order as any);
+        const created = await createManagerOrder({ ...(order as any), allowClientDev: ownOrder });
         return NextResponse.json({ ok: true, ...created });
     } catch (error: any) {
         return NextResponse.json({ error: String(error?.message || error) }, { status: 502 });

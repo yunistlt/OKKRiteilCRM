@@ -11,6 +11,7 @@
  * Никакого хардкода: пул и исключения — в БД.
  */
 import { supabase } from '@/utils/supabase';
+import { withoutClientDev } from '@/lib/client-dev-managers';
 
 export interface AssignmentResult {
     managerId: number | null;
@@ -32,10 +33,15 @@ export async function getLoadStatusCodes(): Promise<string[]> {
     return (data || []).map((r: any) => r.code);
 }
 
-/** Пул менеджеров (id) из email_intake_pool. */
+/**
+ * Пул менеджеров (id) из email_intake_pool. Менеджеров по развитию клиентов
+ * здесь нет никогда, даже если строка в таблице появилась: новые заявки им не
+ * назначаются (решение владельца 13.12.2026). Раз их нет в пуле, их не выберет
+ * ни «поровну по нагрузке», ни «менеджер последнего заказа клиента».
+ */
 export async function getManagerPool(): Promise<number[]> {
     const { data } = await supabase.from('email_intake_pool').select('manager_id');
-    return (data || []).map((r: any) => Number(r.manager_id));
+    return withoutClientDev((data || []).map((r: any) => Number(r.manager_id)));
 }
 
 /** Дата «сегодня» в часовом поясе МСК (YYYY-MM-DD) — по ней считаем, кто сейчас в отпуске. */

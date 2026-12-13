@@ -2,6 +2,7 @@
 // звонящего и проверка, можно ли перевести звонок на менеджера.
 // Кому отдать НОВУЮ заявку, здесь не решаем: это общее правило всех потоков
 // (`assignManagerForNewOrder`), его вызывает `createSecretaryLead`.
+import { isClientDevManager } from '@/lib/client-dev-managers';
 import { supabase } from '@/utils/supabase';
 import { findOrdersByPhone } from '@/lib/orders-by-phone';
 
@@ -129,5 +130,8 @@ export async function findOwnerByCallerPhone(phone: string): Promise<CallerOwner
  * в /settings/managers. Нельзя — null, звонок уходит в очередь ОП.
  */
 export async function transferTargetById(id: number | null | undefined): Promise<TransferTarget | null> {
+    // Сюда приходят звонки с незнакомых номеров (новая заявка): на менеджера
+    // по развитию клиентов их не переводим ни при какой галочке (13.12.2026).
+    if (await isClientDevManager(id)) return null;
     return asTarget(await managerRow(id));
 }

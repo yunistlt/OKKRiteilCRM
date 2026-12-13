@@ -10,11 +10,12 @@ import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export default function OrdersGate({ children }: { children: React.ReactNode }) {
     const { user } = useAuth();
     const router = useRouter();
     const params = useSearchParams();
-    const isManager = String(user?.role ?? '') === 'manager';
+    const isManager = isSalesManagerRole(user?.role);
     const opensCard = Boolean((params.get('order') || '').trim());
     const [allowed, setAllowed] = useState<boolean>(!isManager || opensCard);
 

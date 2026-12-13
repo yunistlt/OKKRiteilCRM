@@ -1,6 +1,6 @@
 import type { AppSession, AppRole } from '@/lib/auth';
 
-export const APP_ROLES: AppRole[] = ['admin', 'okk', 'rop', 'manager', 'jurist', 'logistics', 'logistics_view', 'buhgalter', 'demo'];
+export const APP_ROLES: AppRole[] = ['admin', 'okk', 'rop', 'manager', 'client_dev', 'jurist', 'logistics', 'logistics_view', 'buhgalter', 'demo'];
 
 export type RouteRule = {
     prefix: string;
@@ -30,7 +30,7 @@ export function isServiceRoute(pathname: string): boolean {
     return SERVICE_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));
 }
 
-export const DEFAULT_ROUTE_RULES: RouteRule[] = [
+const BASE_ROUTE_RULES: RouteRule[] = [
     { prefix: '/api/agents/katerina', label: 'API настроек Катерины', description: 'Адреса отделов и режимы пересылки/заказов агента-секретаря.', category: 'Управление', allowed: ['admin', 'rop'] },
     { prefix: '/shtab', label: 'Штаб владельца', description: 'Рабочее место собственника по методологии «Альянс Стратег»: реестр минусов, разборы, карта ресурсов, стратегии.', category: 'Управление', allowed: ['admin'] },
     { prefix: '/api/shtab', label: 'API Штаба владельца', description: 'Серверные методы Штаба: состояние, минусы, разборы, цели.', category: 'Управление', allowed: ['admin'] },
@@ -191,6 +191,19 @@ export const DEFAULT_ROUTE_RULES: RouteRule[] = [
     { prefix: '/admin', label: 'Раздел admin', description: 'Прочие административные страницы.', category: 'Система', allowed: ['admin'] },
 ];
 
+/**
+ * «Менеджер по развитию клиентов» (решение владельца 13.12.2026) ходит туда
+ * же, куда менеджер ОП: свои клиенты, заказы, звонки, письма, «Мой день»,
+ * своя зарплата. Поэтому роль добавляется ко всякому правилу, открытому
+ * менеджеру, — и новое правило для менеджера сразу открыто и ей. Зарплата
+ * других, настройки и Штаб менеджеру закрыты — значит, закрыты и ей.
+ */
+export const DEFAULT_ROUTE_RULES: RouteRule[] = BASE_ROUTE_RULES.map((rule) =>
+    rule.allowed.includes('manager') && !rule.allowed.includes('client_dev')
+        ? { ...rule, allowed: [...rule.allowed, 'client_dev'] }
+        : rule,
+);
+
 export function normalizeAllowedRoles(input: unknown): AppRole[] {
     if (!Array.isArray(input)) return ['admin'];
     const unique = Array.from(new Set(input.filter((item): item is AppRole => isAppRole(item))));
@@ -237,7 +250,7 @@ export function isReadOnlyRole(role: AppRole | null | undefined): boolean {
 export function getDefaultPathForRole(role: AppRole | null | undefined): string {
     // Менеджер начинает день со своего рабочего стола: что делать сейчас, а не
     // с таблицы качества (решение владельца 01.10.2026).
-    if (role === 'manager') return '/analytics';
+    if (role === 'manager' || role === 'client_dev') return '/analytics';
     if (role === 'rop') return '/okk';
     if (role === 'okk') return '/okk';
     if (role === 'demo') return '/okk';
@@ -274,5 +287,5 @@ export function canAccessPath(role: AppRole | null | undefined, pathname: string
 }
 
 export function isManager(role: AppRole | null | undefined): boolean {
-    return role === 'manager';
+    return role === 'manager' || role === 'client_dev';
 }

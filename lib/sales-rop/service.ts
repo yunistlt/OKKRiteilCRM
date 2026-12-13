@@ -42,6 +42,7 @@ import { reviewCallDay } from '@/lib/sales-rop/call-review';
 import { applyRefusals, formatRefusals } from '@/lib/sales-rop/refusal';
 import { applyNoContact, findNoContact } from '@/lib/sales-rop/no-contact';
 import { generateGreeting } from '@/lib/sales-rop/greeting';
+import { arrangeClientDevPlan } from '@/lib/sales-rop/client-dev-plan';
 import type { EveningRow } from '@/lib/sales-rop/format';
 
 // Сборка и отправка утреннего плана и вечернего разбора.
@@ -129,6 +130,8 @@ export type Settings = Thresholds & {
     /** Насколько далеко РОПу позволено отложить клиента. */
     chiefMaxPostponeDays: number;
     devPerDay: number;
+    /** Норма дня менеджера по развитию клиентов (роль client_dev). */
+    clientDevTasksPerDay: number;
     devMinOrders: number;
     devMinDays: number;
     devMaxDays: number;
@@ -219,6 +222,7 @@ export async function loadSettings(): Promise<Settings> {
             .map((x) => Number(x.trim()))
             .filter((x) => Number.isFinite(x) && x > 0),
         devPerDay: num('dev_per_day', 2),
+        clientDevTasksPerDay: num('client_dev_tasks_per_day', 15),
         devMinOrders: num('dev_min_orders', 2),
         devMinDays: num('dev_min_days', 30),
         devMaxDays: num('dev_max_days', 540),
@@ -1249,6 +1253,16 @@ export async function collectTasks(params: {
         plan.set(task.managerId, list);
         plannedIds.add(task.orderId);
     }
+
+    // Менеджер по развитию клиентов (решение владельца 13.12.2026): у него
+    // только свои клиенты развития по своей норме, а у остальных из плана
+    // уходит работа вдолгую по клиентам, отданным ему.
+    await arrangeClientDevPlan(plan, {
+        perDay: t.clientDevTasksPerDay,
+        skip: (id) => Boolean(absenceOn(absences, id, today)),
+    });
+    const devTasks = Array.from(plan.values()).flat().filter((x) => x.reasonCode === 'development' && !x.clientCardId);
+    await attachClientCards(devTasks.map((x) => [x, x.orderId]));
 
     return plan;
 }

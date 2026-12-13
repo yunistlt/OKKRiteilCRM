@@ -15,10 +15,11 @@ import { usePathname } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useDayProgress } from '@/components/sales-rop/useWorkMode';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export default function DayProgressBar() {
     const { user } = useAuth();
     const pathname = usePathname();
-    const p = useDayProgress(String(user?.role ?? '') === 'manager', pathname);
+    const p = useDayProgress(isSalesManagerRole(user?.role), pathname);
     if (!p || p.total === 0) return null;
 
     const finished = p.planRead && p.left === 0;

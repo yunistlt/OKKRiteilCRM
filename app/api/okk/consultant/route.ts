@@ -54,6 +54,7 @@ import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { isReasoningModel, modelTuning } from '@/lib/ai/model-compat';
 import { logAssistantDialog } from '@/lib/assistant/dialog-log';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
@@ -850,7 +851,7 @@ export async function POST(req: Request) {
             reply = buildMissingDataSummary(order);
             replyKind = 'missing';
         } else if (mode === 'technical') {
-            reply = userRole === 'manager'
+            reply = isSalesManagerRole(userRole)
                 ? `${buildEvidenceSummary(order, evidence)}\n\nТехнические детали скрыты для роли менеджера по умолчанию. Если нужен глубокий разбор, его должен открыть ОКК или администратор.`
                 : buildTechnicalExplanation(order, evidence);
             replyKind = 'technical';

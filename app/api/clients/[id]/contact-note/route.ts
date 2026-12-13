@@ -23,7 +23,7 @@ const BodySchema = z.object({
 export async function POST(req: Request, { params }: { params: { id: string } }) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
-    if (!hasAnyRole(session, ['admin', 'okk', 'rop', 'manager'])) {
+    if (!hasAnyRole(session, ['admin', 'okk', 'rop', 'manager', 'client_dev'])) {
         return NextResponse.json({ error: 'Итог контакта записывает отдел продаж' }, { status: 403 });
     }
 

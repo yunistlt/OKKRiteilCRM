@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 
+import { isSalesManagerRole } from '@/lib/sales-roles';
 export const dynamic = 'force-dynamic';
 
 function canUseAudit(role: string | null | undefined) {
-    return role && role !== 'manager';
+    return role && !isSalesManagerRole(role);
 }
 
 export async function GET(req: Request) {
