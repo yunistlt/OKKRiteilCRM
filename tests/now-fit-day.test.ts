@@ -14,19 +14,19 @@ describe('fitDay — состав дня (владелец 13.12.2026)', () => {
         expect(fitDay([c('a', 'hot'), c('b', 'development')], { developmentEnabled: true, dayMax: 50 }, D)).toHaveLength(2);
     });
 
-    it('больше максимума — режем только тендеры: сначала сегодняшние, потом самые старые', () => {
+    it('больше максимума — режем только тендеры: сначала сегодняшние, потом с наименьшей просрочкой', () => {
         const cards = [
             c('h', 'hot'), c('w', 'work'),
             c('t-new', 'tender', '2026-12-10'), c('t-old', 'tender', '2026-06-01'), c('t-today', 'tender', D), c('t-mid', 'tender', '2026-09-01'),
         ];
         const out = fitDay(cards, { developmentEnabled: false, dayMax: 4 }, D).map((x) => x.key);
-        expect(out).toEqual(['h', 'w', 't-old', 't-today']);
+        expect(out).toEqual(['h', 'w', 't-new', 't-today']);
     });
 
     it('отработанный и взятый тендер не отрезаются', () => {
         const cards = [c('h', 'hot'), c('t1', 'tender', '2026-06-01'), c('t2', 'tender', '2026-11-01', true), c('t3', 'tender', '2026-12-01')];
-        const out = fitDay(cards, { developmentEnabled: false, dayMax: 3 }, D, 't3').map((x) => x.key);
-        expect(out).toEqual(['h', 't2', 't3']);
+        const out = fitDay(cards, { developmentEnabled: false, dayMax: 3 }, D, 't1').map((x) => x.key);
+        expect(out).toEqual(['h', 't1', 't2']);
     });
 
     it('не тендеры при переполнении не трогаем', () => {

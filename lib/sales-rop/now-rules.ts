@@ -128,8 +128,8 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
 /**
  * Состав дня (владелец 13.12.2026): «Развитие клиентов» убираем, пока
  * менеджер учится работать по дню; всего в дне не больше dayMax — сверх
- * отрезаем тендеры. Остаются тендеры на сегодня, затем самые давно
- * просроченные; отработанные и взятый в работу не трогаем — они уже в счёте.
+ * отрезаем тендеры. Остаются тендеры на сегодня, затем с наименьшей
+ * просрочкой; отработанные и взятый в работу не трогаем — они уже в счёте.
  * Отработанный тендер (дата сдвинута) уходит, завтра встаёт следующий.
  */
 export function fitDay<T extends { key: string; block: NowBlock; done: boolean; contactDate: string | null }>(
@@ -148,7 +148,8 @@ export function fitDay<T extends { key: string; block: NowBlock; done: boolean; 
             .sort((a, b) => {
                 const at = a.contactDate === date ? 0 : 1;
                 const bt = b.contactDate === date ? 0 : 1;
-                return at - bt || String(a.contactDate ?? '').localeCompare(String(b.contactDate ?? ''));
+                // Затем самые свежие просрочки (владелец 13.12.2026: «с наименьшей просрочкой»).
+                return at - bt || String(b.contactDate ?? '').localeCompare(String(a.contactDate ?? ''));
             })
             .slice(0, room)
             .map((c) => c.key),
@@ -220,6 +221,8 @@ export type QueueItem = {
     kind: ItemKind;
     block: Exclude<NowBlock, 'off'>;
     amount: number;
+    /** Дата следующего контакта (ГГГГ-ММ-ДД): порядок тендеров. */
+    contactDate?: string | null;
     parts: DoneParts;
     noAnswers: number;
     /** Время последнего недозвона, ISO. */
@@ -402,6 +405,10 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
             || String(a.callBackAt ?? '').localeCompare(String(b.callBackAt ?? ''))
             || blockRank(a) - blockRank(b)
             || Number(b.clock.closesSoon) - Number(a.clock.closesSoon)
+            // Тендеры — с наименьшей просрочкой первыми (владелец 13.12.2026).
+            || (a.block === 'tender' && b.block === 'tender'
+                ? String(b.contactDate ?? '').localeCompare(String(a.contactDate ?? ''))
+                : 0)
             // Внутри блока — свежие заявки первыми (владелец 11.12.2026), в один
             // день — дороже первым.
             || String(b.createdDate ?? '').localeCompare(String(a.createdDate ?? ''))
