@@ -6,7 +6,7 @@ const base: BotCandidate = {
     id: 1, state: 'open', orderCreated: true, clientKnown: false, attempts: 0,
     firstMissedAt: '2026-12-14T07:50:00Z', lastMissedAt: '2026-12-14T07:50:00Z', botCalled: false,
 };
-const opts = { graceSeconds: 60, maxAgeMinutes: 120 };
+const opts = { graceSeconds: 60 };
 
 describe('pickBotTask — кому звонит помощник', () => {
     it('новый номер, менеджер не набирал — берёт', () => {
@@ -19,26 +19,15 @@ describe('pickBotTask — кому звонит помощник', () => {
         expect(pickBotTask([{ ...base, attempts: 1 }], now, opts)).toBeNull();
         expect(pickBotTask([{ ...base, state: 'talked' }], now, opts)).toBeNull();
     });
-    it('пауза после пропущенного и предел давности', () => {
+    it('пауза после пропущенного; давность не ограничена (владелец 13.12.2026)', () => {
         expect(pickBotTask([{ ...base, lastMissedAt: '2026-12-14T07:59:30Z' }], now, opts)).toBeNull();
-        expect(pickBotTask([{ ...base, lastMissedAt: '2026-12-14T05:00:00Z' }], now, opts)).toBeNull();
+        expect(pickBotTask([{ ...base, lastMissedAt: '2026-11-23T08:00:00Z' }], now, opts)?.id).toBe(1);
     });
     it('у клиента нерабочее время — не берёт (11:00 МСК: Владивосток 18:00, Калининград 10:00)', () => {
-        const hours = { graceSeconds: 60, maxAgeMinutes: 120, clientHours: { from: 9, to: 18 } };
+        const hours = { graceSeconds: 60, clientHours: { from: 9, to: 18 } };
         expect(pickBotTask([{ ...base, clientShift: 7 }], now, hours)).toBeNull();
         expect(pickBotTask([{ ...base, clientShift: -1 }], now, hours)?.id).toBe(1);
         expect(pickBotTask([{ ...base, clientShift: null }], now, hours)?.id).toBe(1);
-    });
-    it('ночной пропущенный утром — свежий: давность от начала рабочего дня', () => {
-        const office = { startHour: 9, endHour: 18 };
-        const night = { ...base, firstMissedAt: '2026-12-13T19:00:00Z', lastMissedAt: '2026-12-13T19:00:00Z' }; // 22:00 МСК вс
-        const at = (iso: string) => new Date(iso);
-        // пн 10:00 МСК — от 09:00 прошёл час
-        expect(pickBotTask([night], at('2026-12-14T07:00:00Z'), { ...opts, officeHours: office })?.id).toBe(1);
-        // пн 11:30 МСК — уже 2,5 часа
-        expect(pickBotTask([night], at('2026-12-14T08:30:00Z'), { ...opts, officeHours: office })).toBeNull();
-        // без учёта рабочих часов — как раньше, протух
-        expect(pickBotTask([night], at('2026-12-14T07:00:00Z'), opts)).toBeNull();
     });
     it('свежий — первым', () => {
         const pick = pickBotTask([base, { ...base, id: 2, lastMissedAt: '2026-12-14T07:55:00Z' }], now, opts);
@@ -102,7 +91,7 @@ describe('рекламация и производство — тоже Васи
 });
 
 describe('awaitingBot — новый номер менеджеру только после Василисы', () => {
-    const o = { enabled: true, maxAgeMinutes: 120, officeHours: { startHour: 9, endHour: 21 } };
+    const o = { enabled: true };
     const t = { ...base, bot: null as any };
     it('Василиса ещё может позвонить — менеджер не видит', () => {
         expect(awaitingBot(t, now, o)).toBe(true);
@@ -117,7 +106,7 @@ describe('awaitingBot — новый номер менеджеру только 
         expect(awaitingBot({ ...t, bot: { claimedAt: '2026-12-14T07:58:00Z', outcome: null } }, now, o)).toBe(true);
         expect(awaitingBot({ ...t, bot: { claimedAt: '2026-12-14T07:40:00Z', outcome: null } }, now, o)).toBe(false);
     });
-    it('устарел — Василиса не возьмёт, видит менеджер', () => {
-        expect(awaitingBot({ ...t, lastMissedAt: '2026-12-11T10:00:00Z' }, now, o)).toBe(false); // пятница 13:00 МСК
+    it('старый пропущенный — тоже ждёт Василису', () => {
+        expect(awaitingBot({ ...t, lastMissedAt: '2026-11-23T08:00:00Z' }, now, o)).toBe(true);
     });
 });

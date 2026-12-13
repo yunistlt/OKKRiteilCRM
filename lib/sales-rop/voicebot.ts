@@ -44,7 +44,6 @@ import {
 
 export type VoicebotSettings = {
     enabled: boolean;
-    maxAgeMinutes: number;
     greeting: string;
     prompt: string;
 };
@@ -52,10 +51,8 @@ export type VoicebotSettings = {
 export async function loadVoicebotSettings(): Promise<VoicebotSettings> {
     const { data } = await supabase.from('sales_rop_settings').select('key, value').like('key', 'voicebot_%');
     const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
-    const age = Number(map.get('voicebot_max_age_minutes'));
     return {
         enabled: map.get('voicebot_enabled') === 'true',
-        maxAgeMinutes: Number.isFinite(age) && age > 0 ? age : 120,
         greeting: (map.get('voicebot_greeting') ?? '').trim(),
         prompt: (map.get('voicebot_prompt') ?? '').trim(),
     };
@@ -157,8 +154,8 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
 
     // Свежие задачи. Нерабочие часы в давность не входят: пропущенные с вечера
     // пятницы утром понедельника ещё свежие — поэтому смотрим на 4 дня назад.
-    const since = new Date(now.getTime() - 4 * 864e5).toISOString();
-    const stored = (await loadStoredTasks({ since })).filter((t) => t.state === 'open' && isBotTask(t));
+    // Все открытые задачи окна задач (30 дней) — давность Василисе не помеха.
+    const stored = (await loadStoredTasks()).filter((t) => t.state === 'open' && isBotTask(t));
     if (!stored.length) return { task: null, reason: 'нет новых номеров' };
 
     const { tasks } = await evaluateStored(stored, s, now, false);
@@ -180,7 +177,7 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
             clientShift: shiftByPhone.get(t.id) ?? (t.orderId ? moscowShiftByRegion(regionByOrder.get(Number(t.orderId))) : null),
         })),
         now,
-        { graceSeconds: s.graceSeconds, maxAgeMinutes: vb.maxAgeMinutes, clientHours: await loadClientHours(), officeHours: s.hours },
+        { graceSeconds: s.graceSeconds, clientHours: await loadClientHours() },
     );
     if (!pick) return { task: null, reason: 'некому звонить' };
     const dial = dialNumber(pick.phone);

@@ -87,19 +87,20 @@ export function isBotTask(t: { orderCreated: boolean; clientKnown: boolean; serv
  * Ждёт ли задача Василису — тогда менеджер её пока не видит (владелец 13.12.2026:
  * «новые номера показывать менеджеру только после звонка Василисы»). Не ждёт,
  * если помощник выключен, менеджер уже набирал, Василиса вернула итог или
- * сорвалась, или звонок устарел и Василиса его уже не возьмёт — номер не теряется.
+ * сорвалась. Давность не ограничена (владелец 13.12.2026: «любые пропущенные
+ * неизвестные она должна брать»).
  */
 export function awaitingBot(
     t: Omit<BotCandidate, 'botCalled' | 'id'> & { bot?: Pick<BotCallInfo, 'claimedAt' | 'outcome'> | null },
     now: Date,
-    opts: { enabled: boolean; maxAgeMinutes: number; officeHours?: WorkHours },
+    opts: { enabled: boolean },
 ): boolean {
     if (!opts.enabled || t.state !== 'open' || !isBotTask(t) || t.attempts > 0) return false;
     if (t.bot) {
         if (t.bot.outcome) return false;
         return now.getTime() - new Date(t.bot.claimedAt).getTime() < BOT_CALL_MAX_MINUTES * 60e3;
     }
-    return now.getTime() - ageFrom(t.lastMissedAt, opts.officeHours) <= opts.maxAgeMinutes * 60e3;
+    return true;
 }
 
 /**
@@ -116,36 +117,23 @@ export function clientWorkHour(shift: number | null | undefined, now: Date, hour
 }
 
 /**
- * От чего считать давность пропущенного. Звонили в рабочее время — от звонка.
- * Вечером, ночью, в выходной — от начала следующего рабочего дня: такие Василиса
- * прозванивает утром первыми часами (владелец 13.12.2026: «ночные — тоже»).
- */
-export function ageFrom(lastMissedAt: string, hours?: WorkHours): number {
-    const at = new Date(lastMissedAt);
-    if (!hours || isWorkTime(at, hours)) return at.getTime();
-    return nextWorkStart(at, hours).getTime();
-}
-
-/**
  * Какую задачу отдать боту сейчас: открытая, новый номер (или известный с
  * рекламацией / заказом в производстве), бот ещё не звонил,
  * менеджер ещё не набирал, прошла пауза после пропущенного (человек мог
- * перезвонить сам), звонок не старше maxAgeMinutes (нерабочие часы не в счёт) и у
- * клиента рабочее время.
- * Свежий — первым.
+ * перезвонить сам) и у клиента рабочее время. Давность не ограничена — старые
+ * тоже, но свежий первым.
  */
 export function pickBotTask<T extends BotCandidate>(
     tasks: T[],
     now: Date,
-    opts: { graceSeconds: number; maxAgeMinutes: number; clientHours?: { from: number; to: number }; officeHours?: WorkHours },
+    opts: { graceSeconds: number; clientHours?: { from: number; to: number } },
 ): T | null {
     const nowMs = now.getTime();
     const fit = tasks.filter((t) => {
         if (t.state !== 'open' || !isBotTask(t) || t.botCalled || t.attempts > 0) return false;
         if (opts.clientHours && !clientWorkHour(t.clientShift, now, opts.clientHours)) return false;
         const last = new Date(t.lastMissedAt).getTime();
-        if (nowMs - last < opts.graceSeconds * 1000) return false;
-        return nowMs - ageFrom(t.lastMissedAt, opts.officeHours) <= opts.maxAgeMinutes * 60e3;
+        return nowMs - last >= opts.graceSeconds * 1000;
     });
     fit.sort((a, b) => b.lastMissedAt.localeCompare(a.lastMissedAt));
     return fit[0] ?? null;
