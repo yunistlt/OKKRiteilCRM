@@ -174,6 +174,14 @@ export async function editOrder(orderKey: number, edit: OrderEdit): Promise<Edit
         return { ok: false, reason: 'Заказ не найден' };
     }
 
+    // Менеджеру развития отдают клиентов, а не заказы (владелец 13.12.2026):
+    // в чужих заказах он ничего не правит и не пишет — итог разговора идёт в
+    // карточку клиента. Свой заказ (заведённый под потребность) — правит.
+    if (!edit.actorBot && edit.actorId && Number(edit.actorId) !== Number((order as any).manager_id)
+        && (await isClientDevManager(edit.actorId))) {
+        return { ok: false, reason: 'Менеджер по развитию правит только заказ, который завёл сам. Итог разговора — в карточке клиента' };
+    }
+
     if (edit.managerId && !edit.allowClientDev && Number(edit.managerId) !== Number((order as any).manager_id)
         && (await isClientDevManager(edit.managerId))) {
         return { ok: false, reason: 'Менеджеру по развитию клиентов заявки не передаются — выберите менеджера ОП' };
