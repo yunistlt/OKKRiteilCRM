@@ -30,6 +30,11 @@ export const ROLE_LABELS: Record<AppRole, string> = {
     demo: 'ДЕМО',
 };
 
+/** Справочник ролей ОКК (код + название) — для выбора роли в правилах и зарплате. */
+export function listOkkRoles(): { code: AppRole; name: string }[] {
+    return ROLE_DISPLAY_ORDER.map((code) => ({ code, name: ROLE_LABELS[code] }));
+}
+
 export const DATA_SCOPE_LABELS: Record<AccessDataScope, string> = {
     own: 'Только свои',
     team: 'Своя команда',

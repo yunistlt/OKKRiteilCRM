@@ -1,5 +1,5 @@
 import { supabase } from '@/utils/supabase';
-import { ROLE_DISPLAY_ORDER, ROLE_LABELS } from '@/lib/access-control';
+import { listOkkRoles } from '@/lib/access-control';
 
 // ============================================================================
 // Роль (схема ЗП) менеджера — только из НАШЕГО реестра salary_manager_comp.
@@ -84,6 +84,4 @@ export async function setManagerRoleChoice(params: {
 }
 
 /** Справочник ролей ОКК — из него создают новую роль в конструкторе зарплаты. */
-export function listOkkRoles(): { code: string; name: string }[] {
-    return ROLE_DISPLAY_ORDER.map((code) => ({ code, name: ROLE_LABELS[code] }));
-}
+export { listOkkRoles };

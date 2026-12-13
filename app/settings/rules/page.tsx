@@ -10,7 +10,7 @@ export default async function RulesSettingsPage() {
         listRoleGroups(),
     ]);
 
-    // Карта код→имя роли (имена строго из RetailCRM) для человекочитаемых бейджей.
+    // Карта код→имя роли ОКК для человекочитаемых бейджей.
     const roleNames: Record<string, string> = {};
     for (const g of roleGroups) roleNames[g.code] = g.name;
 

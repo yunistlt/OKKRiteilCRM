@@ -29,23 +29,11 @@ export async function getRules() {
     return data;
 }
 
-/** Справочник ролей = группы пользователей RetailCRM (имена строго из CRM). */
+/** Справочник ролей для правил = роли ОКК (не группы RetailCRM). */
 export async function listRoleGroups() {
     await ensureAdminAccess();
-    // Правила ОКК пока сверяют роль с группами RetailCRM (lib/rule-engine.ts) —
-    // это отдельная отвязка. Зарплата от групп RetailCRM уже отвязана.
-    try {
-        const { data, error } = await supabase
-            .from('retailcrm_dictionaries')
-            .select('item_code,item_name')
-            .eq('entity_type', 'userGroup')
-            .order('item_name', { ascending: true });
-        if (error) throw error;
-        return ((data as any[]) ?? []).map((r) => ({ code: r.item_code as string, name: r.item_name as string }));
-    } catch (e) {
-        console.error('Error fetching role groups:', e);
-        return [];
-    }
+    const { listOkkRoles } = await import('@/lib/access-control');
+    return listOkkRoles();
 }
 
 export async function getRuleStats() {
