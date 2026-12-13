@@ -115,7 +115,7 @@ function NowScreen() {
 
     if ('needManager' in view) {
         return (
-            <div className="mx-auto max-w-xl p-6">
+            <div data-train="now-pick" className="mx-auto max-w-xl p-6">
                 <h1 className="text-lg font-black text-gray-900">Что делать сейчас — проверка</h1>
                 <p className="mt-2 text-sm text-gray-700">Выберите менеджера: откроется его день в режиме проверки. Ваши нажатия на его день не влияют.</p>
                 <div className="mt-4 flex flex-wrap gap-2">

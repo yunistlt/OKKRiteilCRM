@@ -11,6 +11,24 @@ import type { TrainCourse } from './types';
 const CLIENT_CARD = /^\/clients\/(?!development(?:\/|$))[^/]+$/;
 const onClientCard = () => typeof window !== 'undefined' && CLIENT_CARD.test(window.location.pathname);
 const menu = (href: string) => `aside[data-ui-audit-zone="sidebar"] a[href="${href}"]`;
+/**
+ * «Мой день» менеджера. У руководителя на /analytics — день отдела, поэтому
+ * ему урок открывает день менеджера в режиме проверки: нажатия там на день
+ * менеджера не влияют (`/api/sales-rop/now`, preview).
+ */
+const LEADERS: AppRole[] = ['admin', 'rop'];
+const myDay = (role: AppRole) => (LEADERS.includes(role) ? '/analytics/now' : '/analytics');
+const previewPicked = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('as');
+/** Новый заказ на клиента, чья карточка открыта: та же ссылка, что у кнопки «+ Новый заказ». */
+const newOrderForClient = () => {
+    if (typeof document === 'undefined') return '/orders/new';
+    return document.querySelector('[data-train="client-new-order"]')?.getAttribute('href') || '/orders/new';
+};
+const fieldFilled = (selector: string, min: number) => () => {
+    if (typeof document === 'undefined') return false;
+    const el = document.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement | null;
+    return Boolean(el && el.value.trim().length >= min);
+};
 
 /** Менеджер по развитию клиентов (роль client_dev). */
 const CLIENT_DEV: TrainCourse = {
@@ -34,7 +52,7 @@ const CLIENT_DEV: TrainCourse = {
                 {
                     title: 'Меню',
                     path: '/analytics',
-                    target: 'aside[data-ui-audit-zone="sidebar"] nav',
+                    target: 'aside[data-ui-audit-zone="sidebar"]',
                     lock: true,
                     text: 'Слева — разделы ОКК. Видите только то, что нужно для вашей работы: чужую зарплату, '
                         + 'настройки и Штаб вам не показывают.',
@@ -98,15 +116,25 @@ const CLIENT_DEV: TrainCourse = {
             mins: 5,
             steps: [
                 {
+                    title: 'Режим проверки',
+                    roles: LEADERS,
+                    path: myDay,
+                    target: '[data-train="now-pick"]',
+                    waitFor: previewPicked,
+                    text: 'У вас «Мой день» — день отдела. Чтобы увидеть экран менеджера по развитию, откроем его день '
+                        + 'в режиме проверки: ваши нажатия на его день не влияют.',
+                    task: 'Выберите «Ярослав».',
+                },
+                {
                     title: 'Как устроен день',
-                    path: '/analytics',
+                    path: myDay,
                     text: 'Каждое утро ОКК собирает план: клиенты компании, которые больше года ничего не покупали. '
                         + 'Сначала те, кто покупал 2 раза и больше, внутри — по сумме покупок. '
                         + 'Норма — не меньше 100 клиентов в день.',
                 },
                 {
                     title: 'Сначала — план',
-                    path: '/analytics',
+                    path: myDay,
                     target: '[data-train="now-plan"]',
                     lock: true,
                     missing: 'План на сегодня уже прочитан — вместо него сразу открыта работа. '
@@ -115,7 +143,7 @@ const CLIENT_DEV: TrainCourse = {
                 },
                 {
                     title: 'Начать работу',
-                    path: '/analytics',
+                    path: myDay,
                     target: '[data-train="now-plan-read"]',
                     await: 'click',
                     missing: 'Работа уже начата — этот шаг пропускаем.',
@@ -124,7 +152,7 @@ const CLIENT_DEV: TrainCourse = {
                 },
                 {
                     title: 'Что сделать по клиенту',
-                    path: '/analytics',
+                    path: myDay,
                     target: '[data-train="now-hints"]',
                     lock: true,
                     missing: 'Сейчас клиента на экране нет: план пуст или уже отработан. '
@@ -135,7 +163,7 @@ const CLIENT_DEV: TrainCourse = {
                 },
                 {
                     title: 'Карточка клиента',
-                    path: '/analytics',
+                    path: myDay,
                     target: '[data-now-order-frame]',
                     lock: true,
                     missing: 'Карточки сейчас нет — клиентов на этот момент в плане не осталось.',
@@ -144,7 +172,7 @@ const CLIENT_DEV: TrainCourse = {
                 },
                 {
                     title: 'Кнопка «Дальше»',
-                    path: '/analytics',
+                    path: myDay,
                     target: '[data-train="now-next"]',
                     lock: true,
                     missing: 'Кнопки «Дальше» сейчас нет: она появляется, только когда по клиенту всё сделано.',
@@ -153,7 +181,7 @@ const CLIENT_DEV: TrainCourse = {
                 },
                 {
                     title: 'Счётчик дня',
-                    path: '/analytics',
+                    path: myDay,
                     target: '[data-ui-audit-zone="day-progress"]',
                     lock: true,
                     missing: 'Счётчик виден в шапке на широком экране.',
@@ -161,7 +189,7 @@ const CLIENT_DEV: TrainCourse = {
                 },
                 {
                     title: 'Клиент возвращается не сразу',
-                    path: '/analytics',
+                    path: myDay,
                     text: 'Клиент остаётся за своим менеджером ОП. Пока его ведёте вы (90 дней), менеджер ОП ему '
                         + 'по развитию не звонит — клиенту не звонят двое. Тот же клиент придёт к вам снова '
                         + 'не раньше чем через 90 дней.',
@@ -269,18 +297,57 @@ const CLIENT_DEV: TrainCourse = {
         {
             id: 'handoff',
             title: 'Урок 4. Нашли потребность — передайте заявку',
-            about: 'Новый заказ, блок «Клиент развития», «Передать в работу»',
-            mins: 4,
+            about: 'Новый заказ, потребность, товар, «Передать в работу»',
+            mins: 5,
             steps: [
                 {
-                    title: '1. Заведите заказ',
+                    title: 'Откройте клиента',
+                    path: '/clients',
+                    pathMatch: /^\/clients(\/(?!development(?:\/|$))[^/]+)?$/,
+                    free: true,
+                    target: 'main',
+                    waitFor: onClientCard,
+                    text: 'Заказ заводится из карточки клиента. Для примера откроем любую.',
+                    task: 'Найдите в списке любого клиента и откройте его карточку.',
+                },
+                {
+                    title: 'Кнопка «+ Новый заказ»',
                     pathMatch: CLIENT_CARD,
                     path: '/clients',
                     target: '[data-train="client-new-order"]',
                     lock: true,
-                    missing: 'Кнопка «+ Новый заказ» — в шапке карточки клиента.',
-                    text: 'Клиент назвал, что ему нужно, — нажмите «+ Новый заказ» в карточке клиента. '
-                        + 'В заказе обязательно заполните товар.',
+                    text: 'Клиент назвал, что ему нужно, — нажимаете «+ Новый заказ». В работе заказ откроется в новой вкладке, '
+                        + 'а «Мой день» останется на месте. Сейчас откроем его прямо здесь.',
+                },
+                {
+                    title: 'Клиент уже в заказе',
+                    path: newOrderForClient,
+                    target: '[data-train="order-new-client"]',
+                    lock: true,
+                    text: 'Это новый заказ. Компания, ИНН и контакты подставились из карточки клиента — вводить их не нужно.',
+                },
+                {
+                    title: 'Что нужно клиенту',
+                    path: '/orders/new',
+                    target: '[data-train="order-new-need"]',
+                    waitFor: fieldFilled('[data-train="order-new-need"] textarea', 5),
+                    text: 'Сюда — потребность своими словами: что именно и сколько. Этот текст увидит менеджер ОП.',
+                    task: 'Напишите для примера: «шкаф для баллонов, 2 шт». Пока вы не нажали «Создать заказ», ничего не сохраняется.',
+                },
+                {
+                    title: 'Товар',
+                    path: '/orders/new',
+                    target: '[data-train="order-new-items"]',
+                    waitFor: fieldFilled('[data-train="order-new-items"] input[placeholder^="Найти товар"]', 3),
+                    text: 'Состав заказа: найдите товар по каталогу сайта или добавьте позицию руками. Без товара заявку передать нельзя.',
+                    task: 'Наберите в строке поиска «шкаф».',
+                },
+                {
+                    title: '«Создать заказ»',
+                    path: '/orders/new',
+                    target: '[data-train="order-new-create"]',
+                    lock: true,
+                    text: 'Товар добавлен — нажимаете «Создать заказ». Сейчас не нажимайте: заказ создастся по-настоящему.',
                 },
                 {
                     title: 'Менеджера ставит ОКК',
@@ -288,16 +355,10 @@ const CLIENT_DEV: TrainCourse = {
                         + 'за кем закреплён клиент, а если он не работает — по общему правилу.',
                 },
                 {
-                    title: '2. Опишите потребность',
-                    target: '[data-train="dev-handoff"]',
-                    lock: true,
-                    missing: 'В вашем новом заказе появится зелёный блок «Клиент развития».',
-                    text: 'В блоке «Клиент развития» своими словами напишите, что нужно клиенту: что именно и сколько.',
-                },
-                {
-                    title: '3. «Передать в работу»',
-                    text: 'Нажмите «Передать в работу». Пустую заявку передать нельзя: без товара в заказе '
-                        + 'и без описания потребности кнопка не сработает. Одному клиенту — одна заявка за 30 дней.',
+                    title: '«Передать в работу»',
+                    text: 'В созданном заказе появится зелёный блок «Клиент развития»: ещё раз коротко потребность '
+                        + 'и кнопка «Передать в работу». Пустую заявку передать нельзя: без товара и без потребности '
+                        + 'кнопка не сработает. Одному клиенту — одна заявка за 30 дней.',
                 },
                 {
                     title: 'Что дальше',
@@ -307,6 +368,7 @@ const CLIENT_DEV: TrainCourse = {
                 },
                 {
                     title: 'В чужих заказах — ничего',
+                    path: '/analytics',
                     text: 'Править можно только заказ, который вы завели сами, и только до передачи. '
                         + 'В заказах других менеджеров вы ничего не меняете и не пишете.',
                 },

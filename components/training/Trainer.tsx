@@ -19,6 +19,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ALL_COURSES, courseForRole } from '@/lib/training/courses';
 import type { TrainCourse, TrainStep } from '@/lib/training/types';
+import type { AppRole } from '@/lib/auth';
 
 export const TRAINER_OPEN_EVENT = 'okk-trainer-open';
 
@@ -58,10 +59,30 @@ function lessonKey(course: TrainCourse, lessonIdx: number) {
     return `${course.id}:${course.lessons[lessonIdx]?.id}`;
 }
 
-function onStepPage(step: TrainStep, pathname: string) {
+function stepPath(step: TrainStep, role: AppRole): string | null {
+    if (!step.path) return null;
+    return typeof step.path === 'function' ? step.path(role) : step.path;
+}
+
+function onStepPage(step: TrainStep, pathname: string, role: AppRole) {
     if (step.pathMatch) return step.pathMatch.test(pathname);
-    if (step.path) return pathname === step.path;
+    const path = stepPath(step, role);
+    if (path) return pathname === path.split('?')[0];
     return true;
+}
+
+/** Рамка не шире экрана: высокая колонка или меню иначе уходят за край. */
+function clipToViewport(box: DOMRect): Rect | null {
+    const top = Math.max(0, box.top);
+    const left = Math.max(0, box.left);
+    const bottom = Math.min(window.innerHeight, box.bottom);
+    const right = Math.min(window.innerWidth, box.right);
+    if (bottom - top < 4 || right - left < 4) return null;
+    return { top, left, width: right - left, height: bottom - top };
+}
+
+function inViewport(box: DOMRect) {
+    return box.top >= 0 && box.left >= 0 && box.bottom <= window.innerHeight && box.right <= window.innerWidth;
 }
 
 /** Курсы, доступные человеку: свой по роли; владельцу — все, чтобы проверить. */
@@ -108,12 +129,18 @@ export default function Trainer() {
     const [passed, setPassed] = useState(false);
     const [hint, setHint] = useState<string | null>(null);
     const stepStarted = useRef(0);
-    const scrolled = useRef(false);
+    const lastScroll = useRef(0);
     const lastHint = useRef(0);
 
     const userId = user?.id ?? null;
+    const role = (user?.role ?? 'manager') as AppRole;
     const course = courses.find((c) => c.id === (run?.course ?? courseId)) ?? courses[0] ?? null;
-    const lesson = run && course ? course.lessons[run.lesson] : null;
+    const rawLesson = run && course ? course.lessons[run.lesson] : null;
+    // Шаги не для этой роли выпадают (выбор менеджера — только у руководителя).
+    const lesson = useMemo(
+        () => (rawLesson ? { ...rawLesson, steps: rawLesson.steps.filter((s) => !s.roles || s.roles.includes(role)) } : null),
+        [rawLesson, role],
+    );
     const step = run && lesson ? lesson.steps[run.step] ?? null : null;
 
     const save = useCallback((next: Progress) => {
@@ -148,7 +175,7 @@ export default function Trainer() {
         setMissing(false);
         setPassed(false);
         setHint(null);
-        scrolled.current = false;
+        lastScroll.current = 0;
         stepStarted.current = Date.now();
         save({ ...progress, current: next });
     }, [progress, save]);
@@ -184,16 +211,17 @@ export default function Trainer() {
 
     // Нужный экран открываем сами: человек не ищет, куда идти.
     useEffect(() => {
-        if (!step?.path || onStepPage(step, pathname)) return;
-        router.push(step.path);
-    }, [step, pathname, router]);
+        if (!step || onStepPage(step, pathname, role)) return;
+        const path = stepPath(step, role);
+        if (path) router.push(path);
+    }, [step, pathname, router, role]);
 
     // Подсвечиваемое место ищем, пока открыт шаг: страница грузится не сразу.
     useEffect(() => {
         if (!step) return;
         const tick = () => {
             if (step.waitFor && step.waitFor()) { setPassed(true); return; }
-            if (!step.target || !onStepPage(step, window.location.pathname)) { setRect(null); return; }
+            if (!step.target || !onStepPage(step, window.location.pathname, role)) { setRect(null); return; }
             const el = document.querySelector(step.target) as HTMLElement | null;
             const box = el?.getBoundingClientRect();
             if (!el || !box || (box.width === 0 && box.height === 0)) {
@@ -202,13 +230,16 @@ export default function Trainer() {
                 return;
             }
             setMissing(false);
-            if (!scrolled.current) {
-                scrolled.current = true;
-                el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            // Цель не видна целиком — докручиваем, но не чаще раза в секунду:
+            // меню и страница перерисовываются и сбрасывают прокрутку.
+            if (!inViewport(box) && Date.now() - lastScroll.current > 1000) {
+                lastScroll.current = Date.now();
+                el.scrollIntoView({ block: box.height > window.innerHeight ? 'start' : 'nearest', inline: 'nearest' });
             }
-            setRect((prev) => (prev && prev.top === box.top && prev.left === box.left && prev.width === box.width && prev.height === box.height
+            const clip = clipToViewport(el.getBoundingClientRect());
+            setRect((prev) => (prev && clip && prev.top === clip.top && prev.left === clip.left && prev.width === clip.width && prev.height === clip.height
                 ? prev
-                : { top: box.top, left: box.left, width: box.width, height: box.height }));
+                : clip));
         };
         tick();
         const timer = setInterval(tick, TICK_MS);
@@ -219,7 +250,7 @@ export default function Trainer() {
             window.removeEventListener('resize', tick);
             window.removeEventListener('scroll', tick, true);
         };
-    }, [step]);
+    }, [step, role]);
 
     // Зачёт по клику в подсвеченное место. Клик не перехватываем — он делает своё дело.
     useEffect(() => {
@@ -298,12 +329,18 @@ export default function Trainer() {
     const needsAction = Boolean(step.await || step.waitFor);
     const canSkip = needsAction && missing;
     const pad = 6;
-    const ring = rect ? { top: rect.top - pad, left: rect.left - pad, width: rect.width + pad * 2, height: rect.height + pad * 2 } : null;
+    const ring = rect ? (() => {
+        const top = Math.max(2, rect.top - pad);
+        const left = Math.max(2, rect.left - pad);
+        const bottom = Math.min(window.innerHeight - 2, rect.top + rect.height + pad);
+        const right = Math.min(window.innerWidth - 2, rect.left + rect.width + pad);
+        return { top, left, width: right - left, height: bottom - top };
+    })() : null;
 
     // Окно урока — там, где оно не закрывает подсвеченное место.
     const panelW = 380;
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
     let panelStyle: CSSProperties = { right: 16, bottom: 16 };
     if (ring) {
         const coversBottomRight = ring.left + ring.width > vw - panelW - 32 && ring.top + ring.height > vh - 300;

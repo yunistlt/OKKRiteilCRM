@@ -184,6 +184,7 @@ export default function NewOrderForm() {
                     <span className="text-gray-500">Итого</span>
                     <span className="text-base font-bold text-gray-900">{formatRub(total)}</span>
                     <button
+                        data-train="order-new-create"
                         onClick={submit}
                         disabled={saving}
                         className="bg-gray-900 px-4 py-2 font-semibold text-white hover:bg-gray-700 disabled:bg-gray-300"
@@ -196,7 +197,7 @@ export default function NewOrderForm() {
             {error && <FormError>{error}</FormError>}
 
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-px overflow-auto bg-gray-200 lg:grid-cols-3">
-                <div className="bg-white p-4 text-xs">
+                <div data-train="order-new-client" className="bg-white p-4 text-xs">
                     <div className="mb-3 font-bold uppercase tracking-wide text-gray-700">Клиент</div>
                     {[
                         ['Компания', companyName, setCompanyName, 'ООО «Ромашка»'],
@@ -232,7 +233,7 @@ export default function NewOrderForm() {
                             ))}
                         </select>
                     </label>
-                    <label className="block">
+                    <label data-train="order-new-need" className="block">
                         <span className="mb-1 block text-[11px] uppercase tracking-wide text-gray-500">Что просит клиент</span>
                         <textarea
                             value={comment}
@@ -243,7 +244,7 @@ export default function NewOrderForm() {
                     </label>
                 </div>
 
-                <div className="bg-white p-4 text-xs lg:col-span-2">
+                <div data-train="order-new-items" className="bg-white p-4 text-xs lg:col-span-2">
                     <div className="mb-3 flex items-center justify-between">
                         <span className="font-bold uppercase tracking-wide text-gray-700">Состав заказа</span>
                         <button onClick={() => addRow()} className="border border-gray-300 px-2 py-1 font-semibold text-gray-700 hover:bg-gray-100">
