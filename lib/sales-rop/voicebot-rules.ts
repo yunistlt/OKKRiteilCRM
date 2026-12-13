@@ -65,7 +65,42 @@ export type BotCandidate = {
     botCalled: boolean;
     /** Смещение клиента от Москвы в часах; null — не известно. */
     clientShift?: number | null;
+    /** Известный номер с заказом в рекламации / производстве — тоже звонит Ирина. */
+    service?: ServiceKind | null;
 };
+
+/**
+ * Куда Ирина соединяет (владелец 13.12.2026):
+ *   sales     — продажа: любой свободный менеджер плана;
+ *   complaint — рекламация: специалист по рекламациям;
+ *   shipping  — сроки производства и отгрузки: логист.
+ */
+export type TransferRoute = 'sales' | 'complaint' | 'shipping';
+export type ServiceKind = Exclude<TransferRoute, 'sales'>;
+
+/** Задача — Ирины: новый номер или известный с заказом в рекламации / производстве. */
+export function isBotTask(t: { orderCreated: boolean; clientKnown: boolean; service?: ServiceKind | null }): boolean {
+    return (t.orderCreated && !t.clientKnown) || Boolean(t.service);
+}
+
+/**
+ * Ждёт ли задача Ирину — тогда менеджер её пока не видит (владелец 13.12.2026:
+ * «новые номера показывать менеджеру только после звонка Ирины»). Не ждёт,
+ * если помощник выключен, менеджер уже набирал, Ирина вернула итог или
+ * сорвалась, или звонок устарел и Ирина его уже не возьмёт — номер не теряется.
+ */
+export function awaitingBot(
+    t: Omit<BotCandidate, 'botCalled' | 'id'> & { bot?: Pick<BotCallInfo, 'claimedAt' | 'outcome'> | null },
+    now: Date,
+    opts: { enabled: boolean; maxAgeMinutes: number; officeHours?: WorkHours },
+): boolean {
+    if (!opts.enabled || t.state !== 'open' || !isBotTask(t) || t.attempts > 0) return false;
+    if (t.bot) {
+        if (t.bot.outcome) return false;
+        return now.getTime() - new Date(t.bot.claimedAt).getTime() < BOT_CALL_MAX_MINUTES * 60e3;
+    }
+    return now.getTime() - ageFrom(t.lastMissedAt, opts.officeHours) <= opts.maxAgeMinutes * 60e3;
+}
 
 /**
  * Рабочее время у клиента (владелец 13.12.2026: «сама звонить только в рабочее
@@ -92,7 +127,8 @@ export function ageFrom(lastMissedAt: string, hours?: WorkHours): number {
 }
 
 /**
- * Какую задачу отдать боту сейчас: открытая, новый номер, бот ещё не звонил,
+ * Какую задачу отдать боту сейчас: открытая, новый номер (или известный с
+ * рекламацией / заказом в производстве), бот ещё не звонил,
  * менеджер ещё не набирал, прошла пауза после пропущенного (человек мог
  * перезвонить сам), звонок не старше maxAgeMinutes (нерабочие часы не в счёт) и у
  * клиента рабочее время.
@@ -105,7 +141,7 @@ export function pickBotTask<T extends BotCandidate>(
 ): T | null {
     const nowMs = now.getTime();
     const fit = tasks.filter((t) => {
-        if (t.state !== 'open' || !t.orderCreated || t.clientKnown || t.botCalled || t.attempts > 0) return false;
+        if (t.state !== 'open' || !isBotTask(t) || t.botCalled || t.attempts > 0) return false;
         if (opts.clientHours && !clientWorkHour(t.clientShift, now, opts.clientHours)) return false;
         const last = new Date(t.lastMissedAt).getTime();
         if (nowMs - last < opts.graceSeconds * 1000) return false;

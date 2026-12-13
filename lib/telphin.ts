@@ -98,6 +98,41 @@ export async function getTelphinExtensionId(token: string, clientId: string, ext
 }
 
 /**
+ * Добавочные, которые прямо сейчас в разговоре или звонят (входящий или
+ * исходящий). Телфин: GET /client/{id}/current_calls/ — список текущих звонков
+ * с добавочными звонящего и вызываемого. null — Телфин не ответил: тогда
+ * считать всех свободными, а не держать клиента без соединения.
+ */
+export async function busyExtensions(): Promise<Set<string> | null> {
+    try {
+        const token = await getTelphinToken();
+        const { clientId } = await getTelphinIdentity(token);
+        const res = await fetchTelphin(`${TELPHIN_API}/client/${clientId}/current_calls/`, {
+            headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        const list: any[] = Array.isArray(data) ? data : (data?.call_list ?? []);
+        const short = (v: any) => {
+            const text = String(v ?? '');
+            if (!text.includes('*')) return null;
+            const d = text.split('*').pop()!.split('@')[0].replace(/\D/g, '');
+            return d || null;
+        };
+        const out = new Set<string>();
+        for (const c of list) {
+            for (const v of [c?.caller_extension?.name, c?.called_extension?.name, c?.caller_id_number, c?.called_number]) {
+                const ext = short(v);
+                if (ext) out.add(ext);
+            }
+        }
+        return out;
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Зарегистрирован ли аппарат менеджера в Телфине.
  *
  * Звонок из интерфейса идёт в два плеча: сначала Телфин звонит на добавочный

@@ -58,7 +58,7 @@ import {
     type RetryStep,
     type WorkHours,
 } from '@/lib/sales-rop/missed-calls-rules';
-import { withoutBotCalls, type BotCallInfo, type BotFacts, type BotOutcome } from '@/lib/sales-rop/voicebot-rules';
+import { awaitingBot, isBotTask, withoutBotCalls, type BotCallInfo, type BotFacts, type BotOutcome, type ServiceKind } from '@/lib/sales-rop/voicebot-rules';
 
 export type MissedSettings = {
     enabled: boolean;
@@ -69,7 +69,18 @@ export type MissedSettings = {
     ignoreKeys: Set<string>;
     hours: WorkHours;
     statusBlocks: Record<string, NowBlock>;
+    /** Голосовой помощник Ирина: пока она может позвонить, задача ждёт её, а не менеджера. */
+    bot: {
+        enabled: boolean;
+        maxAgeMinutes: number;
+        /** Коды статусов: заказ в рекламации → Ирина соединяет со специалистом по рекламациям. */
+        complaintStatuses: Set<string>;
+        /** Коды статусов: заказ в производстве / доставке → Ирина соединяет с логистом. */
+        shippingStatuses: Set<string>;
+    };
 };
+
+const codeList = (raw: string | undefined) => new Set(String(raw ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean));
 
 /** Старые звонки (догрузка истории за прошлые дни) задач не ставят — для этого есть разовая проверка назад. */
 const LIVE_LOOKBACK_HOURS = 24;
@@ -83,7 +94,7 @@ export async function loadMissedSettings(): Promise<MissedSettings> {
     const { data } = await supabase
         .from('sales_rop_settings')
         .select('key, value')
-        .or('key.like.missed_call_%,key.eq.now_status_blocks');
+        .or('key.like.missed_call_%,key.eq.now_status_blocks,key.like.voicebot_%');
     const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
     const num = (k: string, d: number) => {
         const v = Number(map.get(k));
@@ -108,6 +119,12 @@ export async function loadMissedSettings(): Promise<MissedSettings> {
             endHour: parseInt(process.env.TELPHIN_CALLBACK_END_HOUR || '21', 10),
         },
         statusBlocks,
+        bot: {
+            enabled: map.get('voicebot_enabled') === 'true',
+            maxAgeMinutes: num('voicebot_max_age_minutes', 120) || 120,
+            complaintStatuses: codeList(map.get('voicebot_complaint_statuses')),
+            shippingStatuses: codeList(map.get('voicebot_shipping_statuses')),
+        },
     };
 }
 
@@ -199,6 +216,8 @@ export type StoredTask = {
     orderNumber: string | null;
     orderCreated: boolean;
     clientKnown: boolean;
+    /** Рекламация / производство: звонит Ирина и соединяет со специалистом. */
+    service: ServiceKind | null;
     state: MissedState;
     closeReason: string | null;
     closedAt: string | null;
@@ -243,6 +262,7 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
             orderNumber: p.order_number ?? null,
             orderCreated: Boolean(p.order_created),
             clientKnown: Boolean(p.client_known),
+            service: p.service === 'complaint' || p.service === 'shipping' ? p.service : null,
             state: (c?.state ?? 'open') as MissedState,
             closeReason: c?.reason ?? null,
             closedAt: c?.closed_at ?? null,
@@ -371,6 +391,7 @@ export async function registerMissedCall(
         order_created: target.orderCreated,
         client_known: target.clientKnown,
         client: target.client,
+        ...(target.service ? { service: target.service } : {}),
     });
     await markSeen(callId, key, startedAt, 'task', target.reason, taskId, target.managerId);
 
@@ -385,6 +406,8 @@ export async function registerMissedCall(
                 state.talkCall?.telphin_call_id ?? null,
             );
         }
+    } else if (settings.bot.enabled && isBotTask(target)) {
+        // Сначала звонит Ирина; менеджер узнает о задаче из её итога.
     } else if (!opts.backfill && target.managerId && isWorkTime(now, settings.hours)) {
         await notifyManager({ managerId: target.managerId, phone, startedAt, orderNumber: target.orderNumber, client: target.client, orderCreated: target.orderCreated });
     }
@@ -428,6 +451,7 @@ async function autodialNeighbours(key: string, startedAt: string, settings: Miss
 }
 
 type Target = {
+    service?: ServiceKind | null;
     managerId: number | null;
     reason: string;
     orderId: number | null;
@@ -455,16 +479,25 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
 
     if (orders.length) {
         const live = orders.find((o: any) => (params.settings.statusBlocks[String(o.status)] ?? 'off') !== 'off');
-        const order = live ?? orders[0];
+        // Живого заказа продаж нет, а есть рекламация или заказ в производстве /
+        // доставке — звонок не про продажу: Ирина перезвонит и соединит со
+        // специалистом (владелец 13.12.2026). Задача остаётся за менеджером заказа —
+        // он увидит её, если Ирина не дозвонится.
+        const complaint = live ? null : orders.find((o: any) => params.settings.bot.complaintStatuses.has(String(o.status)));
+        const shipping = live || complaint ? null : orders.find((o: any) => params.settings.bot.shippingStatuses.has(String(o.status)));
+        const service: ServiceKind | null = complaint ? 'complaint' : shipping ? 'shipping' : null;
+        const order = live ?? complaint ?? shipping ?? orders[0];
         // Клиент, закреплённый за менеджером развития, — его клиент: перезванивает
         // он сам (ТЗ «Менеджер по развитию клиентов», 13.12.2026). Новые номера
         // ему не идут — это держит запрет в assignManagerForNewOrder.
         const allowClientDev = order.manager_id != null && (await isClientDevManager(Number(order.manager_id)));
         const assignment = await assignManagerForNewOrder({ managerId: order.manager_id ?? null, phone: params.phone, allowClientDev });
         const sameManager = Number(order.manager_id) === Number(assignment.managerId);
+        const serviceNote = service === 'complaint' ? ` (рекламация по заказу №${order.number} — сначала Ирина)` : service === 'shipping' ? ` (заказ №${order.number} в производстве / доставке — сначала Ирина)` : '';
         return {
+            service,
             managerId: assignment.managerId,
-            reason: sameManager ? `Менеджер заказа №${order.number}` : `Менеджер заказа №${order.number} не работает — ${assignment.reason}`,
+            reason: (sameManager ? `Менеджер заказа №${order.number}` : `Менеджер заказа №${order.number} не работает — ${assignment.reason}`) + serviceNote,
             orderId: Number(order.id),
             orderNumber: String(order.number ?? order.id),
             orderCreated: false,
@@ -611,6 +644,7 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
             orderNumber: t.orderNumber,
             orderCreated: t.orderCreated,
             clientKnown: t.clientKnown,
+            service: t.service,
             state,
             closeReason,
             closedAt,
@@ -649,6 +683,7 @@ export type MissedTask = {
     orderNumber: string | null;
     orderCreated: boolean;
     clientKnown: boolean;
+    service: ServiceKind | null;
     state: MissedState;
     closeReason: string | null;
     closedAt: string | null;
@@ -676,8 +711,13 @@ export async function loadMissedForManager(params: {
     if (!settings.enabled) return [];
     const stored = await loadStoredTasks({ managerId: params.managerId });
     const relevant = stored.filter((t) => t.state === 'open' || (t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
-    const { tasks } = await evaluateStored(relevant, settings, params.now ?? new Date(), params.refresh);
-    return tasks.filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
+    const now = params.now ?? new Date();
+    const { tasks } = await evaluateStored(relevant, settings, now, params.refresh);
+    // Пока задачу может взять Ирина, менеджер её не видит.
+    const botOpts = { enabled: settings.bot.enabled, maxAgeMinutes: settings.bot.maxAgeMinutes, officeHours: settings.hours };
+    return tasks
+        .filter((t) => !awaitingBot(t, now, botOpts))
+        .filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
 }
 
 export type MissedDayStats = {

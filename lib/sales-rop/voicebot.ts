@@ -29,7 +29,11 @@ import { formatPhone, isWorkTime } from '@/lib/sales-rop/missed-calls-rules';
 import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import { DEFAULT_NOW_SETTINGS } from '@/lib/sales-rop/now-rules';
+import { busyExtensions } from '@/lib/telphin';
 import {
+    isBotTask,
+    type ServiceKind,
+    type TransferRoute,
     botOutcomeText,
     botSummary,
     dialNumber,
@@ -72,9 +76,74 @@ async function loadClientHours(): Promise<{ from: number; to: number }> {
 export type BotClaim =
     | { task: null; reason: string }
     | {
-          task: { id: number; dial: string; phone: string; orderNumber: string | null; extension: string | null };
-          texts: { greeting: string; prompt: string };
+          task: {
+              id: number;
+              dial: string;
+              phone: string;
+              orderNumber: string | null;
+              extension: string | null;
+              service: ServiceKind | null;
+              transfer: Record<TransferRoute, string[]>;
+          };
+          texts: { greeting: string; prompt: string; routing: string };
       };
+
+/**
+ * Куда Ирина может соединить (владелец 13.12.2026):
+ *   продажи — любой менеджер плана, у кого сейчас нет разговора; менеджер заказа первым;
+ *   рекламация — специалист по рекламациям, сроки и отгрузка — логист (добавочные в настройках).
+ * Кто свободен, бот спрашивает в момент перевода (`freeExtensions`).
+ */
+async function loadTransferRoutes(orderManagerId: number | null): Promise<Record<TransferRoute, string[]>> {
+    const { data: rows } = await supabase
+        .from('sales_rop_settings')
+        .select('key, value')
+        .in('key', ['plan_manager_ids', 'voicebot_complaint_extension', 'voicebot_shipping_extension']);
+    const map = new Map(((rows ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
+    const planIds = String(map.get('plan_manager_ids') ?? '').split(/[\s,;]+/).map(Number).filter((x) => x > 0);
+    const { data: managers } = planIds.length
+        ? await supabase.from('managers').select('id, telphin_extension, active').in('id', planIds)
+        : { data: [] as any[] };
+    const extBy = new Map(
+        ((managers ?? []) as any[])
+            .filter((m) => m.active && String(m.telphin_extension ?? '').trim())
+            .map((m) => [Number(m.id), String(m.telphin_extension).trim()]),
+    );
+    const order = orderManagerId && extBy.has(orderManagerId) ? [orderManagerId, ...planIds.filter((x) => x !== orderManagerId)] : planIds;
+    const one = (k: string) => {
+        const v = String(map.get(k) ?? '').trim();
+        return v ? [v] : [];
+    };
+    return {
+        sales: Array.from(new Set(order.map((id) => extBy.get(id)).filter((x): x is string => Boolean(x)))),
+        complaint: one('voicebot_complaint_extension'),
+        shipping: one('voicebot_shipping_extension'),
+    };
+}
+
+/** Дополнение к инструкции Ирины: куда соединять по этой задаче. Поле «to» в её ответе. */
+export function routingText(service: ServiceKind | null, orderNumber: string | null): string {
+    const sales = 'Нужна продукция, хочет купить или посчитать — соединяй с менеджером: transfer=true, to="sales".';
+    if (!service) return `Куда соединять. ${sales}`;
+    const about = service === 'complaint'
+        ? `У этого человека уже есть заказ${orderNumber ? ` №${orderNumber}` : ''}, по нему идёт рекламация.`
+        : `У этого человека уже есть заказ${orderNumber ? ` №${orderNumber}` : ''}, он в производстве или доставке.`;
+    return [
+        `Куда соединять. ${about} Сначала коротко пойми, по какому он вопросу.`,
+        '- Рекламация, брак, жалоба, что-то не так с полученным товаром → «Сейчас соединю со специалистом по рекламациям, минутку.», end=true, transfer=true, to="complaint".',
+        '- Сроки изготовления, готовность, дата отгрузки, доставка, документы на отгрузку → «Сейчас соединю с логистом, минутку.», end=true, transfer=true, to="shipping".',
+        `- ${sales}`,
+        'Отвечай строго JSON: {"say": "что сказать вслух", "end": false, "transfer": false, "to": ""}',
+    ].join('\n');
+}
+
+/** Кто из добавочных свободен прямо сейчас. Телфин не ответил — считаем свободными всех. */
+export async function freeExtensions(extensions: string[]): Promise<{ free: string[]; checked: boolean }> {
+    const list = extensions.map((x) => String(x).trim()).filter(Boolean);
+    const busy = await busyExtensions();
+    if (!busy) return { free: list, checked: false };
+    return { free: list.filter((x) => !busy.has(x)), checked: true };
+}
 
 /** Выдать боту одну задачу (или объяснить, почему нечего). */
 export async function claimBotCall(now = new Date()): Promise<BotClaim> {
@@ -89,7 +158,7 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
     // Свежие задачи. Нерабочие часы в давность не входят: пропущенные с вечера
     // пятницы утром понедельника ещё свежие — поэтому смотрим на 4 дня назад.
     const since = new Date(now.getTime() - 4 * 864e5).toISOString();
-    const stored = (await loadStoredTasks({ since })).filter((t) => t.state === 'open' && t.orderCreated && !t.clientKnown);
+    const stored = (await loadStoredTasks({ since })).filter((t) => t.state === 'open' && isBotTask(t));
     if (!stored.length) return { task: null, reason: 'нет новых номеров' };
 
     const { tasks } = await evaluateStored(stored, s, now, false);
@@ -125,13 +194,19 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
         phone: pick.phone,
         claimed_at: now.toISOString(),
     });
-    // Добавочный менеджера заявки — на него бот переводит клиента.
-    const { data: ext } = pick.managerId
-        ? await supabase.from('manager_by_extension').select('extension').eq('manager_id', pick.managerId).limit(1).maybeSingle()
-        : { data: null };
+    const transfer = await loadTransferRoutes(pick.managerId);
     return {
-        task: { id: pick.id, dial, phone: pick.phone, orderNumber: pick.orderNumber, extension: (ext as any)?.extension ?? null },
-        texts: { greeting: vb.greeting, prompt: vb.prompt },
+        task: {
+            id: pick.id,
+            dial,
+            phone: pick.phone,
+            orderNumber: pick.orderNumber,
+            // Старое поле — первый добавочный продаж; сервер бота до 14.12 знал только его.
+            extension: transfer.sales[0] ?? null,
+            service: pick.service ?? null,
+            transfer,
+        },
+        texts: { greeting: vb.greeting, prompt: vb.prompt, routing: routingText(pick.service ?? null, pick.orderNumber) },
     };
 }
 
