@@ -24,11 +24,24 @@ const newOrderForClient = () => {
     if (typeof document === 'undefined') return '/orders/new';
     return document.querySelector('[data-train="client-new-order"]')?.getAttribute('href') || '/orders/new';
 };
-const fieldFilled = (selector: string, min: number) => () => {
-    if (typeof document === 'undefined') return false;
-    const el = document.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement | null;
-    return Boolean(el && el.value.trim().length >= min);
+/**
+ * Поле заполнено и человек перестал печатать (полторы секунды без изменений):
+ * иначе шаг закрывался на пятой букве и обрывал фразу на середине.
+ */
+const fieldFilled = (selector: string, min: number) => {
+    let last = '';
+    let since = 0;
+    return () => {
+        if (typeof document === 'undefined') return false;
+        const el = document.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement | null;
+        const value = el?.value.trim() ?? '';
+        if (value !== last) { last = value; since = Date.now(); return false; }
+        return value.length >= min && Date.now() - since >= 1500;
+    };
 };
+/** В составе заказа появилась позиция (у позиции есть поля количества и цены). */
+const orderHasItem = () => typeof document !== 'undefined'
+    && document.querySelectorAll('[data-train="order-new-items"] tbody input').length > 0;
 
 /** Менеджер по развитию клиентов (роль client_dev). */
 const CLIENT_DEV: TrainCourse = {
@@ -324,7 +337,8 @@ const CLIENT_DEV: TrainCourse = {
                     path: newOrderForClient,
                     target: '[data-train="order-new-client"]',
                     lock: true,
-                    text: 'Это новый заказ. Компания, ИНН и контакты подставились из карточки клиента — вводить их не нужно.',
+                    text: 'Это новый заказ. Клиент подставился из карточки: компания и всё, что о ней там записано. '
+                        + 'Чего в карточке нет (ИНН, контакт), можно дописать здесь.',
                 },
                 {
                     title: 'Что нужно клиенту',
@@ -338,9 +352,9 @@ const CLIENT_DEV: TrainCourse = {
                     title: 'Товар',
                     path: '/orders/new',
                     target: '[data-train="order-new-items"]',
-                    waitFor: fieldFilled('[data-train="order-new-items"] input[placeholder^="Найти товар"]', 3),
+                    waitFor: orderHasItem,
                     text: 'Состав заказа: найдите товар по каталогу сайта или добавьте позицию руками. Без товара заявку передать нельзя.',
-                    task: 'Наберите в строке поиска «шкаф».',
+                    task: 'Наберите в строке поиска «шкаф» и нажмите на любой найденный товар — он встанет в заказ.',
                 },
                 {
                     title: '«Создать заказ»',
