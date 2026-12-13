@@ -16,7 +16,7 @@ import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, missedReason, moscowClock } from '@/lib/sales-rop/missed-calls-rules';
-import { isWorkingDay, loadNonWorkingDays } from '@/lib/sales-rop/workdays';
+import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
     BLOCK_TITLES,
     DEFAULT_NOW_SETTINGS,
@@ -192,7 +192,7 @@ export async function loadNow(params: {
     const to = new Date(`${date}T23:59:59+03:00`).toISOString();
     const { s, blocks } = await loadNowSettings();
     // В выходные и праздники план дня не формируется (владелец 13.12.2026).
-    if (!params.peek && !params.preview && isWorkingDay(date, await loadNonWorkingDays())) {
+    if (!params.peek && !params.preview && isWorkingDay(date, await loadWorkCalendar())) {
         await ensureCarryOver(params.managerId, date);
     }
 
@@ -896,7 +896,7 @@ async function ensureCarryOver(managerId: number, date: string): Promise<void> {
     // Берём последний РАБОЧИЙ день с планом: планы, успевшие появиться в
     // выходные до 13.12.2026, — копии пятницы, и перенос с них писал бы
     // «Перенесено с 13.12» вместо настоящей даты.
-    const [{ data: last }, nonWorking] = await Promise.all([
+    const [{ data: last }, calendar] = await Promise.all([
         supabase
             .from('sales_rop_task')
             .select('plan_date')
@@ -905,12 +905,12 @@ async function ensureCarryOver(managerId: number, date: string): Promise<void> {
             .gte('plan_date', new Date(new Date(`${date}T12:00:00Z`).getTime() - 30 * 86_400_000).toISOString().slice(0, 10))
             .order('plan_date', { ascending: false })
             .limit(200),
-        loadNonWorkingDays(),
+        loadWorkCalendar(),
     ]);
     const prev =
         ((last ?? []) as any[])
             .map((r) => String(r.plan_date).slice(0, 10))
-            .find((d) => isWorkingDay(d, nonWorking)) ?? null;
+            .find((d) => isWorkingDay(d, calendar)) ?? null;
 
     let carried = 0;
     if (prev) {

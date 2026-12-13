@@ -46,7 +46,7 @@ import { generateGreeting } from '@/lib/sales-rop/greeting';
 import { loadClientDevReport, type ClientDevReportRow } from './client-dev-report';
 import { arrangeClientDevPlan } from '@/lib/sales-rop/client-dev-plan';
 import type { EveningRow } from '@/lib/sales-rop/format';
-import { isWorkingDay, loadNonWorkingDays } from '@/lib/sales-rop/workdays';
+import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 
 // Сборка и отправка утреннего плана и вечернего разбора.
 //
@@ -1393,8 +1393,8 @@ async function loadUnansweredMailTasks(settings: Settings, orders: PresaleOrder[
 
 export async function runMorning(today: string, opts: { dryRun?: boolean } = {}): Promise<MorningResult & { preview: string[] }> {
     // В выходные и праздники план не собирается и не рассылается (владелец
-    // 13.12.2026). Крон и так идёт только пн–пт — проверка ловит праздники.
-    if (!isWorkingDay(today, await loadNonWorkingDays())) {
+    // 13.12.2026). Крон идёт каждый день: рабочая суббота тоже получает план.
+    if (!isWorkingDay(today, await loadWorkCalendar())) {
         return {
             date: today, managers: 0, tasks: 0, crmSet: 0, notesWritten: 0, notesSkipped: 0,
             sent: false, failures: [], chief: [], orderIds: [], preview: ['Нерабочий день — план не формируется.'],
