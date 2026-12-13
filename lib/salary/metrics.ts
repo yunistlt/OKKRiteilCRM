@@ -73,7 +73,7 @@ export interface EngineerOrder {
 
 /**
  * Заявка, переданная менеджером по развитию клиентов менеджеру ОП и принятая в
- * работу (client_dev_handoffs, решение владельца 13.12.2026).
+ * работу (история заказа, поле dev_handoff; решение владельца 13.12.2026).
  */
 export interface DevHandoffMetric {
     orderId: number;
@@ -83,7 +83,7 @@ export interface DevHandoffMetric {
     acceptedAt: string;
 }
 
-/** Строка выгрузки client_dev_handoffs для расчёта. */
+/** Принятая переданная заявка для расчёта (из истории заказа). */
 export interface DevHandoffRow {
     order_id: number;
     order_number: string | null;
@@ -345,8 +345,11 @@ export function buildPeriodMetrics(input: {
     // получает свою обычную премию), менеджеру развития — сверху, по атрибуции.
     const periodStart = `${year}-${String(month).padStart(2, '0')}-01`;
     const periodEnd = month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+    // День — по Москве: заявку, принятую 31-го в 23:30, считаем в этом месяце.
     const inPeriod = (iso: string | null | undefined) => {
-        const d = String(iso ?? '').slice(0, 10);
+        const t = Date.parse(String(iso ?? ''));
+        if (!Number.isFinite(t)) return false;
+        const d = new Date(t + 3 * 3600_000).toISOString().slice(0, 10);
         return d >= periodStart && d < periodEnd;
     };
     const handoffByManager = new Map<number, DevHandoffMetric[]>();
@@ -657,41 +660,46 @@ export async function collectPeriodMetrics(
         absenceDaysByManager,
         workedDaysByManager,
         ordinalsByOrder,
-        devHandoffs: await loadDevHandoffs(),
+        devHandoffs: await loadDevHandoffs(year, month, rows.map((r) => Number(r.order_id))),
         config,
     });
 }
 
 /**
- * Принятые переданные заявки менеджеров развития. Таблицы ещё нет (миграция не
- * накачена) — пустой список: расчёт остальным не ломаем.
+ * Принятые переданные заявки менеджеров развития — из истории заказов
+ * (поле dev_handoff, lib/own-crm/dev-handoff.ts; отдельной таблицы нет).
  *
- * «Принята» — менеджер ОП принял её в работу или арбитр засчитал спорную.
+ * Берём заказы двух видов: с шагом передачи в этом месяце (премия за
+ * принятую заявку) и засчитанные в месяце (премия за продажу — заявку могли
+ * принять раньше). «Принята» — менеджером ОП или арбитром по спору.
  */
-export async function loadDevHandoffs(): Promise<DevHandoffRow[]> {
-    const { data, error } = await supabase
-        .from('client_dev_handoffs')
-        .select('order_id, order_number, woken_by, state, decided_at, arbitrated_at, arbiter_verdict')
-        .eq('state', 'accepted');
-    if (error) return [];
-    const rows = (data ?? []) as any[];
-    const ids = rows.map((r) => Number(r.order_id)).filter((x) => x > 0);
+export async function loadDevHandoffs(year: number, month: number, countedOrderIds: number[]): Promise<DevHandoffRow[]> {
+    const { handoffOrderIdsBetween, loadHandoffs } = await import('@/lib/own-crm/dev-handoff');
+    const { start, end } = monthBounds(year, month);
+    // Поля с запасом в сутки по краям: месяц считается по Москве (buildPeriodMetrics).
+    const from = new Date(new Date(`${start}T00:00:00Z`).getTime() - 864e5).toISOString();
+    const to = new Date(new Date(`${end}T00:00:00Z`).getTime() + 864e5).toISOString();
+    const ids = Array.from(new Set([...(await handoffOrderIdsBetween(from, to)), ...countedOrderIds]));
+    const handoffs = Array.from((await loadHandoffs(ids)).values()).filter((h) => h.state === 'accepted' && h.acceptedAt);
+    if (!handoffs.length) return [];
+
     const names = new Map<number, string | null>();
-    for (let i = 0; i < ids.length; i += 200) {
+    const hIds = handoffs.map((h) => h.orderId);
+    for (let i = 0; i < hIds.length; i += 200) {
         const { data: orders } = await supabase
             .from('orders')
             .select('order_id, customer')
-            .in('order_id', ids.slice(i, i + 200));
+            .in('order_id', hIds.slice(i, i + 200));
         for (const o of (orders ?? []) as any[]) {
             names.set(Number(o.order_id), o.customer?.name ?? o.customer?.nickName ?? null);
         }
     }
-    return rows.map((r) => ({
-        order_id: Number(r.order_id),
-        order_number: r.order_number ?? null,
-        woken_by: Number(r.woken_by),
-        accepted_at: String(r.arbiter_verdict === 'accepted' && r.arbitrated_at ? r.arbitrated_at : r.decided_at),
-        client_name: names.get(Number(r.order_id)) ?? null,
+    return handoffs.map((h) => ({
+        order_id: h.orderId,
+        order_number: h.orderNumber,
+        woken_by: h.wokenBy,
+        accepted_at: String(h.acceptedAt),
+        client_name: names.get(h.orderId) ?? null,
     }));
 }
 

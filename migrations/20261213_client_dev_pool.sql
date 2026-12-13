@@ -7,48 +7,12 @@
 --   * client_dev_assign(...) — массовое перезакрепление выбранных клиентов на
 --     менеджера развития: меняется менеджер карточки клиента (из неё строится
 --     sales_client_relation), история заказов не трогается, каждая передача —
---     строка в client_dev_assignments (у кого забрали, кто, когда);
---   * client_dev_handoffs — «передать в работу»: разбуженный клиент и его
---     сделка, с отметкой, кто разбудил.
+--     запись в истории карточки клиента (client_history_log).
+--   Новых таблиц нет (закон владельца 13.12.2026).
 --
 -- Покупка — заказ в статусах «состоявшейся сделки» (salary_config.deal_statuses,
 -- тот же список, что у зарплаты и снимка отношений).
 -- ============================================================================
-
-CREATE TABLE IF NOT EXISTS public.client_dev_assignments (
-    id               BIGSERIAL PRIMARY KEY,
-    batch_id         UUID        NOT NULL,
-    client_key       TEXT        NOT NULL,
-    client_name      TEXT,
-    from_manager_id  BIGINT,
-    to_manager_id    BIGINT      NOT NULL,
-    -- Сумма покупок и последняя покупка на момент передачи — база для отчёта.
-    total_summ       NUMERIC,
-    last_purchase_at TIMESTAMPTZ,
-    assigned_by      JSONB,
-    assigned_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS client_dev_assignments_key_idx ON public.client_dev_assignments (client_key, assigned_at DESC);
-CREATE INDEX IF NOT EXISTS client_dev_assignments_to_idx ON public.client_dev_assignments (to_manager_id, assigned_at DESC);
-COMMENT ON TABLE public.client_dev_assignments IS
-    'Передача клиентов менеджеру по развитию клиентов: кого, у кого забрали, кто передал и когда. История заказов не меняется.';
-
-CREATE TABLE IF NOT EXISTS public.client_dev_handoffs (
-    id               BIGSERIAL PRIMARY KEY,
-    client_key       TEXT        NOT NULL,
-    client_id        BIGINT,
-    order_id         BIGINT,
-    -- Кто разбудил клиента (менеджер развития) и кому отдал сделку.
-    woken_by         BIGINT      NOT NULL,
-    to_manager_id    BIGINT      NOT NULL,
-    note             TEXT,
-    created_by       JSONB,
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS client_dev_handoffs_key_idx ON public.client_dev_handoffs (client_key);
-CREATE INDEX IF NOT EXISTS client_dev_handoffs_woken_idx ON public.client_dev_handoffs (woken_by, created_at DESC);
-COMMENT ON TABLE public.client_dev_handoffs IS
-    'Разбуженный клиент развития передан в работу менеджеру ОП: кто разбудил, кому отдали, по какой сделке.';
 
 -- Ключ клиента = как в снимке отношений: ИНН либо «cust:<id карточки>».
 CREATE OR REPLACE FUNCTION public.client_dev_card_keys()
@@ -142,7 +106,6 @@ CREATE OR REPLACE FUNCTION public.client_dev_assign(p_keys text[], p_to bigint, 
  LANGUAGE plpgsql
 AS $function$
 DECLARE
-    v_batch uuid := gen_random_uuid();
     v_to_name text;
 BEGIN
     SELECT coalesce(nullif(trim(concat_ws(' ', m.last_name, m.first_name)), ''), 'Менеджер ' || m.id)
@@ -178,17 +141,10 @@ BEGIN
         RETURNING c.id
     ),
     rel AS (
-        SELECT r.client_key, r.client_name, r.manager_id, r.total_summ
+        SELECT r.client_key, r.manager_id
           FROM public.sales_client_relation r
          WHERE r.client_key = ANY (p_keys)
            AND r.manager_id IS DISTINCT FROM p_to
-    ),
-    log AS (
-        INSERT INTO public.client_dev_assignments
-            (batch_id, client_key, client_name, from_manager_id, to_manager_id, total_summ, assigned_by)
-        SELECT v_batch, rel.client_key, rel.client_name, rel.manager_id, p_to, rel.total_summ, p_actor
-          FROM rel
-        RETURNING client_dev_assignments.client_key, client_dev_assignments.from_manager_id
     ),
     rel_upd AS (
         UPDATE public.sales_client_relation r
@@ -197,9 +153,9 @@ BEGIN
            AND r.manager_id IS DISTINCT FROM p_to
         RETURNING r.client_key
     )
-    SELECT l.client_key, l.from_manager_id,
+    SELECT l.client_key, l.manager_id,
            (SELECT count(*)::int FROM sel s WHERE s.client_key = l.client_key)
-      FROM log l
+      FROM rel l
      WHERE (SELECT count(*) FROM hist) >= 0
        AND (SELECT count(*) FROM upd) >= 0
        AND (SELECT count(*) FROM rel_upd) >= 0;

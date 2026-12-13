@@ -422,7 +422,7 @@ const percentZaRaschet: BonusBlock<{
 // передаёт заявку менеджеру ОП — сделку ведёт ОП. За звонки не платим, только
 // за результат: принятая менеджером ОП заявка и продажа по ней. Менеджер ОП
 // получает свою обычную премию, менеджеру развития — сверху (атрибуция —
-// client_dev_handoffs, lib/own-crm/dev-handoff.ts). Суммы — в params схемы.
+// история заказа, поле dev_handoff — lib/own-crm/dev-handoff.ts). Суммы — в params схемы.
 const devHandoffBonus: BonusBlock<{ rate: number }> = {
     code: 'dev_handoff_bonus',
     name: 'Премия за переданную заявку',

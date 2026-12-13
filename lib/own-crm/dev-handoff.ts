@@ -8,35 +8,59 @@
  *      которую клиент назвал (конкретная потребность — товар или категория).
  *   2. «Передать в работу»: заказ уходит менеджеру ОП — тому, кого выбрали, или
  *      по общему правилу распределения (менеджеров развития там нет).
- *      Строка client_dev_handoffs — атрибуция: кто разбудил, кому отдал.
  *   3. Менеджер ОП принимает заявку или отклоняет её как пустую (с причиной).
  *   4. Отклонение можно оспорить — его разбирает ИИ-РОП (lib/own-crm/dev-handoff-arbiter.ts).
  *
- * Деньги за это считает зарплата (блоки dev_handoff_bonus и dev_handoff_sale_bonus)
- * по этой же таблице. Клиентам и сотрудникам ничего не отправляется.
+ * ГДЕ ХРАНИТСЯ. Отдельной таблицы нет (закон владельца 13.12.2026: новые
+ * таблицы — только с согласования, база и так большая). Каждый шаг — запись
+ * истории заказа (`order_history_log`, поле `dev_handoff`): её видно в ленте
+ * заказа, и из неё же считаются премия и отчёт. В значении — JSON
+ * `{code, name, …}`: `code` — шаг, `name` — человеческая строка для ленты.
+ * Текущее состояние — последний шаг (foldHandoff).
+ *
+ * Клиентам и сотрудникам ничего не отправляется.
  */
 import { supabase } from '@/utils/supabase';
 import { editOrder } from './edit-order';
 import { assignManagerForNewOrder } from './assign-manager';
+import { insertOwnHistory } from './history-write';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
+
+export const HANDOFF_FIELD = 'dev_handoff';
 
 export type HandoffState = 'handed' | 'accepted' | 'rejected' | 'disputed';
 
 export type Handoff = {
-    id: number;
     orderId: number;
     orderNumber: string | null;
-    clientKey: string;
+    clientId: number | null;
     wokenBy: number;
     toManagerId: number;
     need: string | null;
     state: HandoffState;
     createdAt: string;
     decidedAt: string | null;
+    /** Когда заявка стала принятой (менеджером ОП или арбитром) — для премии. */
+    acceptedAt: string | null;
     rejectReason: string | null;
     disputeNote: string | null;
     arbiterVerdict: 'accepted' | 'rejected' | null;
     arbiterReason: string | null;
+};
+
+/** Шаг передачи в значении записи истории. */
+export type HandoffEvent = {
+    code: HandoffState;
+    name: string;
+    woken_by?: number;
+    to?: number;
+    need?: string;
+    client_id?: number | null;
+    order_number?: string | null;
+    reason?: string;
+    note?: string;
+    verdict?: 'accepted' | 'rejected';
+    by?: string;
 };
 
 type Actor = { managerId: number | null; name: string | null; role: string | null };
@@ -55,38 +79,125 @@ export function needProblem(need: string): string | null {
     return null;
 }
 
-function mapRow(r: any): Handoff {
-    return {
-        id: Number(r.id),
-        orderId: Number(r.order_id),
-        orderNumber: r.order_number ?? null,
-        clientKey: String(r.client_key),
-        wokenBy: Number(r.woken_by),
-        toManagerId: Number(r.to_manager_id),
-        need: r.need ?? null,
-        state: r.state,
-        createdAt: r.created_at,
-        decidedAt: r.decided_at ?? null,
-        rejectReason: r.reject_reason ?? null,
-        disputeNote: r.dispute_note ?? null,
-        arbiterVerdict: r.arbiter_verdict ?? null,
-        arbiterReason: r.arbiter_reason ?? null,
+function parseEvent(value: unknown): HandoffEvent | null {
+    try {
+        const v = typeof value === 'string' ? JSON.parse(value) : value;
+        return v && typeof v === 'object' && typeof (v as any).code === 'string' ? (v as HandoffEvent) : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Свернуть шаги одного заказа в состояние. Строки — записи истории
+ * `{new_value, occurred_at}` поля dev_handoff в любом порядке.
+ */
+export function foldHandoff(orderId: number, rows: Array<{ new_value: unknown; occurred_at: string }>): Handoff | null {
+    const steps = rows
+        .map((r) => ({ at: r.occurred_at, e: parseEvent(r.new_value) }))
+        .filter((s): s is { at: string; e: HandoffEvent } => s.e !== null)
+        .sort((a, b) => a.at.localeCompare(b.at));
+    const first = steps.find((s) => s.e.code === 'handed');
+    if (!first) return null;
+
+    const h: Handoff = {
+        orderId,
+        orderNumber: first.e.order_number ?? null,
+        clientId: first.e.client_id ?? null,
+        wokenBy: Number(first.e.woken_by),
+        toManagerId: Number(first.e.to),
+        need: first.e.need ?? null,
+        state: 'handed',
+        createdAt: first.at,
+        decidedAt: null,
+        acceptedAt: null,
+        rejectReason: null,
+        disputeNote: null,
+        arbiterVerdict: null,
+        arbiterReason: null,
     };
+    for (const { at, e } of steps) {
+        if (at < first.at) continue;
+        if (e.code === 'accepted' || e.code === 'rejected') {
+            if (e.verdict) {
+                h.arbiterVerdict = e.verdict;
+                h.arbiterReason = e.by ? `${e.by}: ${e.reason ?? ''}` : e.reason ?? null;
+            } else {
+                h.decidedAt = at;
+                h.rejectReason = e.code === 'rejected' ? e.reason ?? null : null;
+            }
+            h.state = e.code;
+            h.acceptedAt = e.code === 'accepted' ? at : null;
+        } else if (e.code === 'disputed') {
+            h.state = 'disputed';
+            h.disputeNote = e.note ?? null;
+            h.acceptedAt = null;
+        }
+    }
+    return h;
+}
+
+/** Все шаги передачи по списку заказов (индекс по номеру заказа в истории). */
+export async function loadHandoffs(orderIds: number[]): Promise<Map<number, Handoff>> {
+    const out = new Map<number, Handoff>();
+    const ids = Array.from(new Set(orderIds.filter((id) => Number.isFinite(id) && id > 0)));
+    for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200);
+        const { data, error } = await supabase
+            .from('order_history_log')
+            .select('retailcrm_order_id, new_value, occurred_at')
+            .in('retailcrm_order_id', chunk)
+            .eq('field', HANDOFF_FIELD);
+        if (error) throw new Error(`история передач: ${error.message}`);
+        const byOrder = new Map<number, any[]>();
+        for (const r of (data ?? []) as any[]) {
+            const id = Number(r.retailcrm_order_id);
+            byOrder.set(id, [...(byOrder.get(id) ?? []), r]);
+        }
+        for (const [id, rows] of Array.from(byOrder.entries())) {
+            const h = foldHandoff(id, rows);
+            if (h) out.set(id, h);
+        }
+    }
+    return out;
+}
+
+/** Заказы, у которых в периоде был шаг передачи (для премии и отчёта). */
+export async function handoffOrderIdsBetween(fromIso: string, toIso: string): Promise<number[]> {
+    const { data, error } = await supabase
+        .from('order_history_log')
+        .select('retailcrm_order_id')
+        .gte('occurred_at', fromIso)
+        .lt('occurred_at', toIso)
+        .eq('field', HANDOFF_FIELD);
+    if (error) throw new Error(`история передач: ${error.message}`);
+    return Array.from(new Set(((data ?? []) as any[]).map((r) => Number(r.retailcrm_order_id))));
 }
 
 export async function handoffForOrder(orderId: number): Promise<Handoff | null> {
-    const { data } = await supabase.from('client_dev_handoffs').select('*').eq('order_id', orderId).maybeSingle();
-    return data ? mapRow(data) : null;
+    return (await loadHandoffs([orderId])).get(orderId) ?? null;
 }
 
-/** Ключ клиента — как в снимке отношений: ИНН карточки либо «cust:<id>». */
-async function clientKeyOf(customerId: number | null): Promise<{ key: string | null; cardId: number | null }> {
-    if (!customerId) return { key: null, cardId: null };
-    const { data } = await supabase.from('clients').select('id, inn').eq('id', customerId).maybeSingle();
-    if (!data) return { key: `cust:${customerId}`, cardId: customerId };
-    const inn = String((data as any).inn ?? '').trim();
-    return { key: inn || `cust:${customerId}`, cardId: customerId };
+async function writeStep(orderId: number, prev: HandoffEvent | null, step: HandoffEvent, actor: { id?: number | null; bot?: string | null; name?: string | null }) {
+    await insertOwnHistory(
+        orderId,
+        [{ field: HANDOFF_FIELD, oldValue: prev ? JSON.stringify(prev) : null, newValue: JSON.stringify(step) }],
+        actor.id ?? null,
+        actor.bot ?? null,
+        actor.name ?? null,
+    );
 }
+
+function stepOf(h: Handoff): HandoffEvent {
+    return { code: h.state, name: STATE_NAMES[h.state] };
+}
+
+const STATE_NAMES: Record<HandoffState, string> = {
+    handed: 'Передана в работу',
+    accepted: 'Принята в работу',
+    rejected: 'Отклонена',
+    disputed: 'Отклонение оспорено',
+};
 
 async function cooldownDays(): Promise<number> {
     const { data } = await supabase.from('sales_rop_settings').select('value').eq('key', 'client_dev_handoff_cooldown_days').maybeSingle();
@@ -108,6 +219,7 @@ export async function handOffOrder(params: {
     }
     const problem = needProblem(params.need);
     if (problem) return { ok: false, reason: problem };
+    const need = params.need.trim();
 
     const { data: order } = await supabase
         .from('orders')
@@ -124,39 +236,39 @@ export async function handOffOrder(params: {
     }
     if (await handoffForOrder(orderId)) return { ok: false, reason: 'Этот заказ уже передан' };
 
-    const { key: clientKey, cardId } = await clientKeyOf(o.customer_id ? Number(o.customer_id) : null);
-    if (!clientKey) return { ok: false, reason: 'В заказе не выбран клиент' };
+    const clientId = o.customer_id ? Number(o.customer_id) : null;
+    if (!clientId) return { ok: false, reason: 'В заказе не выбран клиент' };
 
     // Защита от накруток: одна переданная заявка на клиента за период дозвона.
+    // Заказы клиента — по карточке; передачи — по истории этих заказов.
     const days = await cooldownDays();
     if (days > 0) {
         const since = new Date(Date.now() - days * 864e5).toISOString();
-        const { data: recent } = await supabase
-            .from('client_dev_handoffs')
-            .select('id, order_number')
-            .eq('client_key', clientKey)
-            .in('state', ['handed', 'accepted', 'disputed'])
+        const { data: siblings } = await supabase
+            .from('orders')
+            .select('order_id')
+            .eq('customer_id', clientId)
             .gte('created_at', since)
-            .limit(1);
-        if ((recent ?? []).length) {
+            .neq('order_id', orderId)
+            .limit(200);
+        const recent = Array.from((await loadHandoffs(((siblings ?? []) as any[]).map((r) => Number(r.order_id)))).values())
+            .find((h) => h.createdAt >= since && h.state !== 'rejected');
+        if (recent) {
             return {
                 ok: false,
-                reason: `По этому клиенту уже передана заявка${(recent as any[])[0].order_number ? ` №${(recent as any[])[0].order_number}` : ''} за последние ${days} дн. — допишите потребность в неё.`,
+                reason: `По этому клиенту уже передана заявка${recent.orderNumber ? ` №${recent.orderNumber}` : ''} за последние ${days} дн. — допишите потребность в неё.`,
             };
         }
     }
 
     let toManagerId = params.toManagerId ? Number(params.toManagerId) : null;
-    let reason = 'выбран менеджером развития';
     if (toManagerId) {
         if ((await getClientDevManagerIds()).has(toManagerId)) {
             return { ok: false, reason: 'Передавать нужно менеджеру ОП' };
         }
     } else {
         try {
-            const a = await assignManagerForNewOrder({ phone: o.phone, email: o.email });
-            toManagerId = a.managerId;
-            reason = a.reason;
+            toManagerId = (await assignManagerForNewOrder({ phone: o.phone, email: o.email })).managerId;
         } catch (e: any) {
             return { ok: false, reason: String(e?.message ?? e) };
         }
@@ -170,38 +282,28 @@ export async function handOffOrder(params: {
         managerId: toManagerId,
         actorId: devId,
         actorName: params.actor.name,
-        managerComment: `Разбуженный клиент развития. Потребность: ${params.need.trim()}`,
+        managerComment: `Разбуженный клиент развития. Потребность: ${need}`,
     });
     if (!edit.ok) return { ok: false, reason: edit.reason };
 
-    const { data: row, error } = await supabase
-        .from('client_dev_handoffs')
-        .insert({
-            client_key: clientKey,
-            client_id: cardId,
-            order_id: orderId,
-            order_number: o.number ?? null,
-            woken_by: devId,
-            to_manager_id: toManagerId,
-            need: params.need.trim(),
-            note: reason,
-            state: 'handed',
-            created_by: { name: params.actor.name, role: params.actor.role },
-        })
-        .select('*')
-        .single();
-    if (error) return { ok: false, reason: `Заказ передан, но отметка не записалась: ${error.message}` };
-
-    await supabase.from('order_manager_transfers').insert({
-        order_id: orderId,
+    const step: HandoffEvent = {
+        code: 'handed',
+        name: `Передана в работу: ${toName}. Потребность: ${need}`,
+        woken_by: devId,
+        to: Number(toManagerId),
+        need,
+        client_id: clientId,
         order_number: o.number ?? null,
-        from_manager_id: devId,
-        to_manager_id: toManagerId,
-        reason: `Передан в работу менеджером развития. Потребность: ${params.need.trim()}`,
-        actor: params.actor.name,
-    });
+    };
+    try {
+        await writeStep(orderId, null, step, { id: devId });
+    } catch (e: any) {
+        return { ok: false, reason: `Заказ передан, но отметка не записалась: ${e.message}` };
+    }
 
-    return { ok: true, handoff: mapRow(row), toManagerName: toName };
+    const handoff = await handoffForOrder(orderId);
+    if (!handoff) return { ok: false, reason: 'Заказ передан, но отметка не читается — сообщите РОПу' };
+    return { ok: true, handoff, toManagerName: toName };
 }
 
 export async function decideHandoff(params: {
@@ -221,20 +323,16 @@ export async function decideHandoff(params: {
     if (!params.accept && why.length < 10) {
         return { ok: false, reason: 'Напишите, почему заявка пустая — одним предложением' };
     }
-    const { data, error } = await supabase
-        .from('client_dev_handoffs')
-        .update({
-            state: params.accept ? 'accepted' : 'rejected',
-            decided_at: new Date().toISOString(),
-            decided_by: { managerId: params.actor.managerId, name: params.actor.name, role: params.actor.role },
-            reject_reason: params.accept ? null : why,
-        })
-        .eq('id', h.id)
-        .eq('state', 'handed')
-        .select('*')
-        .single();
-    if (error) return { ok: false, reason: error.message };
-    return { ok: true, handoff: mapRow(data) };
+    const step: HandoffEvent = params.accept
+        ? { code: 'accepted', name: STATE_NAMES.accepted }
+        : { code: 'rejected', name: `Отклонена: ${why}`, reason: why };
+    try {
+        await writeStep(h.orderId, stepOf(h), step, { id: params.actor.managerId, name: params.actor.name });
+    } catch (e: any) {
+        return { ok: false, reason: e.message };
+    }
+    const next = await handoffForOrder(h.orderId);
+    return next ? { ok: true, handoff: next } : { ok: false, reason: 'Решение записано, но не читается' };
 }
 
 /** Менеджер развития оспаривает отклонение — заявка уходит арбитру. */
@@ -245,13 +343,31 @@ export async function disputeHandoff(params: { orderId: number; note: string; ac
     if (h.state !== 'rejected') return { ok: false as const, reason: 'Оспорить можно только отклонённую заявку' };
     const note = params.note.trim();
     if (note.length < 10) return { ok: false as const, reason: 'Напишите, почему отклонение неверно' };
-    const { data, error } = await supabase
-        .from('client_dev_handoffs')
-        .update({ state: 'disputed', disputed_at: new Date().toISOString(), dispute_note: note })
-        .eq('id', h.id)
-        .eq('state', 'rejected')
-        .select('*')
-        .single();
-    if (error) return { ok: false as const, reason: error.message };
-    return { ok: true as const, handoff: mapRow(data) };
+    try {
+        await writeStep(h.orderId, stepOf(h), { code: 'disputed', name: `Отклонение оспорено: ${note}`, note }, { id: params.actor.managerId });
+    } catch (e: any) {
+        return { ok: false as const, reason: e.message };
+    }
+    const next = await handoffForOrder(h.orderId);
+    return next ? { ok: true as const, handoff: next } : { ok: false as const, reason: 'Спор записан, но не читается' };
+}
+
+/** Итог разбора спора: арбитр (ИИ-РОП) или владелец/РОП руками. */
+export async function settleDispute(params: {
+    orderId: number;
+    verdict: 'accepted' | 'rejected';
+    reason: string;
+    by: string;
+    actorId?: number | null;
+}): Promise<Handoff | null> {
+    const h = await handoffForOrder(params.orderId);
+    if (!h || h.state !== 'disputed') return h;
+    const name = `${params.verdict === 'accepted' ? 'Спор решён: заявка засчитана' : 'Спор решён: отклонение верное'} (${params.by}): ${params.reason}`;
+    await writeStep(
+        h.orderId,
+        stepOf(h),
+        { code: params.verdict, name, verdict: params.verdict, reason: params.reason, by: params.by },
+        params.by === 'ИИ-РОП' ? { bot: 'ИИ-РОП' } : { id: params.actorId ?? null, name: params.by },
+    );
+    return handoffForOrder(params.orderId);
 }

@@ -45,10 +45,30 @@ export async function writeOwnHistory(
     /** Имя человека без номера менеджера (владелец, ОКК) — иначе строка «Система». */
     actorName?: string | null,
 ): Promise<void> {
+    try {
+        await insertOwnHistory(orderId, entries, actorId, actorBot, actorName);
+    } catch (e: any) {
+        // История важна, но заказ важнее: правка не должна падать из-за неё.
+        console.warn('[own-history] не записал историю:', e.message);
+    }
+}
+
+/**
+ * То же, что writeOwnHistory, но ошибку не глотает. Для записей, которые
+ * сами по себе — факт учёта (передача заявки менеджером развития: по ней
+ * считается премия), а не сопровождение правки.
+ */
+export async function insertOwnHistory(
+    orderId: number,
+    entries: HistoryEntry[],
+    actorId?: number | null,
+    actorBot?: string | null,
+    actorName?: string | null,
+): Promise<void> {
     const list = entries.filter((entry) => entry.field);
     if (!Number.isFinite(orderId) || !list.length) return;
 
-    try {
+    {
         // Номера записей — из своего счётчика: `retailcrm_history_id` уникален,
         // и у приехавших из RetailCRM он занят её номерами.
         const { data: ids } = await supabase.rpc('next_own_history_ids', { count_needed: list.length });
@@ -57,8 +77,7 @@ export async function writeOwnHistory(
         );
 
         if (numbers.length !== list.length || numbers.some((id) => !Number.isFinite(id))) {
-            console.warn('[own-history] счётчик не выдал номера — историю не пишем');
-            return;
+            throw new Error('счётчик истории не выдал номера');
         }
 
         const occurredAt = new Date().toISOString();
@@ -79,9 +98,6 @@ export async function writeOwnHistory(
         if (error) throw new Error(error.message);
 
         await requestScoreRefresh(orderId, list);
-    } catch (e: any) {
-        // История важна, но заказ важнее: правка не должна падать из-за неё.
-        console.warn('[own-history] не записал историю:', e.message);
     }
 }
 

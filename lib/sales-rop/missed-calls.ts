@@ -5,7 +5,7 @@
  * Путь одного звонка:
  *   1. Подкачка звонков Телфина (`lib/sync/telphin.ts`, раз в две минуты)
  *      принесла входящий, где никто не взял трубку.
- *   2. Звонок разбирается один раз (`missed_call_seen`): мусор (внутренний,
+ *   2. Звонок разбирается один раз (событие `missed_seen`): мусор (внутренний,
  *      скрытый, спам, поставщик, автообзвон) отсеивается с причиной.
  *   3. По номеру уже открыта задача — добавляем попытку и поднимаем срочность.
  *      Нет — заводим: известный клиент — менеджеру его заказа, новый номер —
@@ -17,6 +17,16 @@
  *      итог «не дозвонились» в отчёт.
  *
  * Клиенту автоматически ничего не уходит — только задачи менеджерам.
+ *
+ * ГДЕ ХРАНИТСЯ. Своих таблиц нет (закон владельца 13.12.2026: новые таблицы —
+ * только с согласования). Факты — события в журнале «Моего дня»
+ * `sales_rop_now_event` (его читатели берут только свои виды событий):
+ *   • missed_seen  — звонок разобран: решение и причина (manager_id = 0, если
+ *                    задачи нет — ни у кого в «Моём дне» не всплывёт);
+ *   • missed_task  — задача заведена: кому, какой заказ, как выбран менеджер;
+ *   • missed_close — задача закрыта: поговорили / не дозвонились / автообзвон.
+ * Попытки, срок следующего звонка, число пропущенных — не хранятся, а каждый
+ * раз считаются по звонкам Телфина (evaluateTask): это и так их источник.
  *
  * Нагрузка: работа идёт в подкачке звонков (раз в две минуты, десятки звонков
  * в день) и при открытии «Моего дня» — фонового опроса не добавляет.
@@ -43,7 +53,6 @@ import {
     parseRetrySteps,
     phoneKey,
     skipReason,
-    nextAttemptAt,
     type MissedState,
     type RawCallLite,
     type RetryStep,
@@ -132,13 +141,151 @@ export async function processCallsForMissed(rows: RawCallLite[], now = new Date(
 
 type Decision = 'task' | 'bump' | 'skip' | 'seen';
 
-async function markSeen(callId: string, patch: Record<string, unknown>) {
-    await supabase.from('missed_call_seen').update(patch).eq('telphin_call_id', callId);
+const EV_SEEN = 'missed_seen';
+const EV_TASK = 'missed_task';
+const EV_CLOSE = 'missed_close';
+/** Задачи старше — в разборе не участвуют: дозвон столько не живёт. */
+const TASK_LOOKBACK_DAYS = 30;
+/** manager_id события, у которого нет менеджера (журнал требует число). */
+const NO_MANAGER = 0;
+
+/** Время одним форматом (…Z): в журнале строки сравниваются как текст. */
+const iso = (v: unknown): string => {
+    const t = Date.parse(String(v ?? ''));
+    return Number.isFinite(t) ? new Date(t).toISOString() : String(v ?? '');
+};
+
+const mskDate = (iso: string | Date) => new Date(new Date(iso).getTime() + 3 * 3600e3).toISOString().slice(0, 10);
+
+async function addEvent(kind: string, managerId: number | null, at: string, orderId: number | null, payload: Record<string, unknown>): Promise<number> {
+    const { data, error } = await supabase
+        .from('sales_rop_now_event')
+        .insert({ manager_id: managerId ?? NO_MANAGER, plan_date: mskDate(at), order_id: orderId, kind, payload, created_by: 'missed-calls' })
+        .select('id')
+        .single();
+    if (error) throw new Error(error.message);
+    return Number((data as any).id);
+}
+
+async function isSeen(callId: string): Promise<boolean> {
+    const { data } = await supabase
+        .from('sales_rop_now_event')
+        .select('id')
+        .eq('kind', EV_SEEN)
+        .eq('payload->>call_id', callId)
+        .limit(1);
+    return (data ?? []).length > 0;
+}
+
+async function markSeen(callId: string, key: string | null, startedAt: string, decision: Exclude<Decision, 'seen'>, reason: string, taskId?: number, managerId?: number | null) {
+    await addEvent(EV_SEEN, managerId ?? null, startedAt, null, {
+        call_id: callId, phone_key: key, started_at: iso(startedAt), decision, reason, ...(taskId ? { task_id: taskId } : {}),
+    });
+}
+
+/** Задача — как её видят «Мой день» и отчёт: событие заведения + закрытие + звонки. */
+type StoredTask = {
+    id: number;
+    managerId: number | null;
+    orderId: number | null;
+    phone: string;
+    phoneKey: string;
+    firstMissedAt: string;
+    evalFrom: string;
+    orderNumber: string | null;
+    orderCreated: boolean;
+    clientKnown: boolean;
+    state: MissedState;
+    closeReason: string | null;
+    closedAt: string | null;
+};
+
+/** Задачи из журнала: последние TASK_LOOKBACK_DAYS дней, с отметками закрытия. */
+async function loadStoredTasks(by: { keys?: string[]; managerId?: number; ids?: number[] } = {}): Promise<StoredTask[]> {
+    const since = new Date(Date.now() - TASK_LOOKBACK_DAYS * 864e5).toISOString();
+    let q = supabase
+        .from('sales_rop_now_event')
+        .select('id, manager_id, order_id, payload, created_at')
+        .eq('kind', EV_TASK)
+        .gte('created_at', since);
+    if (by.managerId) q = q.eq('manager_id', by.managerId);
+    if (by.keys?.length) q = q.in('payload->>phone_key', by.keys);
+    if (by.ids?.length) q = q.in('id', by.ids);
+    const { data: tasks, error } = await q.order('created_at', { ascending: true }).limit(500);
+    if (error) throw new Error(error.message);
+    const list = (tasks ?? []) as any[];
+    if (!list.length) return [];
+
+    const { data: closes } = await supabase
+        .from('sales_rop_now_event')
+        .select('payload, created_at')
+        .eq('kind', EV_CLOSE)
+        .gte('created_at', since)
+        .in('payload->>task_id', list.map((t) => String(t.id)));
+    const closeBy = new Map<number, any>();
+    for (const c of (closes ?? []) as any[]) closeBy.set(Number(c.payload?.task_id), c.payload);
+
+    return list.map((t) => {
+        const p = t.payload ?? {};
+        const c = closeBy.get(Number(t.id));
+        return {
+            id: Number(t.id),
+            managerId: Number(t.manager_id) || null,
+            orderId: t.order_id == null ? null : Number(t.order_id),
+            phone: String(p.phone ?? ''),
+            phoneKey: String(p.phone_key ?? ''),
+            firstMissedAt: String(p.first_missed_at ?? t.created_at),
+            evalFrom: String(p.eval_from ?? p.first_missed_at ?? t.created_at),
+            orderNumber: p.order_number ?? null,
+            orderCreated: Boolean(p.order_created),
+            clientKnown: Boolean(p.client_known),
+            state: (c?.state ?? 'open') as MissedState,
+            closeReason: c?.reason ?? null,
+            closedAt: c?.closed_at ?? null,
+        };
+    });
+}
+
+async function openTaskFor(key: string): Promise<StoredTask | null> {
+    return (await loadStoredTasks({ keys: [key] })).find((t) => t.state === 'open') ?? null;
+}
+
+async function closeTask(t: StoredTask, state: Exclude<MissedState, 'open'>, reason: string, closedAt: string, callId?: string | null) {
+    await addEvent(EV_CLOSE, t.managerId, closedAt, t.orderId, {
+        task_id: t.id, phone_key: t.phoneKey, state, reason, closed_at: iso(closedAt), ...(callId ? { call_id: callId } : {}),
+    });
+}
+
+/** Звонки с номерами — с момента самой ранней задачи. */
+async function callsByKey(keys: string[], since: string): Promise<Map<string, RawCallLite[]>> {
+    const byKey = new Map<string, RawCallLite[]>();
+    if (!keys.length) return byKey;
+    const { data: calls } = await supabase
+        .from('raw_telphin_calls')
+        .select(RAW_COLUMNS)
+        .or(`from_number_normalized.in.(${keys.join(',')}),to_number_normalized.in.(${keys.join(',')})`)
+        .gte('started_at', since)
+        .limit(1000);
+    for (const c of (calls ?? []) as unknown as RawCallLite[]) {
+        const k = phoneKey(clientNumberOf(c));
+        if (!k) continue;
+        byKey.set(k, [...(byKey.get(k) ?? []), c]);
+    }
+    return byKey;
+}
+
+/** Пропущенные от клиента с начала задачи: сколько раз звонил и когда последний. */
+function missedFromClient(calls: RawCallLite[], from: string): { count: number; last: string } {
+    const list = calls
+        .filter((c) => iso(c.started_at) >= from && isMissedIncoming(c))
+        .map((c) => iso(c.started_at))
+        .sort();
+    return { count: Math.max(1, list.length), last: list[list.length - 1] ?? from };
 }
 
 /**
  * Разобрать один пропущенный звонок. Разбирается ровно один раз: подкачка
- * присылает одни и те же звонки много раз, журнал `missed_call_seen` это гасит.
+ * присылает одни и те же звонки много раз, событие missed_seen это гасит.
  */
 export async function registerMissedCall(
     call: RawCallLite,
@@ -151,149 +298,93 @@ export async function registerMissedCall(
     const key = phoneKey(phone);
     const startedAt = String(call.started_at);
 
-    const { error: seenError } = await supabase.from('missed_call_seen').insert({
-        telphin_call_id: callId,
-        phone_key: key,
-        started_at: startedAt,
-        decision: 'skip',
-        reason: 'в работе',
-    });
-    if (seenError) {
-        if ((seenError as any).code === '23505') return 'seen';
-        throw new Error(seenError.message);
+    if (await isSeen(callId)) return 'seen';
+
+    // — Отсев мусора —
+    const notClient = key ? await notClientKeys([key]) : new Set<string>();
+    const skip = skipReason({ phone, ignoreKeys: settings.ignoreKeys, notClientKeys: notClient });
+    if (skip || !key) {
+        await markSeen(callId, key, startedAt, 'skip', skip ?? 'Номер не определился');
+        return 'skip';
     }
 
-    try {
-        // — Отсев мусора —
-        const notClient = key ? await notClientKeys([key]) : new Set<string>();
-        const skip = skipReason({ phone, ignoreKeys: settings.ignoreKeys, notClientKeys: notClient });
-        if (skip || !key) {
-            await markSeen(callId, { decision: 'skip', reason: skip ?? 'Номер не определился' });
-            return 'skip';
-        }
-
-        // — Автообзвон: соседние номера рядом по времени —
-        const neighbours = await autodialNeighbours(key, startedAt, settings);
-        if (neighbours.length) {
-            await markSeen(callId, { decision: 'skip', reason: 'autodial' });
-            // Соседние, по которым задачи уже стоят, — тоже автообзвон: снимаем.
-            await supabase
-                .from('missed_call_tasks')
-                .update({ state: 'skipped', close_reason: 'Автообзвон: соседние номера подряд', closed_at: now.toISOString(), updated_at: now.toISOString() })
-                .in('phone_key', neighbours)
-                .eq('state', 'open')
-                .eq('attempts', 0);
-            await supabase
-                .from('missed_call_seen')
-                .update({ decision: 'skip', reason: 'autodial' })
-                .in('phone_key', neighbours)
-                .gte('started_at', new Date(new Date(startedAt).getTime() - settings.autodialWindowMinutes * 60e3).toISOString());
-            return 'skip';
-        }
-
-        // — По номеру уже идёт дозвон — добавляем попытку, поднимаем срочность —
-        const { data: open } = await supabase
-            .from('missed_call_tasks')
-            .select('id, missed_count, last_missed_at, next_attempt_at')
-            .eq('phone_key', key)
-            .eq('state', 'open')
-            .maybeSingle();
-        if (open) {
-            await bumpTask(open as any, startedAt, now);
-            await markSeen(callId, { decision: 'bump', reason: 'Повторный звонок — добавлен к открытой задаче', task_id: (open as any).id });
-            return 'bump';
-        }
-
-        // — Разговор с этим номером уже был после звонка — задача не нужна —
-        const { data: later } = await supabase
-            .from('raw_telphin_calls')
-            .select(RAW_COLUMNS)
-            .or(`from_number_normalized.eq.${key},to_number_normalized.eq.${key}`)
-            .gte('started_at', startedAt)
-            .limit(50);
-        const state = evaluateTask({
-            firstMissedAt: startedAt,
-            calls: (later ?? []) as unknown as RawCallLite[],
-            graceSeconds: settings.graceSeconds,
-            steps: settings.steps,
-            hours: settings.hours,
-        });
-        if (state.state === 'talked' && !opts.backfill) {
-            await markSeen(callId, { decision: 'skip', reason: 'Поговорили до того, как задача понадобилась' });
-            return 'skip';
-        }
-
-        // — Кому и к какому заказу —
-        const target = await resolveTarget({ phone, call, settings });
-
-        const row = {
-            phone_key: key,
-            phone,
-            first_call_id: callId,
-            first_missed_at: startedAt,
-            last_missed_at: startedAt,
-            missed_count: 1,
-            manager_id: target.managerId,
-            manager_reason: target.reason,
-            order_id: target.orderId,
-            order_number: target.orderNumber,
-            order_created: target.orderCreated,
-            client_known: target.clientKnown,
-            state: state.state === 'talked' ? 'talked' : state.state,
-            close_reason: state.state === 'talked' ? 'Поговорили' : state.state === 'gave_up' ? 'Не дозвонились' : null,
-            closed_at: state.state === 'open' ? null : (state.talkCall?.started_at ?? now.toISOString()),
-            closed_by_call_id: state.talkCall?.telphin_call_id ?? null,
-            attempts: state.attempts,
-            last_attempt_at: state.lastAttemptAt,
-            next_attempt_at: state.nextAttemptAt,
-            first_callback_at: state.firstCallbackAt,
-        };
-
-        const { data: inserted, error } = await supabase.from('missed_call_tasks').insert(row).select('id').single();
-        if (error) {
-            // Две подкачки разом: задачу по номеру уже завела соседняя — добавляемся к ней.
-            if ((error as any).code === '23505') {
-                const { data: raced } = await supabase
-                    .from('missed_call_tasks')
-                    .select('id, missed_count, last_missed_at, next_attempt_at')
-                    .eq('phone_key', key)
-                    .eq('state', 'open')
-                    .maybeSingle();
-                if (raced) {
-                    await bumpTask(raced as any, startedAt, now);
-                    await markSeen(callId, { decision: 'bump', reason: 'Повторный звонок — добавлен к открытой задаче', task_id: (raced as any).id });
-                    return 'bump';
-                }
+    // — Автообзвон: соседние номера рядом по времени —
+    const neighbours = await autodialNeighbours(key, startedAt, settings);
+    if (neighbours.length) {
+        await markSeen(callId, key, startedAt, 'skip', 'autodial');
+        // Соседние, по которым задачи уже стоят и никто ещё не звонил, — тоже автообзвон: снимаем.
+        const open = (await loadStoredTasks({ keys: neighbours })).filter((t) => t.state === 'open');
+        if (open.length) {
+            const calls = await callsByKey(open.map((t) => t.phoneKey), open.map((t) => t.evalFrom).sort()[0]);
+            for (const t of open) {
+                const untouched = !(calls.get(t.phoneKey) ?? []).some((c) => String(c.direction) === 'outgoing' && iso(c.started_at) >= t.evalFrom);
+                if (untouched) await closeTask(t, 'skipped', 'Автообзвон: соседние номера подряд', now.toISOString());
             }
-            throw new Error(error.message);
         }
-        const taskId = Number((inserted as any).id);
-        await markSeen(callId, { decision: 'task', reason: target.reason, task_id: taskId });
+        return 'skip';
+    }
 
-        if (row.state === 'open' && !opts.backfill && target.managerId && isWorkTime(now, settings.hours)) {
-            await notifyManager({ taskId, managerId: target.managerId, phone, startedAt, orderNumber: target.orderNumber, client: target.client, orderCreated: target.orderCreated, now });
+    // — По номеру уже идёт дозвон — звонок добавляется к задаче сам: число
+    //   пропущенных и срочность считаются по звонкам —
+    const open = await openTaskFor(key);
+    if (open) {
+        await markSeen(callId, key, startedAt, 'bump', 'Повторный звонок — добавлен к открытой задаче', open.id, open.managerId);
+        return 'bump';
+    }
+
+    // — Разговор с этим номером уже был после звонка — задача не нужна —
+    const { data: later } = await supabase
+        .from('raw_telphin_calls')
+        .select(RAW_COLUMNS)
+        .or(`from_number_normalized.eq.${key},to_number_normalized.eq.${key}`)
+        .gte('started_at', startedAt)
+        .limit(50);
+    const state = evaluateTask({
+        firstMissedAt: startedAt,
+        calls: (later ?? []) as unknown as RawCallLite[],
+        graceSeconds: settings.graceSeconds,
+        steps: settings.steps,
+        hours: settings.hours,
+    });
+    if (state.state === 'talked' && !opts.backfill) {
+        await markSeen(callId, key, startedAt, 'skip', 'Поговорили до того, как задача понадобилась');
+        return 'skip';
+    }
+
+    // — Кому и к какому заказу —
+    const target = await resolveTarget({ phone, call, settings });
+
+    // Проверка назад ставит задачу «на сейчас»: попытки и срок — от момента разбора.
+    const evalFrom = opts.backfill ? now.toISOString() : startedAt;
+    const taskId = await addEvent(EV_TASK, target.managerId, startedAt, target.orderId, {
+        phone,
+        phone_key: key,
+        call_id: callId,
+        first_missed_at: iso(startedAt),
+        eval_from: iso(evalFrom),
+        reason: target.reason,
+        order_number: target.orderNumber,
+        order_created: target.orderCreated,
+        client_known: target.clientKnown,
+        client: target.client,
+    });
+    await markSeen(callId, key, startedAt, 'task', target.reason, taskId, target.managerId);
+
+    if (state.state !== 'open') {
+        const stored = (await loadStoredTasks({ ids: [taskId] }))[0];
+        if (stored) {
+            await closeTask(
+                stored,
+                state.state === 'talked' ? 'talked' : 'gave_up',
+                state.state === 'talked' ? 'Поговорили' : 'Не дозвонились',
+                state.talkCall?.started_at ?? now.toISOString(),
+                state.talkCall?.telphin_call_id ?? null,
+            );
         }
-        return 'task';
-    } catch (e) {
-        // Сбой не должен навсегда занять звонок: снимаем отметку — следующая
-        // подкачка разберёт его снова.
-        await supabase.from('missed_call_seen').delete().eq('telphin_call_id', callId);
-        throw e;
+    } else if (!opts.backfill && target.managerId && isWorkTime(now, settings.hours)) {
+        await notifyManager({ managerId: target.managerId, phone, startedAt, orderNumber: target.orderNumber, client: target.client, orderCreated: target.orderCreated });
     }
-}
-
-/** Повторный пропущенный: ещё одна попытка клиента, задача снова «сейчас». */
-async function bumpTask(open: { id: number; missed_count: number; last_missed_at: string; next_attempt_at: string | null }, startedAt: string, now: Date) {
-    const patch: Record<string, unknown> = {
-        missed_count: Number(open.missed_count ?? 1) + 1,
-        last_missed_at: String(open.last_missed_at) > startedAt ? open.last_missed_at : startedAt,
-        updated_at: now.toISOString(),
-    };
-    // Человек перезвонил сам — ждать следующего шага дозвона нельзя.
-    if (open.next_attempt_at && new Date(open.next_attempt_at).getTime() > now.getTime()) {
-        patch.next_attempt_at = now.toISOString();
-    }
-    await supabase.from('missed_call_tasks').update(patch).eq('id', open.id);
+    return 'task';
 }
 
 /** Номера, которые ИИ-РОП по разбору прошлого разговора отнёс к поставщикам и перевозчикам. */
@@ -319,15 +410,16 @@ async function autodialNeighbours(key: string, startedAt: string, settings: Miss
     const at = new Date(startedAt).getTime();
     const win = settings.autodialWindowMinutes * 60e3;
     const { data } = await supabase
-        .from('missed_call_seen')
-        .select('phone_key')
-        .like('phone_key', `${prefix}%`)
-        .neq('phone_key', key)
-        .gte('started_at', new Date(at - win).toISOString())
-        .lte('started_at', new Date(at + win).toISOString())
+        .from('sales_rop_now_event')
+        .select('payload')
+        .eq('kind', EV_SEEN)
+        .like('payload->>phone_key', `${prefix}%`)
+        .neq('payload->>phone_key', key)
+        .gte('payload->>started_at', new Date(at - win).toISOString())
+        .lte('payload->>started_at', new Date(at + win).toISOString())
         .limit(50);
     return Array.from(new Set(((data ?? []) as any[])
-        .map((r) => String(r.phone_key ?? ''))
+        .map((r) => String(r.payload?.phone_key ?? ''))
         .filter((k) => isNeighbour(key, k, settings.autodialPrefix))));
 }
 
@@ -416,14 +508,12 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
 }
 
 async function notifyManager(p: {
-    taskId: number;
     managerId: number;
     phone: string;
     startedAt: string;
     orderNumber: string | null;
     client: string | null;
     orderCreated: boolean;
-    now: Date;
 }) {
     const order = p.orderNumber
         ? p.orderCreated
@@ -437,16 +527,66 @@ async function notifyManager(p: {
     ].filter(Boolean).join('\n');
     try {
         await sendNotification('sales.missed_call_dm', text, { managerId: p.managerId, fallbackToGroup: true });
-        await supabase.from('missed_call_tasks').update({ notified_at: p.now.toISOString() }).eq('id', p.taskId);
     } catch (e: any) {
         console.warn('[missed-calls] уведомление не ушло:', e?.message);
     }
 }
 
+/** Состояние задач по звонкам: попытки, срок, закрытие. Закрытые пишутся событием. */
+async function evaluateStored(list: StoredTask[], s: MissedSettings, now: Date, write: boolean): Promise<{ tasks: MissedTask[]; closed: number }> {
+    if (!list.length) return { tasks: [], closed: 0 };
+    const calls = await callsByKey(Array.from(new Set(list.map((t) => t.phoneKey))), list.map((t) => t.firstMissedAt).sort()[0]);
+    let closed = 0;
+    const tasks: MissedTask[] = [];
+    for (const t of list) {
+        const own = calls.get(t.phoneKey) ?? [];
+        const missed = missedFromClient(own, t.firstMissedAt);
+        let state = t.state;
+        let closeReason = t.closeReason;
+        let closedAt = t.closedAt;
+        const ev = evaluateTask({
+            firstMissedAt: t.evalFrom,
+            lastMissedAt: missed.last,
+            calls: own,
+            graceSeconds: s.graceSeconds,
+            steps: s.steps,
+            hours: s.hours,
+        });
+        if (state === 'open' && ev.state !== 'open') {
+            state = ev.state;
+            closedAt = iso(ev.talkCall?.started_at ?? now.toISOString());
+            closeReason = ev.state === 'talked' ? 'Поговорили' : `Не дозвонились: ${ev.attempts} ${plural(ev.attempts, 'попытка', 'попытки', 'попыток')}`;
+            if (write) {
+                await closeTask(t, ev.state === 'talked' ? 'talked' : 'gave_up', closeReason, closedAt, ev.talkCall?.telphin_call_id ?? null);
+                closed += 1;
+            }
+        }
+        tasks.push({
+            id: t.id,
+            phone: t.phone,
+            firstMissedAt: t.firstMissedAt,
+            lastMissedAt: missed.last,
+            missedCount: missed.count,
+            managerId: t.managerId,
+            orderId: t.orderId,
+            orderNumber: t.orderNumber,
+            orderCreated: t.orderCreated,
+            clientKnown: t.clientKnown,
+            state,
+            closeReason,
+            closedAt,
+            attempts: ev.attempts,
+            lastAttemptAt: ev.lastAttemptAt,
+            nextAttemptAt: state === 'open' ? ev.nextAttemptAt : null,
+            firstCallbackAt: ev.firstCallbackAt,
+        });
+    }
+    return { tasks, closed };
+}
+
 /**
  * Пересчитать открытые задачи по звонкам с их номерами: разговор закрывает,
- * исходящие без ответа — попытки, кончились попытки — «не дозвонились».
- * Возвращает, сколько задач закрылось.
+ * кончились попытки — «не дозвонились». Возвращает, сколько задач закрылось.
  */
 export async function refreshOpenTasks(
     by: { keys?: string[]; managerId?: number },
@@ -454,62 +594,8 @@ export async function refreshOpenTasks(
     now = new Date(),
 ): Promise<number> {
     const s = settings ?? (await loadMissedSettings());
-    let q = supabase
-        .from('missed_call_tasks')
-        .select('id, phone_key, first_missed_at, attempts, last_attempt_at, next_attempt_at, first_callback_at, last_missed_at')
-        .eq('state', 'open');
-    if (by.keys) q = q.in('phone_key', by.keys);
-    if (by.managerId) q = q.eq('manager_id', by.managerId);
-    const { data: tasks } = await q.limit(200);
-    const list = (tasks ?? []) as any[];
-    if (!list.length) return 0;
-
-    const keys = Array.from(new Set(list.map((t) => String(t.phone_key))));
-    const since = list.map((t) => String(t.first_missed_at)).sort()[0];
-    const { data: calls } = await supabase
-        .from('raw_telphin_calls')
-        .select(RAW_COLUMNS)
-        .or(`from_number_normalized.in.(${keys.join(',')}),to_number_normalized.in.(${keys.join(',')})`)
-        .gte('started_at', since)
-        .limit(1000);
-    const byKey = new Map<string, RawCallLite[]>();
-    for (const c of (calls ?? []) as unknown as RawCallLite[]) {
-        const k = phoneKey(clientNumberOf(c));
-        if (!k) continue;
-        byKey.set(k, [...(byKey.get(k) ?? []), c]);
-    }
-
-    let closed = 0;
-    for (const t of list) {
-        const ev = evaluateTask({
-            firstMissedAt: String(t.first_missed_at),
-            lastMissedAt: t.last_missed_at ? String(t.last_missed_at) : null,
-            calls: byKey.get(String(t.phone_key)) ?? [],
-            graceSeconds: s.graceSeconds,
-            steps: s.steps,
-            hours: s.hours,
-        });
-        const next = ev.state === 'open' ? ev.nextAttemptAt : null;
-        const patch: Record<string, unknown> = {
-            attempts: ev.attempts,
-            last_attempt_at: ev.lastAttemptAt,
-            first_callback_at: ev.firstCallbackAt ?? t.first_callback_at ?? null,
-            next_attempt_at: next,
-        };
-        if (ev.state !== 'open') {
-            patch.state = ev.state;
-            patch.closed_at = ev.talkCall?.started_at ?? now.toISOString();
-            patch.closed_by_call_id = ev.talkCall?.telphin_call_id ?? null;
-            patch.close_reason = ev.state === 'talked' ? 'Поговорили' : `Не дозвонились: ${ev.attempts} ${plural(ev.attempts, 'попытка', 'попытки', 'попыток')}`;
-            closed += 1;
-        }
-        const changed = Object.entries(patch).some(([k, v]) => String(t[k] ?? '') !== String(v ?? ''))
-            || ev.state !== 'open';
-        if (!changed) continue;
-        patch.updated_at = now.toISOString();
-        await supabase.from('missed_call_tasks').update(patch).eq('id', t.id).eq('state', 'open');
-    }
-    return closed;
+    const open = (await loadStoredTasks(by)).filter((t) => t.state === 'open');
+    return (await evaluateStored(open, s, now, true)).closed;
 }
 
 export type MissedTask = {
@@ -529,30 +615,8 @@ export type MissedTask = {
     attempts: number;
     lastAttemptAt: string | null;
     nextAttemptAt: string | null;
+    firstCallbackAt?: string | null;
 };
-
-function toTask(r: any): MissedTask {
-    return {
-        id: Number(r.id),
-        phone: String(r.phone ?? ''),
-        firstMissedAt: String(r.first_missed_at),
-        lastMissedAt: String(r.last_missed_at ?? r.first_missed_at),
-        missedCount: Number(r.missed_count ?? 1),
-        managerId: r.manager_id === null ? null : Number(r.manager_id),
-        orderId: r.order_id === null ? null : Number(r.order_id),
-        orderNumber: r.order_number ?? null,
-        orderCreated: Boolean(r.order_created),
-        clientKnown: Boolean(r.client_known),
-        state: String(r.state) as MissedState,
-        closeReason: r.close_reason ?? null,
-        closedAt: r.closed_at ?? null,
-        attempts: Number(r.attempts ?? 0),
-        lastAttemptAt: r.last_attempt_at ?? null,
-        nextAttemptAt: r.next_attempt_at ?? null,
-    };
-}
-
-const TASK_COLUMNS = 'id, phone, first_missed_at, last_missed_at, missed_count, manager_id, order_id, order_number, order_created, client_known, state, close_reason, closed_at, attempts, last_attempt_at, next_attempt_at';
 
 /**
  * Задачи менеджера для «Моего дня»: все открытые (переходят изо дня в день,
@@ -568,19 +632,10 @@ export async function loadMissedForManager(params: {
 }): Promise<MissedTask[]> {
     const settings = await loadMissedSettings();
     if (!settings.enabled) return [];
-    if (params.refresh) await refreshOpenTasks({ managerId: params.managerId }, settings, params.now ?? new Date()).catch(() => 0);
-    const [{ data: open }, { data: closed }] = await Promise.all([
-        supabase.from('missed_call_tasks').select(TASK_COLUMNS).eq('manager_id', params.managerId).eq('state', 'open').limit(100),
-        supabase
-            .from('missed_call_tasks')
-            .select(TASK_COLUMNS)
-            .eq('manager_id', params.managerId)
-            .in('state', ['talked', 'gave_up'])
-            .gte('closed_at', params.dayFrom)
-            .lte('closed_at', params.dayTo)
-            .limit(100),
-    ]);
-    return [...((open ?? []) as any[]), ...((closed ?? []) as any[])].map(toTask);
+    const stored = await loadStoredTasks({ managerId: params.managerId });
+    const relevant = stored.filter((t) => t.state === 'open' || (t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
+    const { tasks } = await evaluateStored(relevant, settings, params.now ?? new Date(), params.refresh);
+    return tasks.filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));
 }
 
 export type MissedDayStats = {
@@ -598,25 +653,29 @@ export type MissedDayStats = {
 export async function missedDayStats(date: string): Promise<MissedDayStats> {
     const from = new Date(`${date}T00:00:00+03:00`).toISOString();
     const to = new Date(`${date}T23:59:59.999+03:00`).toISOString();
-    const [{ data: seen }, { data: created }, { data: closedToday }, { count: inDial }] = await Promise.all([
-        supabase.from('missed_call_seen').select('phone_key, decision, reason').gte('started_at', from).lte('started_at', to).limit(5000),
-        supabase.from('missed_call_tasks').select('id, state, first_missed_at, first_callback_at').gte('first_missed_at', from).lte('first_missed_at', to).limit(2000),
-        supabase.from('missed_call_tasks').select('id, state').in('state', ['talked', 'gave_up']).gte('closed_at', from).lte('closed_at', to).limit(2000),
-        supabase.from('missed_call_tasks').select('id', { count: 'exact', head: true }).eq('state', 'open'),
-    ]);
-    const seenRows = (seen ?? []) as any[];
-    const tasks = (created ?? []) as any[];
-    const closed = (closedToday ?? []) as any[];
-    const waits = tasks
-        .filter((t) => t.first_callback_at)
-        .map((t) => (new Date(t.first_callback_at).getTime() - new Date(t.first_missed_at).getTime()) / 60e3)
+    const settings = await loadMissedSettings();
+    const { data: seen } = await supabase
+        .from('sales_rop_now_event')
+        .select('payload')
+        .eq('kind', EV_SEEN)
+        .gte('payload->>started_at', from)
+        .lte('payload->>started_at', to)
+        .limit(5000);
+    const seenRows = ((seen ?? []) as any[]).map((r) => r.payload ?? {});
+    const stored = await loadStoredTasks();
+    const { tasks } = await evaluateStored(stored.filter((t) => t.state === 'open' || (t.closedAt && t.closedAt >= from && t.closedAt <= to) || (t.firstMissedAt >= from && t.firstMissedAt <= to)), settings, new Date(), false);
+    const createdToday = tasks.filter((t) => t.firstMissedAt >= from && t.firstMissedAt <= to);
+    const closedToday = tasks.filter((t) => t.closedAt && t.closedAt >= from && t.closedAt <= to);
+    const waits = createdToday
+        .filter((t) => t.firstCallbackAt)
+        .map((t) => (new Date(String(t.firstCallbackAt)).getTime() - new Date(t.firstMissedAt).getTime()) / 60e3)
         .filter((m) => Number.isFinite(m) && m >= 0);
     return {
         calls: seenRows.length,
         numbers: new Set(seenRows.filter((r) => r.decision !== 'skip').map((r) => r.phone_key)).size,
-        talked: closed.filter((t) => t.state === 'talked').length,
-        inDial: Number(inDial ?? 0),
-        gaveUp: closed.filter((t) => t.state === 'gave_up').length,
+        talked: closedToday.filter((t) => t.state === 'talked').length,
+        inDial: tasks.filter((t) => t.state === 'open').length,
+        gaveUp: closedToday.filter((t) => t.state === 'gave_up').length,
         autodialNumbers: new Set(seenRows.filter((r) => r.reason === 'autodial').map((r) => r.phone_key)).size,
         skipped: new Set(seenRows.filter((r) => r.decision === 'skip' && r.reason !== 'autodial').map((r) => r.phone_key)).size,
         avgFirstCallbackMinutes: waits.length ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : null,
@@ -640,7 +699,7 @@ export function formatMissedStats(s: MissedDayStats): string {
 /**
  * Разовая проверка назад: пропущенные за период, после которых с номером «не
  * было ничего» (ни разговора, ни исходящего), — в задачи сейчас, чтобы их
- * обзвонили. Уже разобранные звонки пропускаются (журнал `missed_call_seen`).
+ * обзвонили. Уже разобранные звонки пропускаются (событие missed_seen).
  */
 export async function backfillMissed(params: { from: string; to: string; dryRun: boolean; now?: Date }): Promise<Array<{ phone: string; at: string; result: string }>> {
     const now = params.now ?? new Date();
@@ -687,15 +746,6 @@ export async function backfillMissed(params: { from: string; to: string; dryRun:
         const res = await registerMissedCall(call, settings, { now, backfill: true });
         out.push({ phone, at: String(call.started_at), result: res === 'task' ? 'задача заведена' : res === 'bump' ? 'добавлено к открытой' : res === 'seen' ? 'уже разобран' : 'пропуск' });
     }
-    // Попытки и срок — от «сейчас»: задача встаёт в план немедленно.
-    if (!params.dryRun) {
-        await supabase
-            .from('missed_call_tasks')
-            .update({ next_attempt_at: nextAttemptAt({ attempts: 0, lastAttemptAt: null, firstMissedAt: now.toISOString(), graceSeconds: 0, steps: settings.steps, hours: settings.hours })?.toISOString() ?? now.toISOString() })
-            .eq('state', 'open')
-            .eq('attempts', 0)
-            .gte('first_missed_at', params.from)
-            .lte('first_missed_at', params.to);
-    }
+    // Попытки и срок — от «сейчас»: задача встаёт в план немедленно (eval_from в событии задачи).
     return out;
 }

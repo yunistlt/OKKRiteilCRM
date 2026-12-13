@@ -4,11 +4,12 @@
  * сделок и на какую сумму. Деньги — главное: блок вводится ради выручки.
  *
  * Звонки — тот же срез дня, что у остальных строк отчёта (sales_rop_call_day).
- * Сделки — переданные заявки (client_dev_handoffs): переданы сегодня, приняты
+ * Сделки — переданные заявки (история заказа, поле dev_handoff): переданы сегодня, приняты
  * менеджером ОП за месяц и сумма этих заказов.
  */
 import { supabase } from '@/utils/supabase';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
+import { handoffOrderIdsBetween, loadHandoffs } from '@/lib/own-crm/dev-handoff';
 import type { ClientDevReportRow } from '@/lib/sales-rop/format';
 
 export type { ClientDevReportRow };
@@ -22,13 +23,13 @@ export async function loadClientDevReport(
     if (ids.length === 0) return [];
     const monthStart = `${today.slice(0, 7)}-01`;
 
-    const { data, error } = await supabase
-        .from('client_dev_handoffs')
-        .select('order_id, woken_by, state, created_at, decided_at, arbitrated_at, arbiter_verdict')
-        .in('woken_by', ids)
-        .gte('created_at', `${monthStart}T00:00:00+03:00`);
-    if (error) throw new Error(`переданные заявки: ${error.message}`);
-    const rows = (data ?? []) as any[];
+    // Передачи месяца — из истории заказов (поле dev_handoff), отдельной таблицы нет.
+    const from = new Date(`${monthStart}T00:00:00+03:00`).toISOString();
+    const to = new Date(Date.now() + 864e5).toISOString();
+    const handoffs = await loadHandoffs(await handoffOrderIdsBetween(from, to));
+    const rows = Array.from(handoffs.values())
+        .filter((h) => ids.includes(h.wokenBy) && h.createdAt >= from)
+        .map((h) => ({ order_id: h.orderId, woken_by: h.wokenBy, state: h.state, created_at: h.createdAt }));
 
     const accepted = rows.filter((h) => h.state === 'accepted');
     const orderIds = Array.from(new Set(accepted.map((h) => Number(h.order_id)).filter(Boolean)));

@@ -68,6 +68,6 @@ export async function POST(request: Request, { params }: { params: { id: string 
     if (actor.role !== 'admin' && actor.role !== 'rop') {
         return NextResponse.json({ error: 'Спор закрывает владелец или РОП' }, { status: 403 });
     }
-    const settled = await settleDispute({ orderId, verdict: body.verdict, reason: body.reason, by: actor.name || 'РОП' });
+    const settled = await settleDispute({ orderId, verdict: body.verdict, reason: body.reason, by: actor.name || 'РОП', actorId: actor.managerId });
     return NextResponse.json({ ok: true, handoff: settled });
 }

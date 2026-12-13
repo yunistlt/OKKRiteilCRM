@@ -33,6 +33,7 @@ const STANDARD_LABELS: Record<string, string> = {
     order_file: 'Файл заказа',
     order_file_for_production: 'Файл для производства',
     production_comment: 'Комментарий для производства',
+    dev_handoff: 'Развитие клиента',
 };
 
 export type OrderEvent = {

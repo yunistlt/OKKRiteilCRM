@@ -6,13 +6,12 @@
  * и заполнен ли ею заказ. Основание — потребность, состав заказа, причина
  * отклонения, возражение и расшифровки разговоров с этим номером за неделю до
  * передачи. Нет OpenAI — заявка остаётся «на разборе», решит владелец/РОП
- * руками (decideHandoff c ролью admin/rop невозможен после отклонения, поэтому
- * есть settleDispute).
+ * руками (settleDispute). Итог пишется шагом истории заказа (dev-handoff.ts).
  */
 import { supabase } from '@/utils/supabase';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
-import { handoffForOrder, type Handoff } from './dev-handoff';
+import { handoffForOrder, settleDispute, type Handoff } from './dev-handoff';
 
 const SYSTEM = [
     'Ты — арбитр отдела продаж завода металлической мебели и оборудования.',
@@ -99,24 +98,4 @@ export async function arbitrateHandoff(orderId: number): Promise<Handoff | null>
     return settleDispute({ orderId, verdict, reason: reason || 'без пояснения', by: 'ИИ-РОП' });
 }
 
-/** Итог разбора: арбитр или владелец/РОП руками. */
-export async function settleDispute(params: {
-    orderId: number;
-    verdict: 'accepted' | 'rejected';
-    reason: string;
-    by: string;
-}): Promise<Handoff | null> {
-    const h = await handoffForOrder(params.orderId);
-    if (!h || h.state !== 'disputed') return h;
-    await supabase
-        .from('client_dev_handoffs')
-        .update({
-            state: params.verdict,
-            arbiter_verdict: params.verdict,
-            arbiter_reason: `${params.by}: ${params.reason}`,
-            arbitrated_at: new Date().toISOString(),
-        })
-        .eq('id', h.id)
-        .eq('state', 'disputed');
-    return handoffForOrder(params.orderId);
-}
+export { settleDispute };
