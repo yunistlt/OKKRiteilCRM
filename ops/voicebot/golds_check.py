@@ -4,7 +4,8 @@
 Запускать после любой правки текстов (bot.py или настройки ИИ-РОП):
     venv/bin/python golds_check.py            # проверить
     venv/bin/python golds_check.py --save     # перезаписать эталон (только по слову владельца)
-Эталон: golds/gold-<сценарий>.json (текст) и golds/gold-<сценарий>.wav (запись).
+Эталон в репозитории: golds/GOLD_VOICEBOT_IRINA.md и golds/voicebot/gold-<сценарий>.json/.wav.
+На сервере бота копия лежит в /root/voicebot/golds/.
 """
 import glob, json, os, shutil, subprocess, sys, time
 from pathlib import Path
