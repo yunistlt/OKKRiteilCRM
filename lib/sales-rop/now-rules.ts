@@ -61,15 +61,16 @@ export const DEFAULT_STATUS_BLOCKS: Record<string, NowBlock> = {
 };
 
 /**
- * Справочник блоков для рабочих статусов с доски: нерабочий статус — вне
- * «Моего дня», даже если он есть в таблице блоков; рабочий без строки в
- * таблице — в «Заявки в работе», чтобы новый статус с галочкой не пропал.
+ * Справочник блоков «Моего дня»: статус попадает в день, только если он
+ * рабочий на доске статусов И разложен по блоку в таблице. Снял галочку
+ * «Рабочий» — заказ ушёл из дня. Рабочий без блока (тендеры — решение
+ * владельца 13.12.2026) в день не идёт.
  */
 export function blocksForWorking(working: Iterable<string>, map: Record<string, NowBlock>): Record<string, NowBlock> {
     const out: Record<string, NowBlock> = {};
     for (const code of Array.from(working)) {
         const b = map[code];
-        out[code] = b && b !== 'off' ? b : 'work';
+        if (b && b !== 'off') out[code] = b;
     }
     return out;
 }
