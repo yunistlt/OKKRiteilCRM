@@ -151,7 +151,7 @@ function NowScreen() {
             {!day.planRead ? (
                 <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} />
             ) : day.current ? (
-                <WorkArea card={day.current} date={day.date} busy={busy} act={act} onRefresh={load} />
+                <WorkArea card={day.current} date={day.date} busy={busy} act={act} onRefresh={load} preview={day.preview} />
             ) : (
                 <Waiting day={day} />
             )}
@@ -401,7 +401,12 @@ function FoldedHints({ card, duplicates, onOpen }: { card: NowCard; duplicates: 
  * только когда ОКК увидел действия: разговор, итог, следующий шаг или недозвон
  * (решения владельца 10.12.2026). До этого — только «Перезвонить позже».
  */
-function WorkArea({ card, date, busy, act, onRefresh }: { card: NowCard; date: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; onRefresh: () => void }) {
+function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard; date: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; onRefresh: () => void; preview: boolean }) {
+    // «Письмо без ответа»: сначала письмо клиента и готовый ответ, заказ — по кнопке
+    // (владелец 13.12.2026).
+    const [showOrder, setShowOrder] = useState(false);
+    useEffect(() => { setShowOrder(false); }, [card.key]);
+    const mailView = card.byMail && !card.ready && !showOrder;
     const [height, setHeight] = useState<number>(600);
     // Почему не вышло — подсказкой у самой кнопки.
     const [nextError, setNextError] = useState<string | null>(null);
@@ -468,6 +473,16 @@ function WorkArea({ card, date, busy, act, onRefresh }: { card: NowCard; date: s
                     )}
                 </div>
             </div>
+            {card.byMail && !card.ready && (
+                <div className="mb-2 flex justify-end">
+                    <button type="button" onClick={() => setShowOrder((v) => !v)} className="border border-blue-700 bg-white px-4 py-1.5 text-sm font-bold text-blue-800 hover:bg-blue-50">
+                        {showOrder ? 'К письму клиента' : 'Открыть заказ'}
+                    </button>
+                </div>
+            )}
+            {mailView ? (
+                <MailReplyPanel key={card.key} orderNumber={card.orderNumber} preview={preview} onSent={onRefresh} />
+            ) : (
             <div ref={frameRef} data-now-order-frame className="relative overflow-auto" style={{ height }}>
                 {/* Развитие — разговор с клиентом, а не работа по заказу: открываем
                     карточку клиента. Задача привязана к его последнему заказу, а это
@@ -485,6 +500,125 @@ function WorkArea({ card, date, busy, act, onRefresh }: { card: NowCard; date: s
                 />
                 )}
             </div>
+            )}
+        </div>
+    );
+}
+
+type MailReplyData = {
+    letter: { from: string; fromName: string | null; subject: string; receivedAt: string; text: string };
+    to: string;
+    subjectText: string;
+    needsAnswer: boolean;
+    why: string | null;
+    body: string;
+    contactDate: string | null;
+};
+
+/**
+ * Письмо клиента, пояснение ИИ-РОПа и готовый ответ. ОКК письмо не отправляет:
+ * менеджер читает, при желании правит и жмёт «Отправить» (закон помощника —
+ * письмо наружу не отменить). Если клиент о чём-то спрашивает, черновика нет:
+ * отвечать по существу надо в заказе.
+ */
+function MailReplyPanel({ orderNumber, preview, onSent }: { orderNumber: string; preview: boolean; onSent: () => void }) {
+    const [data, setData] = useState<MailReplyData | null | undefined>(undefined);
+    const [body, setBody] = useState('');
+    const [sending, setSending] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [sent, setSent] = useState<string | null>(null);
+    const [foreign, setForeign] = useState<string | null>(null);
+    // Одно нажатие — одно письмо: повтор с тем же ключом сервер не отправит.
+    const clientKey = useRef(`now-mail-${orderNumber}-${Date.now()}`);
+
+    useEffect(() => {
+        let alive = true;
+        fetch(`/api/sales-rop/now/mail-reply?order=${encodeURIComponent(orderNumber)}`, { cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : { reply: null }))
+            .then((d) => { if (!alive) return; setData(d?.reply ?? null); setBody(d?.reply?.body ?? ''); })
+            .catch(() => { if (alive) setData(null); });
+        return () => { alive = false; };
+    }, [orderNumber]);
+
+    const send = async () => {
+        if (!data || !body.trim()) return;
+        setSending(true);
+        setError(null);
+        try {
+            const html = body
+                .split('\n')
+                .map((line) => (line.trim() ? `<p>${line.replace(/</g, '&lt;')}</p>` : '<p>&nbsp;</p>'))
+                .join('');
+            const res = await fetch('/api/orders/send-email', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    orderNumber,
+                    to: data.to,
+                    subjectText: data.subjectText,
+                    html,
+                    force: true,
+                    clientKey: clientKey.current,
+                    allowForeignRecipient: Boolean(foreign),
+                }),
+            });
+            const out = await res.json().catch(() => null);
+            if (res.status === 409 && out?.error === 'foreign_recipient') {
+                setForeign(out.message || 'Адрес не числится за клиентом этого заказа.');
+                return;
+            }
+            if (!res.ok || !out?.ok) throw new Error(out?.message || out?.error || `Письмо не ушло (ошибка ${res.status})`);
+            setSent(out.message || 'Письмо отправлено.');
+            onSent();
+        } catch (e: any) {
+            setError(e?.message || 'Письмо не ушло');
+        } finally {
+            setSending(false);
+        }
+    };
+
+    if (data === undefined) return <p className="p-4 text-sm text-gray-700">ИИ-РОП читает письмо клиента…</p>;
+    if (data === null) {
+        return <p className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm text-gray-900">Письмо клиента не нашлось — откройте заказ и ответьте из вкладки «Переписка».</p>;
+    }
+    const received = new Date(data.letter.receivedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+    return (
+        <div className="grid gap-3 lg:grid-cols-2">
+            <section className="border border-gray-300 bg-white p-4">
+                <p className="text-xs text-gray-700">Письмо клиента · {received}</p>
+                <p className="font-bold text-gray-900">{data.letter.fromName || data.letter.from} <span className="font-normal text-gray-700">&lt;{data.letter.from}&gt;</span></p>
+                <p className="mb-2 text-sm text-gray-800">Тема: {data.letter.subject}</p>
+                <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap font-sans text-sm text-gray-900">{data.letter.text || '(текст пустой)'}</pre>
+            </section>
+            <section className="border border-gray-300 bg-white p-4">
+                {data.why && (
+                    <p className={`mb-3 border-l-4 px-3 py-1.5 text-sm ${data.needsAnswer ? 'border-amber-500 bg-amber-50' : 'border-blue-700 bg-blue-50'} text-gray-900`}>
+                        <span className="font-bold">ИИ-РОП: </span>{data.why}
+                    </p>
+                )}
+                {data.needsAnswer ? (
+                    <p className="text-sm text-gray-900">
+                        Клиенту нужен ответ по существу — готовый текст тут не подойдёт. Нажмите «Открыть заказ» и ответьте во вкладке «Переписка».
+                    </p>
+                ) : sent ? (
+                    <p className="border-l-4 border-green-700 bg-green-50 px-3 py-2 text-sm font-semibold text-green-900">{sent}</p>
+                ) : (
+                    <>
+                        <p className="text-sm text-gray-800">Кому: {data.to}</p>
+                        <p className="mb-2 text-sm text-gray-800">Тема: {data.subjectText}</p>
+                        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={14} className="w-full border border-gray-300 p-2 text-sm text-gray-900" />
+                        {foreign && <p className="mt-1 text-sm font-semibold text-amber-800">{foreign} Нажмите «Отправить» ещё раз, если адрес верный.</p>}
+                        {error && <FormError>{error}</FormError>}
+                        <div className="mt-2 flex items-center justify-end gap-3">
+                            {preview && <span className="text-xs text-gray-700">Режим просмотра — отправляет сам менеджер</span>}
+                            <button type="button" disabled={sending || preview || !body.trim()} onClick={() => { void send(); }} className="bg-blue-700 px-6 py-2 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
+                                {sending ? 'Отправляем…' : 'Отправить'}
+                            </button>
+                        </div>
+                    </>
+                )}
+            </section>
         </div>
     );
 }

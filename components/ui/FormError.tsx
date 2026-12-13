@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { humanError } from '@/lib/ui/human-error';
 
 /**
  * Ошибка формы — одна на весь сервис: окно посередине экрана, крупно и красным.
@@ -53,7 +54,19 @@ export function FormError({ children, hideKey }: {
         >
             <div role="alertdialog" aria-modal="true" className="w-full max-w-xl border-4 border-red-600 bg-white p-6 shadow-2xl">
                 <div className="mb-3 text-2xl font-bold text-red-700">⚠ Ошибка</div>
-                <div className="whitespace-pre-line text-lg font-semibold leading-snug text-red-700">{children}</div>
+                {typeof children === 'string' ? (() => {
+                    // Технический текст («Failed to fetch») переводим на человеческий
+                    // (владелец 13.12.2026); исходный — мелко, для разбора.
+                    const h = humanError(children);
+                    return (
+                        <>
+                            <div className="whitespace-pre-line text-lg font-semibold leading-snug text-red-700">{h.text}</div>
+                            {h.detail && <div className="mt-2 text-xs text-gray-600">Для разбора: {h.detail}</div>}
+                        </>
+                    );
+                })() : (
+                    <div className="whitespace-pre-line text-lg font-semibold leading-snug text-red-700">{children}</div>
+                )}
                 <div className="mt-5 flex justify-end">
                     <button
                         autoFocus
