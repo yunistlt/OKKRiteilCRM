@@ -16,7 +16,7 @@
 | Звук → бот | AudioSocket, `127.0.0.1:9092`, 8 кГц | — |
 | Конец фразы | Silero VAD, пауза 0,8 с | — |
 | Слух | GigaAM `v3_e2e_rnnt` | 8 с речи за 0,9 с |
-| Голос | Silero TTS `v4_ru`, голос `kseniya` | 8 с речи за 0,2 с |
+| Голос | Яндекс SpeechKit v3, модель `livetts`, голос `irina` (ключ — `yandex.env`). Фразы сценария синтезируются один раз и лежат в `tts-cache/` | платно, но однократно на фразу |
 | Итог | `calls/<время>-<id>.json` + `.wav` | — |
 
 Разговор идёт по сценарию из трёх вопросов (`SCRIPT` в `bot.py`), без ИИ: из РФ
@@ -31,11 +31,14 @@ journalctl -u okk-voicebot -f      # журнал бота
 asterisk -rx "pjsip show endpoint telphin"
 ```
 
-`sip.env` (права 600, в репозиторий не кладём):
+Голоса Silero владелец забраковал («кринжово»), Ирину из Playground одобрил 13.12.2026.
+
+`sip.env` и `yandex.env` (права 600, в репозиторий не кладём):
 
 ```
 SIP_LOGIN=12037*1xx
 SIP_PASSWORD=...
+YANDEX_API_KEY=...   # отдельным файлом yandex.env
 ```
 
 Проверка без телефона: `BOT_PORT=9093 python bot.py` и `BOT_PORT=9093 python fake_call.py`.
