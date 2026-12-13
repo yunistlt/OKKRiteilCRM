@@ -29,7 +29,6 @@ direct_media=no
 rtp_symmetric=yes
 force_rport=yes
 rewrite_contact=yes
-acl=telphin-acl
 
 [telphin-identify]
 type=identify

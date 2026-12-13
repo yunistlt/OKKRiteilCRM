@@ -1,7 +1,14 @@
 #!/bin/bash
-# Пробный звонок бота: ./call.sh 79991234567
+# Пробный звонок бота: ./call.sh +79991234567 или ./call.sh +421944000000
+# Россия набирается как 7XXXXXXXXXX, заграница через Телфин — 810 + код страны.
 set -e
-NUM="$1"; [ -n "$NUM" ] || { echo "номер?"; exit 1; }
+RAW="$1"; [ -n "$RAW" ] || { echo "номер?"; exit 1; }
+D=$(echo "$RAW" | tr -cd 0-9)
+case "$D" in
+  7??????????|8??????????) NUM="7${D: -10}" ;;
+  810*) NUM="$D" ;;
+  *) NUM="810$D" ;;
+esac
 F=$(mktemp /tmp/call.XXXX)
 cat > "$F" <<CALL
 Channel: PJSIP/${NUM}@telphin
