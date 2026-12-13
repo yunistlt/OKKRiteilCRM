@@ -225,11 +225,48 @@ function buildOrderRefreshJobInput(input: EnqueueOrderRefreshJobInput): EnqueueS
   };
 }
 
+/**
+ * Сводка по заказу (Анна) перечитывает заказ целиком: все звонки и письма на
+ * момент запуска. Поэтому, пока работа по заказу ещё ждёт в очереди, вторая
+ * ничего не добавит — её не ставим. 11.12.2026 распознавание старых звонков
+ * поставило 785 работ на 401 заказ, и очередь стояла неделю.
+ * Работу, которую исполнитель уже взял, не считаем: новый звонок после её
+ * старта должен попасть в следующую сводку.
+ */
+const ONE_QUEUED_JOB_PER_ORDER: ReadonlySet<SystemJobType> = new Set<SystemJobType>(['order_insight_refresh']);
+
+async function findQueuedOrderJob(jobType: SystemJobType, orderId: number | string) {
+  const { data, error } = await supabase
+    .from('system_jobs')
+    .select('*')
+    .eq('job_type', jobType)
+    .eq('status', 'queued')
+    .eq('payload->>order_id', String(orderId))
+    .limit(1)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data;
+}
+
 export async function enqueueOrderRefreshJob(input: EnqueueOrderRefreshJobInput) {
+  if (ONE_QUEUED_JOB_PER_ORDER.has(input.jobType)) {
+    const waiting = await findQueuedOrderJob(input.jobType, input.orderId);
+    if (waiting) return waiting;
+  }
   return enqueueSystemJob(buildOrderRefreshJobInput(input));
 }
 
 export async function safeEnqueueOrderRefreshJob(input: EnqueueOrderRefreshJobInput) {
+  if (ONE_QUEUED_JOB_PER_ORDER.has(input.jobType)) {
+    try {
+      const waiting = await findQueuedOrderJob(input.jobType, input.orderId);
+      if (waiting) return waiting;
+    } catch (error: any) {
+      // Проверка повтора не должна ронять постановку: лишняя работа лучше потерянной.
+      console.warn(`[SystemJobs] Queued-job lookup failed for ${input.jobType}:${input.orderId}:`, error?.message);
+    }
+  }
   return safeEnqueueSystemJob(buildOrderRefreshJobInput(input));
 }
 

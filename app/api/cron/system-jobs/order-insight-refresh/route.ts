@@ -13,7 +13,14 @@ import { recordWorkerFailure, recordWorkerSuccess } from '@/lib/system-worker-st
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 const WORKER_KEY = 'system_jobs.order_insight_refresh';
-const MAX_INSIGHT_CONCURRENCY = 1;
+// Заходов 120 в рабочий день (раз в 5 минут, 08–17 МСК). Одна работа идёт
+// 0,3–23 с (замер 12.2026: из 90 работ 75 без расчёта, 15 с вызовом ИИ), так
+// что 6 подряд укладываются в 2,5 мин из 5 отпущенных. Это до 720 заказов в день
+// против прежних 120 — хвост после массового распознавания уходит за день.
+const INSIGHT_BATCH_SIZE = 6;
+// Работы одного захода идут подряд, одна за другой; второй заход параллельно
+// не встаёт: лимит «в работе» равен размеру захода.
+const MAX_INSIGHT_PROCESSING = INSIGHT_BATCH_SIZE;
 
 function ensureAuthorized(req: NextRequest) {
   if (!isCronHeaderAuthorized(req)) {
@@ -32,9 +39,9 @@ export async function GET(req: NextRequest) {
     const claimed = await claimSystemJobs({
       workerId: `order-insight-refresh:${Date.now()}`,
       jobTypes: ['order_insight_refresh'],
-      limit: MAX_INSIGHT_CONCURRENCY,
+      limit: INSIGHT_BATCH_SIZE,
       lockSeconds: 300,
-      maxProcessing: MAX_INSIGHT_CONCURRENCY,
+      maxProcessing: MAX_INSIGHT_PROCESSING,
       concurrencyKey: 'system_jobs.order_insight_refresh',
     });
 
