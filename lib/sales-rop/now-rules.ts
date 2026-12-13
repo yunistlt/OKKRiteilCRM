@@ -41,9 +41,10 @@ export const BLOCK_TITLES: Record<NowBlock, string> = {
 };
 
 /**
- * Статус → блок. Это значение по умолчанию: настоящий справочник лежит в
- * настройке бота `now_status_blocks` (JSON «код статуса → блок») и правится
- * без выкатки.
+ * Рабочий статус → блок «Моего дня». КАКИЕ статусы рабочие — решает галочка
+ * «Рабочий» на доске статусов (status_settings.is_working, владелец 13.12.2026),
+ * см. `blocksForWorking`; эта таблица только раскладывает их по блокам.
+ * Поправка без выкатки — настройка бота `now_status_blocks` (JSON «код → блок»).
  */
 export const DEFAULT_STATUS_BLOCKS: Record<string, NowBlock> = {
     availability: 'hot', // Договор СОГЛАСОВАН
@@ -62,6 +63,20 @@ export const DEFAULT_STATUS_BLOCKS: Record<string, NowBlock> = {
     // «Отмена: Дубль на тендер» (tender-s-dubliruyuschimi-zayavkami) — это
     // отмена, а не тендер: в план не идёт.
 };
+
+/**
+ * Справочник блоков для рабочих статусов с доски: нерабочий статус — вне
+ * «Моего дня», даже если он есть в таблице блоков; рабочий без строки в
+ * таблице — в «Заявки в работе», чтобы новый статус с галочкой не пропал.
+ */
+export function blocksForWorking(working: Iterable<string>, map: Record<string, NowBlock>): Record<string, NowBlock> {
+    const out: Record<string, NowBlock> = {};
+    for (const code of Array.from(working)) {
+        const b = map[code];
+        out[code] = b && b !== 'off' ? b : 'work';
+    }
+    return out;
+}
 
 const LONG_PLAY = new Set(['development', 'reactivation', 'client_touch']);
 

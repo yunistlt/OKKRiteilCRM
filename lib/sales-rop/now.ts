@@ -22,6 +22,7 @@ import {
     BLOCK_TITLES,
     DEFAULT_NOW_SETTINGS,
     DEFAULT_STATUS_BLOCKS,
+    blocksForWorking,
     NOW_DONE_RULE,
     blockFor,
     callLaterGate,
@@ -122,12 +123,16 @@ async function loadNowSettings(): Promise<{ s: NowSettings; blocks: Record<strin
     const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
     const num = (k: string, d: number) => (map.has(k) && Number.isFinite(Number(map.get(k))) ? Number(map.get(k)) : d);
 
-    let blocks = DEFAULT_STATUS_BLOCKS;
+    let table = DEFAULT_STATUS_BLOCKS;
     try {
-        if (map.get('now_status_blocks')) blocks = { ...DEFAULT_STATUS_BLOCKS, ...JSON.parse(map.get('now_status_blocks') as string) };
+        if (map.get('now_status_blocks')) table = { ...DEFAULT_STATUS_BLOCKS, ...JSON.parse(map.get('now_status_blocks') as string) };
     } catch {
         // Битый JSON в настройке — работаем по умолчанию, а не падаем.
     }
+    // Какие статусы рабочие — галочка «Рабочий» на доске статусов (владелец 13.12.2026).
+    const { data: working, error: workingError } = await supabase.from('status_settings').select('code').eq('is_working', true);
+    if (workingError) throw new Error(`рабочие статусы не загрузились: ${workingError.message}`);
+    const blocks = blocksForWorking(((working ?? []) as any[]).map((r) => String(r.code)), table);
 
     return {
         blocks,
