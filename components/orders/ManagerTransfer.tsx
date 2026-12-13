@@ -16,11 +16,14 @@ export default function ManagerTransfer({
     orderKey,
     currentManagerId,
     currentManagerName,
+    locked = false,
     onDone,
 }: {
     orderKey: number | string;
     currentManagerId?: number | string | null;
     currentManagerName?: string | null;
+    /** Менять нельзя: менеджеру развития менеджера заказа ставит ОКК. */
+    locked?: boolean;
     onDone?: () => void;
 }) {
     const [open, setOpen] = useState(false);
@@ -67,19 +70,19 @@ export default function ManagerTransfer({
         <div className="space-y-0.5">
             <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-gray-500">
                 <span>Менеджер</span>
-                <button
+                {!locked && <button
                     type="button"
                     onClick={() => setOpen((v) => !v)}
                     className="text-blue-600 hover:underline normal-case"
                 >
                     {open ? 'Отменить' : 'Передать'}
-                </button>
+                </button>}
             </div>
             <div className="border border-gray-200 bg-gray-50 px-2 py-1 text-sm text-gray-900">
                 {currentManagerName || 'Не назначен'}
             </div>
 
-            {open && (
+            {open && !locked && (
                 <div className="space-y-2 border border-gray-200 bg-white p-2">
                     <select
                         value={toManagerId}

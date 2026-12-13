@@ -8,6 +8,7 @@ import { getSession } from '@/lib/auth';
 import { fieldProblems, problemsText } from '@/lib/own-crm/edit-problems';
 import { editOrder } from '@/lib/own-crm/edit-order';
 import { historyActor } from '@/lib/own-crm/history-actor';
+import { isClientDevRole } from '@/lib/sales-roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -86,6 +87,12 @@ export async function POST(request: Request, { params }: { params: { id: string 
             { error: problemsText(problems), problems, details: parsed.error.issues },
             { status: 400 },
         );
+    }
+
+    // Менеджера заказа менеджер развития не меняет: его ставит ОКК при
+    // передаче в работу (владелец 13.12.2026).
+    if (isClientDevRole(session.user.role) && parsed.data.managerId != null) {
+        return NextResponse.json({ error: 'Менеджера заказа ставит ОКК при передаче в работу' }, { status: 403 });
     }
 
     const result = await editOrder(orderRowId, {

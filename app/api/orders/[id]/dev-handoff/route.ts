@@ -3,7 +3,8 @@
  * (решение владельца 13.12.2026). lib/own-crm/dev-handoff.ts.
  *
  * GET — отметка по заказу (для карточки заказа).
- * POST {action:'handoff', need, toManagerId?} — менеджер развития передаёт;
+ * POST {action:'handoff', need} — менеджер развития передаёт; кому — ставит ОКК
+ *   (менеджер клиента), выбрать руками нельзя;
  * POST {action:'accept'} / {action:'reject', reason} — менеджер ОП решает;
  * POST {action:'dispute', note} — менеджер развития оспаривает, сразу арбитр;
  * POST {action:'settle', verdict, reason} — владелец/РОП закрывает спор руками.
@@ -17,7 +18,7 @@ import { arbitrateHandoff, settleDispute } from '@/lib/own-crm/dev-handoff-arbit
 export const dynamic = 'force-dynamic';
 
 const bodySchema = z.discriminatedUnion('action', [
-    z.object({ action: z.literal('handoff'), need: z.string().max(2000), toManagerId: z.coerce.number().int().positive().nullish() }),
+    z.object({ action: z.literal('handoff'), need: z.string().max(2000) }),
     z.object({ action: z.literal('accept') }),
     z.object({ action: z.literal('reject'), reason: z.string().max(2000) }),
     z.object({ action: z.literal('dispute'), note: z.string().max(2000) }),
@@ -49,7 +50,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     };
 
     if (body.action === 'handoff') {
-        const r = await handOffOrder({ orderId, need: body.need, toManagerId: body.toManagerId ?? null, actor });
+        const r = await handOffOrder({ orderId, need: body.need, actor });
         return r.ok
             ? NextResponse.json({ ok: true, handoff: r.handoff, manager: r.toManagerName })
             : NextResponse.json({ error: r.reason }, { status: 409 });

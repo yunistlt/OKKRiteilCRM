@@ -8,7 +8,7 @@ const { canAccessPath, getDefaultPathForRole } = await import('@/lib/rbac');
 const row = (over: Record<string, unknown> = {}) => ({
     client_key: '7710140679',
     client_name: 'ООО «Ромашка»',
-    manager_id: 139,
+    client_manager_id: 98,
     sphere_name: 'Лаборатории',
     orders_count: 3,
     total_summ: 1_250_000,
@@ -17,6 +17,7 @@ const row = (over: Record<string, unknown> = {}) => ({
     suggest_categories: ['Муфельные печи', 'Вытяжные шкафы'],
     last_order_id: 501,
     last_order_number: '33341',
+    card_ids: [7001],
     ...over,
 });
 
@@ -39,25 +40,38 @@ describe('задача развития: что брал, что предлож�
 
     it('норма дня соблюдается, клиенты без заказа пропускаются', () => {
         const rows = [row({ last_order_id: null }), ...Array.from({ length: 10 }, (_, i) => row({ last_order_id: 600 + i }))];
-        const tasks = buildClientDevTasks(rows as any, 4);
+        const tasks = buildClientDevTasks(rows as any, [139], 4);
         expect(tasks).toHaveLength(4);
         expect(tasks.every((t) => t.reasonCode === 'development' && t.managerId === 139)).toBe(true);
+    });
+
+    it('клиент чужого менеджера уходит менеджеру развития, менеджер клиента не меняется', () => {
+        const [task] = buildClientDevTasks([row({ client_manager_id: 98 })] as any, [139], 100);
+        expect(task.managerId).toBe(139);
+    });
+
+    it('двум менеджерам развития — по очереди, каждому не больше нормы', () => {
+        const rows = Array.from({ length: 7 }, (_, i) => row({ last_order_id: 700 + i }));
+        const tasks = buildClientDevTasks(rows as any, [139, 140], 3);
+        expect(tasks.filter((t) => t.managerId === 139)).toHaveLength(3);
+        expect(tasks.filter((t) => t.managerId === 140)).toHaveLength(3);
     });
 });
 
 describe('план менеджера развития', () => {
-    it('у него только развитие, у других — нет его клиентов', () => {
-        const t = (orderId: number, managerId: number, reasonCode: string) =>
-            ({ orderId, managerId, reasonCode, number: '', client: '', statusCode: '', statusName: '', amount: 0, reasonText: '', weight: 0 }) as any;
+    it('у него только развитие, у других — нет клиентов, которых ведёт он', () => {
+        const t = (orderId: number, managerId: number, reasonCode: string, clientCardId: number | null = null) =>
+            ({ orderId, managerId, reasonCode, clientCardId, number: '', client: '', statusCode: '', statusName: '', amount: 0, reasonText: '', weight: 0 }) as any;
         const plan = new Map<number | null, any[]>([
             [139, [t(1, 139, 'invoice_stale'), t(2, 139, 'contact_today')]],
-            [98, [t(3, 98, 'invoice_stale'), t(501, 98, 'development'), t(4, 98, 'development')]],
+            [98, [t(3, 98, 'invoice_stale', 7001), t(5, 98, 'development', 7001), t(6, 98, 'reactivation', 7002), t(4, 98, 'development', 8000)]],
         ]);
-        const devTasks = buildClientDevTasks([row()] as any, 15);
-        applyClientDevPlan(plan, new Set([139]), devTasks, new Set([501]));
+        const devTasks = buildClientDevTasks([row()] as any, [139], 100);
+        applyClientDevPlan(plan, new Set([139]), devTasks, new Set([7001, 7002]));
 
         expect(plan.get(139)!.map((x) => x.reasonCode)).toEqual(['development']);
         expect(plan.get(139)![0].orderId).toBe(501);
+        // Счёт по клиенту остаётся у его менеджера, развитие — уходит.
         expect(plan.get(98)!.map((x) => x.orderId)).toEqual([3, 4]);
     });
 });

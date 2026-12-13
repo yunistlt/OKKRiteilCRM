@@ -45,6 +45,7 @@ import { applyNoContact, findNoContact } from '@/lib/sales-rop/no-contact';
 import { generateGreeting } from '@/lib/sales-rop/greeting';
 import { loadClientDevReport, type ClientDevReportRow } from './client-dev-report';
 import { arrangeClientDevPlan } from '@/lib/sales-rop/client-dev-plan';
+import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 import type { EveningRow } from '@/lib/sales-rop/format';
 
 // Сборка и отправка утреннего плана и вечернего разбора.
@@ -1256,9 +1257,14 @@ export async function collectTasks(params: {
         plannedIds.add(task.orderId);
     }
 
+    // Карточка клиента — до раскладки под менеджера развития: по ней у
+    // остальных убирается развитие клиентов, которых ведёт он.
+    const longTerm = (x: Task) => ['development', 'reactivation', 'client_touch'].includes(String(x.reasonCode)) && !x.clientCardId;
+    await attachClientCards(Array.from(plan.values()).flat().filter(longTerm).map((x) => [x, x.orderId]));
+
     // Менеджер по развитию клиентов (решение владельца 13.12.2026): у него
-    // только свои клиенты развития по своей норме, а у остальных из плана
-    // уходит работа вдолгую по клиентам, отданным ему.
+    // клиенты развития всей компании по своей норме, а у остальных из плана
+    // уходит работа вдолгую по клиентам, которых ведёт он.
     await arrangeClientDevPlan(plan, {
         perDay: t.clientDevTasksPerDay,
         skip: (id) => Boolean(absenceOn(absences, id, today)),
@@ -1592,9 +1598,14 @@ export async function runMorning(today: string, opts: { dryRun?: boolean } = {})
     // достаются одному человеку, и пять отдельных сообщений подряд с его тегом —
     // это способ добиться, чтобы их не читали.
     const byRecipient = new Map<string, { name: string; tg: string; tasks: Task[]; managerId: number | null }>();
+    // Менеджер развития получает план всегда: его в списке «кому план» нет,
+    // а задачи ему ставит отдельный шаг (client-dev-plan.ts).
+    const devManagers = await getClientDevManagerIds();
+    const isDevTask = (t: Task) => t.managerId !== null && devManagers.has(Number(t.managerId));
     for (const [managerId, tasks] of Array.from(plan.entries())) {
         if (tasks.length === 0) continue;
-        if (settings.planManagerIds.length > 0 && (managerId === null || !settings.planManagerIds.includes(managerId))) {
+        const dev = managerId !== null && devManagers.has(Number(managerId));
+        if (!dev && settings.planManagerIds.length > 0 && (managerId === null || !settings.planManagerIds.includes(managerId))) {
             continue;
         }
         // В отпуске плана нет. Это не решение РОПа, а факт: человека нет на
@@ -1627,6 +1638,11 @@ export async function runMorning(today: string, opts: { dryRun?: boolean } = {})
             for (const t of bucket.tasks) {
                 const key = `${t.orderId}:${t.reasonCode}`;
                 if (advices.has(key)) continue;
+                // Менеджеру развития совет модели не считаем: у него 100 новых
+                // клиентов в день, по одному вызову на каждого — это минуты и
+                // риск уронить весь утренний прогон по лимиту времени. Что
+                // брал, что предложить и о чём спросить — уже в тексте задачи.
+                if (isDevTask(t)) continue;
                 const clientKey = await clientKeyForOrder(t.orderId).catch(() => null);
                 advices.set(key, await adviseTask(t, { clientKey }).catch(() => null));
             }
@@ -1713,6 +1729,10 @@ export async function runMorning(today: string, opts: { dryRun?: boolean } = {})
             if (t.reasonCode === 'contact_today') continue;
             // Касание клиента — работа без заказа: писать дату и комментарий некуда.
             if (Number(t.orderId) <= 0) continue;
+            // Менеджер развития звонит клиентам других менеджеров по их старым
+            // заказам. Дата контакта «сегодня» в таком заказе вытащила бы
+            // клиента в «Мой день» его менеджера — клиенту звонили бы двое.
+            if (isDevTask(t)) continue;
             const res = await setContactDate(
                 t.orderId,
                 siteById.get(t.orderId) || '',
@@ -1787,7 +1807,9 @@ export async function runMorning(today: string, opts: { dryRun?: boolean } = {})
                     // Telegram останется запасным путём.
                     managerId: bucket.managerId ?? null,
                     managerChatId: dm ?? null,
-                    fallbackToGroup: true,
+                    // План менеджера развития — сотня клиентов: в общий чат
+                    // его не дублируем, он есть в «Моём дне» и в чате с Семёном.
+                    fallbackToGroup: !(bucket.managerId !== null && devManagers.has(Number(bucket.managerId))),
                 });
             }
         }

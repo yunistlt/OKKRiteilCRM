@@ -51,10 +51,14 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Заказ заполнен не полностью', details: parsed.error.issues }, { status: 400 });
     }
 
-    // Менеджер по умолчанию — тот, кто создаёт заказ.
+    // Менеджер по умолчанию — тот, кто создаёт заказ. Менеджер развития другого
+    // поставить не может: заказ заводится на него, менеджера ставит ОКК при
+    // передаче в работу (владелец 13.12.2026).
     const order = {
         ...parsed.data,
-        managerId: parsed.data.managerId ?? session.user.retail_crm_manager_id ?? null,
+        managerId: isClientDevRole(session.user.role)
+            ? session.user.retail_crm_manager_id ?? null
+            : parsed.data.managerId ?? session.user.retail_crm_manager_id ?? null,
     };
     // Менеджер по развитию клиентов заводит заказ себе сам — это его сделка с
     // разбуженным клиентом, а не новая заявка из потока (решение 13.12.2026).
