@@ -27,7 +27,7 @@ import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMod
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
-const BLOCK_ORDER = ['hot', 'new', 'work', 'postponed', 'development', 'tender'] as const;
+const BLOCK_ORDER = ['missed', 'hot', 'new', 'work', 'postponed', 'development', 'tender'] as const;
 
 function NowScreen() {
     const params = useSearchParams();
@@ -356,7 +356,11 @@ function ToNext({ card }: { card: NowCard }) {
                 ))}
             </ul>
             {card.kind === 'call' && !card.byMail && (
-                <p className="text-xs text-gray-700">Не дозвонились — заказ отложится сам, «Дальше» появится.</p>
+                <p className="text-xs text-gray-700">
+                    {card.missed
+                        ? 'Не дозвонились — следующая попытка встанет сама, «Дальше» появится.'
+                        : 'Не дозвонились — заказ отложится сам, «Дальше» появится.'}
+                </p>
             )}
         </div>
     );
@@ -454,7 +458,8 @@ function WorkArea({ card, date, busy, act, onRefresh }: { card: NowCard; date: s
                     </>
                 )}
                 <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
-                    {!card.ready && card.kind === 'call' && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
+                    {/* Пропущенный звонок «Перезвонить позже» не откладывается: дозвон идёт по шагам сам. */}
+                    {!card.ready && card.kind === 'call' && !card.missed && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
                     {card.ready && (
                         <button type="button" disabled={busy} onClick={() => { void act({ kind: 'next', key: card.key }).then(setNextError); }} className="bg-blue-700 px-8 py-2 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
                             Дальше
@@ -475,6 +480,9 @@ function WorkArea({ card, date, busy, act, onRefresh }: { card: NowCard; date: s
                     (владелец 10.12.2026). */}
                 {card.block === 'development' && card.clientCardId ? (
                     <ClientCard key={card.clientCardId} clientId={String(card.clientCardId)} />
+                ) : card.missed && !card.orderId ? (
+                    // Заявка по звонку не завелась — показываем, куда звонить.
+                    <p className="p-6 text-sm text-gray-800">{card.reason}. Заказа по этому номеру нет — после разговора заведите заявку.</p>
                 ) : (
                 <OrderDetailsModal
                     key={card.orderId}

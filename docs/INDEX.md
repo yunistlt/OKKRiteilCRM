@@ -65,6 +65,7 @@
 
 ### 📖 Документация и справочники
 - [sales-rop/OVERVIEW.md](sales-rop/OVERVIEW.md) — Бот-РОП Роман: как собирается день (as-built)
+- [sales-rop/MISSED-CALLS.md](sales-rop/MISSED-CALLS.md) — пропущенный звонок → задача «перезвонить» первой в «Моём дне»
 - [knowledge-base/DOCS.md](knowledge-base/DOCS.md) — Документация VoC KB
 - [ai-team/STAFF_ROLES.md](ai-team/STAFF_ROLES.md) — Штатное расписание ИИ-команды
 

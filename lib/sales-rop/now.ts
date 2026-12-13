@@ -14,6 +14,8 @@ import { supabase } from '@/utils/supabase';
 import { byStatusCode } from '@/lib/own-crm/status-code';
 import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
+import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
+import { formatPhone, missedReason, moscowClock } from '@/lib/sales-rop/missed-calls-rules';
 import {
     BLOCK_TITLES,
     DEFAULT_NOW_SETTINGS,
@@ -35,6 +37,7 @@ import {
     pickCurrent,
     takenState,
     waitingAfterNoAnswer,
+    waitingCallBack,
     whyHere,
     type ClientClock,
     type DayProgress,
@@ -335,8 +338,22 @@ export async function loadNow(params: {
     // Все заказы дня одной выборкой: живой статус, телефон, регион, дата контакта.
     const taskRows = ((tasks ?? []) as any[]);
     const taskOrderIds = taskRows.map((t) => Number(t.order_id)).filter(Boolean);
-    const { data: taskOrders } = taskOrderIds.length
-        ? await supabase.from('orders').select(ORDER_COLUMNS).in('order_id', taskOrderIds)
+
+    /**
+     * Пропущенные звонки (владелец 13.12.2026): открытые — переходят изо дня в
+     * день, пока с человеком не поговорили; закрытые сегодня — в сделанном.
+     * Сверх нормы дня: план ИИ-РОПа они не трогают.
+     */
+    const missedTasks: MissedTask[] = await loadMissedForManager({
+        managerId: params.managerId,
+        dayFrom: from,
+        dayTo: to,
+        refresh: !params.peek,
+        now,
+    }).catch(() => []);
+    const lookupIds = Array.from(new Set([...taskOrderIds, ...missedTasks.map((m) => Number(m.orderId)).filter(Boolean)]));
+    const { data: taskOrders } = lookupIds.length
+        ? await supabase.from('orders').select(ORDER_COLUMNS).in('order_id', lookupIds)
         : { data: [] as any[] };
 
     const orderById = new Map<number, OrderRow>();
@@ -658,6 +675,64 @@ export async function loadNow(params: {
         });
     }
 
+    /**
+     * Пропущенный звонок — первой строкой (владелец 13.12.2026): менеджер
+     * заканчивает то, что делает сейчас, и следующим делом перезванивает.
+     * Отработку решает сам звонок: разговор с номером закрывает задачу, попытки
+     * без ответа идут по шагам дозвона (`missed-calls.ts`).
+     */
+    for (const m of missedTasks) {
+        const o = m.orderId ? orderById.get(m.orderId) : undefined;
+        const talkedNow = m.state === 'talked';
+        const card: NowCard = {
+            key: `missed:${m.id}`,
+            kind: 'call',
+            block: 'missed',
+            blockTitle: BLOCK_TITLES.missed,
+            amount: Number(o?.totalsumm ?? 0),
+            parts: { action: talkedNow, note: true, step: true },
+            noAnswers: 0,
+            lastNoAnswerAt: null,
+            deferred: false,
+            deferReason: null,
+            callBackAt: m.state === 'open' ? m.nextAttemptAt : null,
+            createdDate: null,
+            clock: clockFor(o),
+            missed: {
+                state: m.state,
+                missedAt: m.lastMissedAt,
+                phone: formatPhone(m.phone),
+                attempts: m.attempts,
+                lastAttemptAt: m.lastAttemptAt,
+            },
+            orderId: m.orderId ?? 0,
+            orderNumber: m.orderNumber ?? '—',
+            client: o ? clientOf(o) : formatPhone(m.phone),
+            clientCardId: null,
+            statusName: o ? statusName.get(o.status) || '' : '',
+            reason: missedReason({
+                phone: m.phone,
+                firstMissedAt: m.firstMissedAt,
+                lastMissedAt: m.lastMissedAt,
+                missedCount: m.missedCount,
+                attempts: m.attempts,
+                orderCreated: m.orderCreated,
+                clientKnown: m.clientKnown,
+            }, date),
+            advice: null,
+            phone: m.phone,
+            contactDate: null,
+            why: null,
+            docWhat: null,
+            byMail: false,
+            done: false,
+            doneBy: null,
+        };
+        card.done = isDone(card, s);
+        card.doneBy = m.state === 'talked' ? 'разговор с клиентом' : m.state === 'gave_up' ? (m.closeReason ?? 'не дозвонились').toLowerCase() : null;
+        cards.push(card);
+    }
+
     // Документы: появляются после звонка, когда менеджер отметил «нужен документ».
     for (const d of ev.filter((e) => e.kind === 'doc_needed')) {
         const orderId = Number(d.order_id);
@@ -735,13 +810,18 @@ export async function loadNow(params: {
         // ждёт нового звонка, а не открывает «Дальше» сразу.
         const freshNoAnswer = waitingAfterNoAnswer(taken ?? { noAnswers: 0, lastNoAnswerAt: null }, now, s)
             && (!takenAt || new Date(String(taken?.lastNoAnswerAt ?? 0)).getTime() >= new Date(takenAt).getTime());
-        if (taken && !nextPressed && (taken.done || freshNoAnswer)) {
+        // Пропущенный: набрали — не ответили, задача ждёт следующей попытки.
+        const missedTried = Boolean(taken?.missed?.lastAttemptAt && waitingCallBack(taken, now)
+            && (!takenAt || new Date(String(taken.missed.lastAttemptAt)).getTime() >= new Date(takenAt).getTime()));
+        if (taken && !nextPressed && (taken.done || freshNoAnswer || missedTried)) {
             current = {
                 ...taken,
                 ready: true,
                 readyText: taken.done
-                    ? `Заказ отработан: ${taken.doneBy}.`
-                    : `Недозвон. Заказ вернётся в ${formatClock(moscowMinutes(new Date(new Date(taken.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3)))}.`,
+                    ? (taken.missed ? `Задача закрыта: ${taken.doneBy}.` : `Заказ отработан: ${taken.doneBy}.`)
+                    : missedTried
+                        ? `Не дозвонились. Следующая попытка в ${moscowClock(taken.callBackAt)} по Москве — задача вернётся сама.`
+                        : `Недозвон. Заказ вернётся в ${formatClock(moscowMinutes(new Date(new Date(taken.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3)))}.`,
             };
         } else {
             const picked = pickCurrent(ordered, nextPressed ? null : takenKey, now, s);
@@ -782,6 +862,7 @@ export async function loadNow(params: {
             'Документ после разговора (счёт, КП, договор) пока отдельной задачей не встаёт.',
             'Предварительный разбор новой заявки ОКК и письмо клиенту «заявка в работе» пока не подключены.',
             'Входящий звонок по рекламации и срокам пока не переводится на Нану и Симонову.',
+            'Пропущенный звонок встаёт в план с задержкой подкачки звонков Телфина — обычно 1–3 минуты, а не мгновенно.',
         ],
     };
 }
@@ -827,7 +908,8 @@ async function ensureCarryOver(managerId: number, date: string): Promise<void> {
                 .eq('plan_date', prev),
             loadNow({ managerId, preview: false, now: new Date(`${prev}T23:00:00+03:00`), peek: true }),
         ]);
-        const left = new Set(prevDay.queue.filter((c) => c.kind === 'call').map((c) => c.orderId));
+        // Пропущенные звонки переносить не нужно: открытая задача сама идёт изо дня в день.
+        const left = new Set(prevDay.queue.filter((c) => c.kind === 'call' && !c.missed).map((c) => c.orderId));
         const ddmm = prev.split('-').reverse().slice(0, 2).join('.');
         const rows = ((prevTasks ?? []) as any[])
             .filter((t) => t.task_key && left.has(Number(t.order_id)))
