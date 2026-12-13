@@ -2,6 +2,7 @@
 Голосовой бот перезвона (пробник).
 
 Asterisk отдаёт звук звонка по AudioSocket (TCP, 8 кГц, 16 бит, моно, кадры 20 мс).
+Голос — Яндекс SpeechKit (LiveTTS, Ирина), слух — GigaAM на сервере.
 Бот: говорит фразу → слушает ответ до паузы → распознаёт GigaAM → следующая фраза.
 Сценарий фиксированный, без ИИ в разговоре. Итог пишется в calls/<uuid>.json.
 """
@@ -21,7 +22,11 @@ CALLS = ROOT / "calls"
 CALLS.mkdir(exist_ok=True)
 SR = 8000
 FRAME = 320  # 20 мс, 160 отсчётов по 2 байта
-SPEAKER = os.environ.get("BOT_VOICE", "kseniya")
+# Голос — Яндекс SpeechKit, «живой» синтез (LiveTTS), голос Ирина.
+YANDEX_MODEL = os.environ.get("BOT_TTS_MODEL", "livetts")
+YANDEX_VOICE = os.environ.get("BOT_VOICE", "irina")
+TTS_CACHE = ROOT / "tts-cache"
+TTS_CACHE.mkdir(exist_ok=True)
 
 SCRIPT = [
     ("greet", "Здравствуйте! Это голосовой помощник завода ЗМК. Вы нам звонили, а мы не успели ответить. "
@@ -35,7 +40,6 @@ REPEAT = "Извините, вас не слышно. Повторите, пож
 STOP_WORDS = ("не звонил", "ошиблись", "не надо", "не нужно", "не интересно", "не беспокойте")
 
 print("загрузка моделей…", flush=True)
-TTS, _ = torch.hub.load("snakers4/silero-models", "silero_tts", language="ru", speaker="v4_ru", trust_repo=True)
 VAD, _ = torch.hub.load("snakers4/silero-vad", "silero_vad", trust_repo=True)
 import gigaam  # noqa: E402
 ASR = gigaam.load_model("v3_e2e_rnnt", device="cpu", fp16_encoder=False)
@@ -44,11 +48,43 @@ print("готово", flush=True)
 _tts_cache: dict[str, bytes] = {}
 
 
+def yandex_key() -> str:
+    for line in (ROOT / "yandex.env").read_text().splitlines():
+        if line.startswith("YANDEX_API_KEY="):
+            return line.split("=", 1)[1].strip()
+    raise RuntimeError("нет YANDEX_API_KEY в yandex.env")
+
+
+def synth(text: str) -> bytes:
+    """Яндекс SpeechKit v3: 8 кГц, 16 бит, моно — как в телефоне."""
+    import base64, urllib.request
+    body = json.dumps({
+        "model": YANDEX_MODEL,
+        "text": text,
+        "hints": [{"voice": YANDEX_VOICE}],
+        "outputAudioSpec": {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": SR}},
+    }).encode()
+    req = urllib.request.Request(
+        "https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis", data=body,
+        headers={"Authorization": f"Api-Key {yandex_key()}", "Content-Type": "application/json"})
+    pcm = bytearray()
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        for line in resp.read().decode().splitlines():
+            if line.strip():
+                chunk = ((json.loads(line).get("result") or {}).get("audioChunk") or {}).get("data")
+                if chunk:
+                    pcm += base64.b64decode(chunk)
+    return bytes(pcm)
+
+
 def say_pcm(text: str) -> bytes:
+    """Фразы сценария синтезируются один раз и лежат на диске — платим за них однократно."""
     if text not in _tts_cache:
-        audio = TTS.apply_tts(text=text, speaker=SPEAKER, sample_rate=SR)
-        pcm = (audio.clamp(-1, 1).numpy() * 32767).astype("<i2").tobytes()
-        _tts_cache[text] = pcm + b"\x00" * FRAME * 10  # 200 мс тишины в конце
+        import hashlib
+        f = TTS_CACHE / (hashlib.sha1(f"{YANDEX_MODEL}|{YANDEX_VOICE}|{text}".encode()).hexdigest() + ".pcm")
+        if not f.exists():
+            f.write_bytes(synth(text))
+        _tts_cache[text] = f.read_bytes() + b"\x00" * FRAME * 10  # 200 мс тишины в конце
     return _tts_cache[text]
 
 
