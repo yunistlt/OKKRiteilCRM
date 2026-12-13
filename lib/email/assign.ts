@@ -11,6 +11,7 @@
  * Никакого хардкода: пул и исключения — в БД.
  */
 import { supabase } from '@/utils/supabase';
+import { loadLeadWeights, pickByShare } from '@/lib/own-crm/lead-shares';
 import { withoutClientDev } from '@/lib/client-dev-managers';
 
 export interface AssignmentResult {
@@ -121,6 +122,8 @@ export interface AssignmentContext {
     balancePool: number[];
     load: Record<number, number>;
     managerNames: Record<number, string>;
+    /** Вес менеджера в доле новых заявок: конверсия × закрытых в месяц (lead-shares). */
+    weights?: Record<number, number>;
 }
 
 /**
@@ -134,9 +137,12 @@ export async function getAssignmentContext(): Promise<AssignmentContext> {
         getBalanceWindowDays(),
         getManagersOnLeave(),
     ]);
-    const load = await getRecentAssignmentCounts(pool, windowDays);
+    const [load, weights] = await Promise.all([
+        getRecentAssignmentCounts(pool, windowDays),
+        loadLeadWeights().catch(() => ({} as Record<number, number>)),
+    ]);
     const balancePool = pool.filter((id) => !onLeave.includes(id));
-    return { pool, balancePool, load, managerNames: names };
+    return { pool, balancePool, load, managerNames: names, weights };
 }
 
 /** Текущая нагрузка по каждому менеджеру пула: { managerId: count активных заказов }. */
@@ -221,7 +227,7 @@ export async function findOwner(email?: string, phone?: string): Promise<number 
  */
 export async function resolveAssignment(
     sender: string | { email?: string; phone?: string },
-    ctx: { pool: number[]; balancePool?: number[]; load: Record<number, number>; managerNames: Record<number, string> }
+    ctx: { pool: number[]; balancePool?: number[]; load: Record<number, number>; managerNames: Record<number, string>; weights?: Record<number, number> }
 ): Promise<AssignmentResult> {
     if (ctx.pool.length === 0) return { managerId: null, method: 'none', reason: 'Пул менеджеров пуст' };
 
@@ -236,13 +242,20 @@ export async function resolveAssignment(
         return { managerId: owner, method: 'history', reason: `Клиент известен — закреплён за ${ctx.managerNames[owner] || owner}` };
     }
 
-    // 2) поровну за период среди ДОСТУПНЫХ (balancePool = пул минус отпускники); если все в отпуске
+    // 2) среди ДОСТУПНЫХ (balancePool = пул минус отпускники); если все в отпуске
     //    — падаем на полный пул, чтобы не оставить заявку без менеджера.
+    //    Не поровну, а по доле: больше тем, у кого выше конверсия × закрытых
+    //    в месяц за полгода (владелец 13.12.2026). Долей нет — поровну.
     const bp = (ctx.balancePool && ctx.balancePool.length) ? ctx.balancePool : ctx.pool;
-    const least = bp.reduce((a, b) => ((ctx.load[a] ?? 0) <= (ctx.load[b] ?? 0) ? a : b));
+    const weighted = Object.keys(ctx.weights ?? {}).length > 0;
+    const least = weighted
+        ? pickByShare(bp, ctx.load, ctx.weights ?? {})
+        : bp.reduce((a, b) => ((ctx.load[a] ?? 0) <= (ctx.load[b] ?? 0) ? a : b));
     ctx.load[least] = (ctx.load[least] || 0) + 1;
     const base = owner ? 'история-менеджер вне пула' : 'новый клиент';
-    return { managerId: least, method: 'load', reason: `Поровну за период (${base}) → ${ctx.managerNames[least] || least}` };
+    return weighted
+        ? { managerId: least, method: 'load', reason: `По доле: конверсия × закрытые за полгода (${base}) → ${ctx.managerNames[least] || least}` }
+        : { managerId: least, method: 'load', reason: `Поровну за период (${base}) → ${ctx.managerNames[least] || least}` };
 }
 
 /** Имена менеджеров пула (для логов/UI). */

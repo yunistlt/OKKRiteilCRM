@@ -1,4 +1,5 @@
 import { supabase } from '@/utils/supabase';
+import { ensureLeadShares } from '@/lib/own-crm/lead-shares';
 import { loadMonthFacts, revenueNoVatForOrders } from '@/lib/salary/month-fact';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
 import { touchClosesTask } from '@/lib/sales-rop/touch-rules';
@@ -1871,6 +1872,12 @@ export async function runMorning(today: string, opts: { dryRun?: boolean } = {})
                 'Остальные планы разосланы. Это частичный сбой, а не сорванный прогон.',
             );
         }
+    }
+
+    // Доли новых заявок (конверсия × закрытые за полгода) — раз в месяц, после
+    // рассылки: тяжёлый расчёт движком ЗП не должен задержать план.
+    if (!opts.dryRun) {
+        await ensureLeadShares().catch((e: any) => console.warn('[sales-rop] доли заявок не пересчитаны:', e?.message));
     }
 
     return {
