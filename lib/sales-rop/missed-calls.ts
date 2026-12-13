@@ -246,7 +246,7 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
     const closeBy = new Map<number, any>();
     for (const c of (closes ?? []) as any[]) closeBy.set(Number(c.payload?.task_id), c.payload);
 
-    return list.map((t) => {
+    const stored = list.map((t) => {
         const p = t.payload ?? {};
         const c = closeBy.get(Number(t.id));
         return {
@@ -264,7 +264,30 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
             state: (c?.state ?? 'open') as MissedState,
             closeReason: c?.reason ?? null,
             closedAt: c?.closed_at ?? null,
-        };
+        } as StoredTask;
+    });
+    return withCurrentService(stored);
+}
+
+/**
+ * Рекламация / производство — по статусу заказа СЕЙЧАС, а не на момент звонка
+ * (владелец 13.12.2026: такие звонки менеджерам не идут). Иначе задача,
+ * заведённая до правила или до смены статуса, так и висела бы у менеджера.
+ * Закрытые не трогаем — это история.
+ */
+async function withCurrentService(list: StoredTask[]): Promise<StoredTask[]> {
+    const ids = Array.from(new Set(list.filter((t) => t.state === 'open' && t.clientKnown && t.orderId).map((t) => Number(t.orderId))));
+    if (!ids.length) return list;
+    const [{ data: orders }, s] = await Promise.all([
+        supabase.from('orders').select('id, status').in('id', ids),
+        loadMissedSettings(),
+    ]);
+    const statusOf = new Map(((orders ?? []) as any[]).map((o) => [Number(o.id), String(o.status ?? '')]));
+    return list.map((t) => {
+        if (t.state !== 'open' || !t.clientKnown || !t.orderId || !statusOf.has(Number(t.orderId))) return t;
+        const st = statusOf.get(Number(t.orderId))!;
+        const service: ServiceKind | null = s.bot.complaintStatuses.has(st) ? 'complaint' : s.bot.shippingStatuses.has(st) ? 'shipping' : null;
+        return { ...t, service };
     });
 }
 
