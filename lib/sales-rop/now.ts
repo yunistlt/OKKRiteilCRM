@@ -491,6 +491,11 @@ export async function loadNow(params: {
     const cards: NowCard[] = [];
     const excluded: NowDay['excluded'] = [];
     const seen = new Set<number>();
+    // Заказ с открытым пропущенным звонком стоит в дне один раз — в блоке
+    // «Пропущенные». Иначе заявка, заведённая по звонку с нового номера,
+    // встаёт ещё и в «Новые» (дата контакта у неё — сегодня). Поговорили —
+    // задача закрыта, и заказ возвращается в свой блок обычным порядком.
+    for (const m of missedTasks) if (m.state === 'open' && m.orderId) seen.add(Number(m.orderId));
 
     const callCard = (p: {
         orderId: number;
