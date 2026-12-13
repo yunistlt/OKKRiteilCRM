@@ -4,6 +4,7 @@ import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { catalogCategories, loadDossier, loadSolutionRules, renderDossier, segmentOf } from '@/lib/sales-rop/analyst';
 import type { Task } from '@/lib/sales-rop/rules';
+import { loadAnnaSummary, renderAnnaForAdvisor, type AnnaSummary } from '@/lib/sales-rop/anna';
 
 /**
  * Что сделать по этому заказу сегодня, почему именно это и что предложить.
@@ -46,6 +47,11 @@ export type OrderContext = {
     callsCount: number;
     /** Расшифровка последнего разговора именно по этому заказу. */
     lastTranscript: string | null;
+    /**
+     * Готовый разбор заказа от Анны. Есть он — совет строится по нему, а
+     * комментарии и расшифровка не нужны: Анна их уже прочитала, и полнее.
+     */
+    anna?: AnnaSummary | null;
 };
 
 const REASON_BRIEF: Record<Task['reasonCode'], string> = {
@@ -76,6 +82,9 @@ export function adviceFingerprint(task: Task, ctx: OrderContext): string {
                 ctx.comments.length,
                 ctx.callsCount,
                 ctx.lastCallAt,
+                // Сменился разбор Анны — значит, по заказу что-то случилось. Берём
+                // текст, а не время: время сводки обновляется и без новостей.
+                ctx.anna?.insights.summary ?? null,
             ]),
         )
         .digest('hex')
@@ -84,7 +93,7 @@ export function adviceFingerprint(task: Task, ctx: OrderContext): string {
 
 /** Состояние заказа: комментарии, звонки, расшифровка последнего разговора. */
 export async function loadOrderContext(task: Task): Promise<OrderContext> {
-    const [{ data: order }, { data: history }, { data: matches }] = await Promise.all([
+    const [{ data: order }, { data: history }, { data: matches }, anna] = await Promise.all([
         supabase.from('orders').select('number, status, total_summ, updated_at, raw_payload').eq('id', task.orderId).maybeSingle(),
         supabase
             .from('order_history_log')
@@ -101,6 +110,7 @@ export async function loadOrderContext(task: Task): Promise<OrderContext> {
             .eq('order_id', task.orderId)
             .order('started_at', { ascending: false })
             .limit(10),
+        loadAnnaSummary(task.orderId).catch(() => null),
     ]);
 
     // Комментарии менеджера — то, что он сам писал о заказе. Это единственное
@@ -125,6 +135,7 @@ export async function loadOrderContext(task: Task): Promise<OrderContext> {
     let lastCallAt: string | null = null;
     let lastTranscript: string | null = null;
     if (callIds.length > 0) {
+        // Есть сводка Анны — расшифровка не нужна, берём только дату разговора.
         const { data: calls } = await supabase
             .from('raw_telphin_calls')
             .select('started_at, transcript')
@@ -135,7 +146,7 @@ export async function loadOrderContext(task: Task): Promise<OrderContext> {
         lastCallAt = rows[0]?.started_at ?? null;
         // Расшифровка берётся у самого свежего разговора, у которого она есть:
         // расшифрованы не все звонки, и «нет расшифровки» не значит «не звонили».
-        lastTranscript = rows.find((r) => r.transcript)?.transcript ?? null;
+        lastTranscript = anna ? null : rows.find((r) => r.transcript)?.transcript ?? null;
     }
 
     return {
@@ -147,6 +158,7 @@ export async function loadOrderContext(task: Task): Promise<OrderContext> {
         lastCallAt,
         callsCount: callIds.length,
         lastTranscript,
+        anna,
     };
 }
 
@@ -175,10 +187,18 @@ export function renderTaskBrief(
         lines.push('Разговоров по заказу не зафиксировано. Возможно, звонили с мобильного — утверждать нельзя.');
     }
 
-    if (ctx.comments.length > 0) {
+    if (ctx.anna) {
+        // Решение владельца 13.12.2026: Роман решает по разбору Анны, а не
+        // перечитывает заказ сам. Её выводы — факты; совет строится на них.
+        lines.push(
+            '',
+            renderAnnaForAdvisor(ctx.anna),
+            'Это разбор всей истории заказа. Опирайся на него, не противоречь ему фактами и не повторяй уже сделанное.',
+        );
+    } else if (ctx.comments.length > 0) {
         lines.push('', 'Комментарии менеджера по заказу (свежие сверху):', ...ctx.comments.map((c) => `— ${c}`));
     }
-    if (ctx.lastTranscript) {
+    if (!ctx.anna && ctx.lastTranscript) {
         // Роли в расшифровке размечены ненадёжно, и модель обязана об этом
         // знать: иначе она уверенно припишет слова клиента менеджеру.
         lines.push(

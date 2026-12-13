@@ -11,6 +11,7 @@ import PhoneFieldCall from './calls/PhoneFieldCall';
 import ManagerTransfer from './orders/ManagerTransfer';
 import TextWithOrderLinks from './ui/TextWithOrderLinks';
 import { CardSection, CardSectionsProvider } from './orders/CardSections';
+import AnnaSummary from './orders/AnnaSummary';
 import ItemPhoto from './orders/ItemPhoto';
 import AttachmentList from './orders/AttachmentList';
 import { orderFileHref } from '@/lib/orders/file-href';
@@ -108,6 +109,8 @@ const viewTabs = [
 ] as const;
 
 const sectionNavItems = [
+    // Сводка Анны первой: с неё начинается работа с заказом (решение владельца 13.12.2026).
+    { id: 'order-anna', label: 'Сводка' },
     { id: 'order-common', label: 'Основное' },
     { id: 'order-customer', label: 'Клиент' },
     // Доп. данные идут сразу за клиентом: менеджер смотрит их в начале работы
@@ -1301,6 +1304,12 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
 
         return (
             <div className="space-y-12">
+                <section id="order-anna" className="space-y-3">
+                    <CardSection id="order-anna" title="Сводка по заказу — Анна">
+                        <AnnaSummary insights={data.insights} />
+                    </CardSection>
+                </section>
+
                 <section id="order-common" className="space-y-3">
                     {/* Статус показываем один раз — в баре сверху. Три одинаковых
                         плашки на экране только мешали (требование владельца 01.10.2026).

@@ -4,6 +4,7 @@ import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { formatRub } from '@/lib/format';
 import { longPlayTasks, ownTasks, taskBlock, taskKey, type DayCapacity, type Task } from '@/lib/sales-rop/rules';
 import { memoryLine, type TaskMemory } from '@/lib/sales-rop/memory';
+import { annaLine, type AnnaSummary } from '@/lib/sales-rop/anna';
 
 /**
  * РОП решает день.
@@ -212,7 +213,7 @@ export function applyChiefDecision(params: {
  * помогает: своё задание он напишет сам. На трёх менеджерах этот хвост давал
  * 23 тысячи токенов входа из 34 тысяч знаков брифа.
  */
-export function poolLine(task: Task, memory?: TaskMemory): string {
+export function poolLine(task: Task, memory?: TaskMemory, anna?: AnnaSummary): string {
     const reason = String(task.reasonText ?? '').split('\n')[0].trim();
     const head = task.number ? `заказ №${task.number} | ` : '';
     const parts = [
@@ -221,6 +222,9 @@ export function poolLine(task: Task, memory?: TaskMemory): string {
     ];
     const mem = memoryLine(memory);
     if (mem) parts.push(`история: ${mem}`);
+    // Разбор Анны — где сделка сейчас. Роман решает по нему, а не по поводу из кода.
+    const a = annaLine(anna);
+    if (a) parts.push(`Анна: ${a}`);
     return parts.join('\n   ');
 }
 
@@ -272,6 +276,8 @@ export type ChiefBrief = {
     today: string;
     pool: Task[];
     memory: Map<number, TaskMemory>;
+    /** Сводки Анны по заказам пула. */
+    anna?: Map<number, AnnaSummary>;
     capacity: DayCapacity;
     limits: ChiefLimits;
     /** Задача, мотивация, итоги, отпуска и регламенты. */
@@ -379,12 +385,12 @@ export function renderChiefBrief(b: ChiefBrief): string {
     );
     if (own.length > 0) {
         lines.push('', `СОБСТВЕННЫЕ ЗВОНКИ МЕНЕДЖЕРА НА СЕГОДНЯ (${own.length}, входят в день):`);
-        for (const t of own) lines.push(` • ${poolLine(t, b.memory.get(t.orderId))}`);
+        for (const t of own) lines.push(` • ${poolLine(t, b.memory.get(t.orderId), b.anna?.get(t.orderId))}`);
     }
     lines.push('', `ЖИВЫЕ СДЕЛКИ (${active.length}):`);
-    for (const t of active) lines.push(` • ${poolLine(t, b.memory.get(t.orderId))}`);
+    for (const t of active) lines.push(` • ${poolLine(t, b.memory.get(t.orderId), b.anna?.get(t.orderId))}`);
     lines.push('', `РАБОТА ВДОЛГУЮ (${long.length}):`);
-    for (const t of long) lines.push(` • ${poolLine(t, b.memory.get(t.orderId))}`);
+    for (const t of long) lines.push(` • ${poolLine(t, b.memory.get(t.orderId), b.anna?.get(t.orderId))}`);
 
     // --- То, на что он опирается ---
     if (c.playbook && c.playbook.length > 0) {

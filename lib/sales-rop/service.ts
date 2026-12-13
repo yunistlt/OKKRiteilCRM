@@ -18,6 +18,7 @@ import { absenceOn, absentToday, loadAbsences, nextAbsence, type Absence } from 
 import { lastWeek, loadWeek } from '@/lib/sales-rop/load-review';
 import { listBlocks } from '@/lib/salary/blocks/registry';
 import { adviseTask, clientKeyForOrder } from '@/lib/sales-rop/task-advisor';
+import { loadAnnaSummaries } from '@/lib/sales-rop/anna';
 import { computeTaskResults } from '@/lib/sales-rop/task-result';
 import type { PresaleOrder, Task, Thresholds } from '@/lib/sales-rop/rules';
 import {
@@ -1500,12 +1501,14 @@ export async function runMorning(today: string, opts: { dryRun?: boolean } = {})
                 candidates.map((t) => t.orderId),
                 { today, days: settings.chiefMemoryDays },
             ).catch(() => new Map());
+            const anna = await loadAnnaSummaries(candidates.map((t) => t.orderId)).catch(() => new Map());
 
             const decided = await decideDay({
                 managerName: who,
                 today,
                 pool: candidates,
                 memory,
+                anna,
                 capacity: cap,
                 limits,
                 context: shared

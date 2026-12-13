@@ -7,6 +7,7 @@ import { generateEmbedding, formatExampleForEmbedding } from './embeddings';
 import { ANNA_INSIGHT_PROMPT } from './prompts';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { cachedAiResult } from '@/lib/ai-cache';
+import { INSIGHT_SOURCE } from './insight-source';
 import { getOpenAIClient } from '@/utils/openai';
 
 let _openai: OpenAI | null = null;
@@ -21,6 +22,8 @@ function getOpenAI() {
 // gpt-4.1, а не 4o-mini: на сравнении 13.12.2026 младшая путала срочность по
 // старым срокам и дописывала общие советы. ≈1,4 цента за сводку.
 const INSIGHT_MODEL = 'gpt-4.1';
+
+export { INSIGHT_SOURCE } from './insight-source';
 
 export interface BusinessInsights {
     lpr?: {
@@ -54,6 +57,8 @@ export interface BusinessInsights {
     };
     summary: string;
     last_processed_event_id?: string;
+    /** Чем собрана сводка; см. INSIGHT_SOURCE. */
+    source?: string;
 }
 
 export interface InsightAnalysisResult {
@@ -156,6 +161,8 @@ export async function runInsightAnalysisDetailed(orderId: number): Promise<Insig
             if (!insights.customer_profile) insights.customer_profile = {};
             insights.customer_profile.total_orders = input.customerOrdersCount;
         }
+
+        insights.source = INSIGHT_SOURCE;
 
         // 4. Save to Database
         await supabase
