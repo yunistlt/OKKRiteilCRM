@@ -1,14 +1,22 @@
-"""Проверка бота без телефона: изображает Asterisk и клиента по AudioSocket."""
-import asyncio, struct, time, uuid, os
-import numpy as np, torch
+"""Проверка бота без телефона: изображает Asterisk и клиента по AudioSocket.
+
+Клиент отвечает фразами из ANSWERS; на одной из них перебивает бота (BARGE_AT).
+Голос «клиента» — Silero, только для проверки.
+"""
+import asyncio, os, struct, time, uuid
+import torch
 
 torch.set_num_threads(2)
 TTS, _ = torch.hub.load("snakers4/silero-models", "silero_tts", language="ru", speaker="v4_ru", trust_repo=True)
 ANSWERS = [
     "Да, здравствуйте. Нам нужен шкаф для хранения легковоспламеняющихся жидкостей.",
-    "Два шкафа, на склад лакокрасочных материалов, объём примерно по двести литров.",
+    "А сколько такой шкаф стоит?",
+    "Два шкафа, на склад лакокрасочных материалов, примерно по двести литров.",
     "Лучше завтра после обеда.",
+    "Меня зовут Сергей, компания Стройресурс.",
+    "Нет, спасибо, всё.",
 ]
+BARGE_AT = 2  # на этом ответе клиент перебивает бота через секунду
 
 
 def pcm(text):
@@ -20,7 +28,22 @@ async def main():
     r, w = await asyncio.open_connection("127.0.0.1", int(os.environ.get("BOT_PORT", "9092")))
     w.write(b"\x01" + struct.pack(">H", 16) + uuid.uuid4().bytes)
     silence = b"\x00" * 320
-    got = 0
+    state = {"last": time.monotonic(), "spoke": False, "bye": False}
+
+    async def reader():
+        try:
+            while True:
+                head = await r.readexactly(3)
+                size = struct.unpack(">H", head[1:])[0]
+                if size:
+                    await r.readexactly(size)
+                if head[0] == 0x00:
+                    state["bye"] = True
+                    return
+                state["spoke"] = True
+                state["last"] = time.monotonic()
+        except asyncio.IncompleteReadError:
+            state["bye"] = True
 
     async def send(data):
         for i in range(0, len(data), 320):
@@ -28,32 +51,36 @@ async def main():
             await w.drain()
             await asyncio.sleep(0.02)
 
-    async def wait_bot():
-        """Шлёт тишину, пока бот говорит; возвращает, когда бот замолчал на 0,5 с."""
-        last = time.monotonic(); spoke = False
-        while True:
-            try:
-                head = await asyncio.wait_for(r.readexactly(3), timeout=0.02)
-                size = struct.unpack(">H", head[1:])[0]
-                body = await r.readexactly(size) if size else b""
-                if head[0] == 0x00:
-                    return False
-                spoke = True; last = time.monotonic()
-            except asyncio.TimeoutError:
-                w.write(b"\x10" + struct.pack(">H", 320) + silence); await w.drain()
-                if spoke and time.monotonic() - last > 0.5:
-                    return True
-            except asyncio.IncompleteReadError:
-                return False
+    async def wait_bot(barge_after=None):
+        """Шлёт тишину, пока бот говорит. barge_after — перебить через N секунд после начала речи бота."""
+        state["spoke"] = False
+        started = None
+        while not state["bye"]:
+            await send(silence)
+            if state["spoke"] and started is None:
+                started = time.monotonic()
+            if barge_after and started and time.monotonic() - started > barge_after:
+                return True
+            if state["spoke"] and time.monotonic() - state["last"] > 0.5:
+                return True
+        return False
 
-    for ans in ANSWERS:
+    rd = asyncio.create_task(reader())
+    for i, ans in enumerate(ANSWERS):
         t = time.monotonic()
-        if not await wait_bot():
+        if not await wait_bot(1.0 if i == BARGE_AT else None):
             break
-        await asyncio.sleep(0.3)
-        await send(pcm(ans) + silence * 60)
-        print("клиент сказал:", ans, flush=True)
+        audio = pcm(ans)
+        print(("клиент перебил: " if i == BARGE_AT else "клиент: ") + ans, flush=True)
+        await send(audio + silence * 5)
+        t_end = time.monotonic()
+        state["spoke"] = False
+        while not state["spoke"] and not state["bye"]:
+            await send(silence)
+        t_reply = time.monotonic() - t_end
+        print(f"   бот заговорил через {t_reply:.1f} с", flush=True)
     await wait_bot()
+    rd.cancel()
     w.close()
 
 
