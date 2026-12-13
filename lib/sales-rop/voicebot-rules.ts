@@ -63,17 +63,38 @@ export type BotCandidate = {
     firstMissedAt: string;
     lastMissedAt: string;
     botCalled: boolean;
+    /** Смещение клиента от Москвы в часах; null — не известно. */
+    clientShift?: number | null;
 };
+
+/**
+ * Рабочее время у клиента (владелец 13.12.2026: «сама звонить только в рабочее
+ * время с учётом часового пояса»). shift — смещение клиента от Москвы в часах,
+ * null — пояс не известен (мобильный без региона): тогда хватает того, что
+ * сейчас рабочее время в Москве, его проверяют до выбора задачи.
+ */
+export function clientWorkHour(shift: number | null | undefined, now: Date, hours: { from: number; to: number }): boolean {
+    if (shift === null || shift === undefined) return true;
+    const msk = new Date(now.getTime() + 3 * 3600e3);
+    const local = (((msk.getUTCHours() + shift) % 24) + 24) % 24 + msk.getUTCMinutes() / 60;
+    return local >= hours.from && local < hours.to;
+}
 
 /**
  * Какую задачу отдать боту сейчас: открытая, новый номер, бот ещё не звонил,
  * менеджер ещё не набирал, прошла пауза после пропущенного (человек мог
- * перезвонить сам) и звонок не старше maxAgeMinutes. Свежий — первым.
+ * перезвонить сам), звонок не старше maxAgeMinutes и у клиента рабочее время.
+ * Свежий — первым.
  */
-export function pickBotTask<T extends BotCandidate>(tasks: T[], now: Date, opts: { graceSeconds: number; maxAgeMinutes: number }): T | null {
+export function pickBotTask<T extends BotCandidate>(
+    tasks: T[],
+    now: Date,
+    opts: { graceSeconds: number; maxAgeMinutes: number; clientHours?: { from: number; to: number } },
+): T | null {
     const nowMs = now.getTime();
     const fit = tasks.filter((t) => {
         if (t.state !== 'open' || !t.orderCreated || t.clientKnown || t.botCalled || t.attempts > 0) return false;
+        if (opts.clientHours && !clientWorkHour(t.clientShift, now, opts.clientHours)) return false;
         const last = new Date(t.lastMissedAt).getTime();
         if (nowMs - last < opts.graceSeconds * 1000) return false;
         return nowMs - last <= opts.maxAgeMinutes * 60e3;

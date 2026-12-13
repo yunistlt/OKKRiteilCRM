@@ -26,6 +26,9 @@ import {
     loadStoredTasks,
 } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isWorkTime } from '@/lib/sales-rop/missed-calls-rules';
+import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
+import { DEFAULT_NOW_SETTINGS } from '@/lib/sales-rop/now-rules';
 import {
     botSummary,
     dialNumber,
@@ -53,6 +56,18 @@ export async function loadVoicebotSettings(): Promise<VoicebotSettings> {
     };
 }
 
+/** Рабочие часы клиента — те же, что в «Моём дне» (now_client_from / now_client_to). */
+async function loadClientHours(): Promise<{ from: number; to: number }> {
+    const { data } = await supabase.from('sales_rop_settings').select('key, value').in('key', ['now_client_from', 'now_client_to']);
+    const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), Number(r.value)]));
+    const from = map.get('now_client_from');
+    const to = map.get('now_client_to');
+    return {
+        from: Number.isFinite(from) ? (from as number) : DEFAULT_NOW_SETTINGS.clientFrom,
+        to: Number.isFinite(to) ? (to as number) : DEFAULT_NOW_SETTINGS.clientTo,
+    };
+}
+
 export type BotClaim =
     | { task: null; reason: string }
     | {
@@ -67,6 +82,8 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
     const s = await loadMissedSettings();
     if (!s.enabled) return { task: null, reason: 'задачи пропущенных выключены' };
     if (!isWorkTime(now, s.hours)) return { task: null, reason: 'нерабочее время' };
+    const mskDate = new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
+    if (!isWorkingDay(mskDate, await loadWorkCalendar())) return { task: null, reason: 'нерабочий день' };
 
     // Свежие задачи (с запасом на паузу) — старее бот не берёт.
     const since = new Date(now.getTime() - (vb.maxAgeMinutes + 60) * 60e3).toISOString();
@@ -74,10 +91,26 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
     if (!stored.length) return { task: null, reason: 'нет новых номеров' };
 
     const { tasks } = await evaluateStored(stored, s, now, false);
-    const pick = pickBotTask(tasks.map((t) => ({ ...t, botCalled: Boolean(t.bot) })), now, {
-        graceSeconds: s.graceSeconds,
-        maxAgeMinutes: vb.maxAgeMinutes,
-    });
+    // Часовой пояс клиента: по коду городского номера, мобильный — по региону доставки заказа.
+    const shiftByPhone = new Map(tasks.map((t) => [t.id, moscowShift(t.phone)]));
+    const needRegion = tasks.filter((t) => shiftByPhone.get(t.id) === null && t.orderId).map((t) => Number(t.orderId));
+    const regionByOrder = new Map<number, string | null>();
+    if (needRegion.length) {
+        const { data: rows } = await supabase
+            .from('orders')
+            .select('id, region:raw_payload->delivery->address->>region')
+            .in('id', needRegion);
+        for (const r of (rows ?? []) as any[]) regionByOrder.set(Number(r.id), r.region ?? null);
+    }
+    const pick = pickBotTask(
+        tasks.map((t) => ({
+            ...t,
+            botCalled: Boolean(t.bot),
+            clientShift: shiftByPhone.get(t.id) ?? (t.orderId ? moscowShiftByRegion(regionByOrder.get(Number(t.orderId))) : null),
+        })),
+        now,
+        { graceSeconds: s.graceSeconds, maxAgeMinutes: vb.maxAgeMinutes, clientHours: await loadClientHours() },
+    );
     if (!pick) return { task: null, reason: 'некому звонить' };
     const dial = dialNumber(pick.phone);
     if (!dial) return { task: null, reason: 'номер не набрать' };

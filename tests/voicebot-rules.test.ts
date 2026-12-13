@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botSummary, dialNumber, pickBotTask, withoutBotCalls, type BotCandidate } from '@/lib/sales-rop/voicebot-rules';
+import { botSummary, clientWorkHour, dialNumber, pickBotTask, withoutBotCalls, type BotCandidate } from '@/lib/sales-rop/voicebot-rules';
 
 const now = new Date('2026-12-14T08:00:00Z'); // 11:00 МСК
 const base: BotCandidate = {
@@ -22,6 +22,12 @@ describe('pickBotTask — кому звонит помощник', () => {
     it('пауза после пропущенного и предел давности', () => {
         expect(pickBotTask([{ ...base, lastMissedAt: '2026-12-14T07:59:30Z' }], now, opts)).toBeNull();
         expect(pickBotTask([{ ...base, lastMissedAt: '2026-12-14T05:00:00Z' }], now, opts)).toBeNull();
+    });
+    it('у клиента нерабочее время — не берёт (11:00 МСК: Владивосток 18:00, Калининград 10:00)', () => {
+        const hours = { graceSeconds: 60, maxAgeMinutes: 120, clientHours: { from: 9, to: 18 } };
+        expect(pickBotTask([{ ...base, clientShift: 7 }], now, hours)).toBeNull();
+        expect(pickBotTask([{ ...base, clientShift: -1 }], now, hours)?.id).toBe(1);
+        expect(pickBotTask([{ ...base, clientShift: null }], now, hours)?.id).toBe(1);
     });
     it('свежий — первым', () => {
         const pick = pickBotTask([base, { ...base, id: 2, lastMissedAt: '2026-12-14T07:55:00Z' }], now, opts);
@@ -57,5 +63,21 @@ describe('dialNumber и botSummary', () => {
         expect(botSummary({ ...b, facts: { kind: 'spam', summary: 'реклама сайта' } })).toContain('не клиент');
         expect(botSummary({ ...b, outcome: null })).toBe('Голосовой помощник сейчас звонит клиенту.');
         expect(botSummary(null)).toBeNull();
+    });
+});
+
+describe('clientWorkHour — рабочее время у клиента', () => {
+    const h = { from: 9, to: 18 };
+    it('Москва 08:30 — рано, 09:00 — можно, 18:00 — поздно', () => {
+        expect(clientWorkHour(0, new Date('2026-12-14T05:30:00Z'), h)).toBe(false);
+        expect(clientWorkHour(0, new Date('2026-12-14T06:00:00Z'), h)).toBe(true);
+        expect(clientWorkHour(0, new Date('2026-12-14T15:00:00Z'), h)).toBe(false);
+    });
+    it('Новосибирск +4: 10:00 МСК = 14:00 — можно; 15:00 МСК = 19:00 — нельзя', () => {
+        expect(clientWorkHour(4, new Date('2026-12-14T07:00:00Z'), h)).toBe(true);
+        expect(clientWorkHour(4, new Date('2026-12-14T12:00:00Z'), h)).toBe(false);
+    });
+    it('пояс не известен — решает рабочее время Москвы', () => {
+        expect(clientWorkHour(null, new Date('2026-12-14T20:00:00Z'), h)).toBe(true);
     });
 });
