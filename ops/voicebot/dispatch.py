@@ -1,7 +1,7 @@
 """Диспетчер голосового бота: берёт у ОКК задачу «перезвонить» и звонит.
 
 Цикл раз в 20 с (≈3 запроса в минуту, только пока ОКК отвечает «рабочее время»):
-  1. GET  {OKK}/api/telphin/voicebot/claim → задача (новый номер) + тексты Ирины из настроек.
+  1. GET  {OKK}/api/telphin/voicebot/claim → задача (новый номер) + тексты Василисы из настроек.
   2. tasks/<uuid>.json → звонок через Asterisk (call file), CALL_UUID=<uuid>.
      Бот (bot.py) по UUID находит задачу, отмечает .started, в конце пишет .result.json.
   3. POST {OKK}/api/telphin/voicebot/result — итог. Не взяли трубку → no_answer.

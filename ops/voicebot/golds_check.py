@@ -1,10 +1,10 @@
-"""Эталон разговоров Ирины (голд, утверждён владельцем 13.12.2026).
+"""Эталон разговоров Василисы (голд, утверждён владельцем 13.12.2026).
 
 Прогоняет сценарии fake_call.py через живого бота и сверяет с правилами эталона.
 Запускать после любой правки текстов (bot.py или настройки ИИ-РОП):
     venv/bin/python golds_check.py            # проверить
     venv/bin/python golds_check.py --save     # перезаписать эталон (только по слову владельца)
-Эталон в репозитории: golds/GOLD_VOICEBOT_IRINA.md и golds/voicebot/gold-<сценарий>.json/.wav.
+Эталон в репозитории: golds/GOLD_VOICEBOT_VASILISA.md и golds/voicebot/gold-<сценарий>.json/.wav.
 На сервере бота копия лежит в /root/voicebot/golds/.
 """
 import glob, json, os, shutil, subprocess, sys, time
@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 GOLDS = ROOT / "golds"
-GREETING = "Добрый день, компания ЗМК, меня зовут Ирина, вы звонили нам. Слушаю вас."
+GREETING = "Добрый день, компания ЗМК, меня зовут Василиса, вы звонили нам. Слушаю вас."
 
 # Что обязано быть в каждом сценарии.
 RULES = {
@@ -60,7 +60,7 @@ def main():
     for sc in RULES:
         d = run(sc)
         bad = check(sc, d)
-        lines = [f"{'Ирина' if x['who'] == 'bot' else 'Клиент'}: {x['text']}" for x in d["dialog"] if x.get("text")]
+        lines = [f"{'Василиса' if x['who'] == 'bot' else 'Клиент'}: {x['text']}" for x in d["dialog"] if x.get("text")]
         print(("✅" if not bad else "❌"), sc, "; ".join(bad))
         for l in lines:
             print("   ", l)
