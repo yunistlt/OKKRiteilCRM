@@ -72,7 +72,6 @@ export type MissedSettings = {
     /** Голосовой помощник Василиса: пока она может позвонить, задача ждёт её, а не менеджера. */
     bot: {
         enabled: boolean;
-        maxAgeMinutes: number;
         /** Коды статусов: заказ в рекламации → Василиса соединяет со специалистом по рекламациям. */
         complaintStatuses: Set<string>;
         /** Коды статусов: заказ в производстве / доставке → Василиса соединяет с логистом. */
@@ -121,7 +120,6 @@ export async function loadMissedSettings(): Promise<MissedSettings> {
         statusBlocks,
         bot: {
             enabled: map.get('voicebot_enabled') === 'true',
-            maxAgeMinutes: num('voicebot_max_age_minutes', 120) || 120,
             complaintStatuses: codeList(map.get('voicebot_complaint_statuses')),
             shippingStatuses: codeList(map.get('voicebot_shipping_statuses')),
         },
@@ -714,7 +712,7 @@ export async function loadMissedForManager(params: {
     const now = params.now ?? new Date();
     const { tasks } = await evaluateStored(relevant, settings, now, params.refresh);
     // Пока задачу может взять Василиса, менеджер её не видит.
-    const botOpts = { enabled: settings.bot.enabled, maxAgeMinutes: settings.bot.maxAgeMinutes, officeHours: settings.hours };
+    const botOpts = { enabled: settings.bot.enabled };
     return tasks
         .filter((t) => !awaitingBot(t, now, botOpts))
         .filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo));

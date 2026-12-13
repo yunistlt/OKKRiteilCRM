@@ -82,7 +82,7 @@ npx tsx --env-file=.env.local scripts/missed-calls-backfill.ts 2026-11-23 2026-1
 | `lib/sales-rop/voicebot.ts` | claim / result, сообщение менеджеру |
 | `/api/telphin/voicebot/claim`, `/result` | вход сервера бота, ключ `x-worker-token` = `STT_WORKER_TOKEN` |
 | события `missed_bot_call`, `missed_bot_result` | в `sales_rop_now_event`, своих таблиц нет |
-| настройки ИИ-РОП «Пропущенные звонки» | `voicebot_enabled` (выкл.), `voicebot_max_age_minutes`, `voicebot_greeting`, `voicebot_prompt` |
+| настройки ИИ-РОП «Пропущенные звонки» | `voicebot_enabled`, `voicebot_greeting`, `voicebot_prompt` |
 | `ops/voicebot/` | бот (Asterisk + AudioSocket + GigaAM + YandexGPT + голос Яндекса) и диспетчер |
 
 Исходящие на номер в окне звонка бота (взял −30 с … итог +90 с) вырезаются из
