@@ -2,7 +2,7 @@ import { ANNA_INSIGHT_PROMPT, DEFAULT_ROUTING_PROMPT } from '@/lib/prompts';
 import { DEFAULT_LEGAL_PROMPTS } from '@/lib/legal-consultant-ai';
 
 export type AgentStatus = 'production' | 'foundation' | 'planned';
-export type AgentDomain = 'ОКК' | 'Legal' | 'Support' | 'Секретариат';
+export type AgentDomain = 'ОКК' | 'Продажи' | 'Legal' | 'Support' | 'Секретариат';
 
 export type AgentProfile = {
     id: string;
@@ -33,7 +33,7 @@ export const AGENT_STATUS_STYLES: Record<AgentStatus, string> = {
     planned: 'bg-slate-100 text-slate-700 border-slate-200',
 };
 
-export const AGENT_DOMAINS: AgentDomain[] = ['ОКК', 'Legal', 'Support', 'Секретариат'];
+export const AGENT_DOMAINS: AgentDomain[] = ['ОКК', 'Продажи', 'Legal', 'Support', 'Секретариат'];
 
 /** Агенты с детальным экраном по клику на карточку (href = /agents/<id>). */
 export const AGENT_DETAIL_IDS = new Set<string>(['katerina']);
@@ -155,6 +155,31 @@ export const AGENT_PROFILES: AgentProfile[] = [
         promptLabel: 'Operational Contract',
         promptText: 'ETL и fact-collection контур. Основная задача — качать любой чих из RetailCRM, синхронизировать историю и подготавливать структурированные данные для остальных агентов.',
         routes: ['/okk','/okk/audit'],
+    },
+    {
+        id: 'irina',
+        name: 'Ирина',
+        role: 'ИИ-менеджер: голосовой помощник',
+        domain: 'Продажи',
+        avatarSrc: '/images/agents/irina.svg',
+        status: 'production',
+        summary: 'Первой перезванивает на пропущенный звонок с нового номера: понимает, нужна ли продукция, и соединяет клиента с менеджером заявки.',
+        responsibilities: [
+            'Звонит только новым номерам, один раз, до менеджера, — в рабочие дни и в рабочие часы клиента по его часовому поясу.',
+            'Клиент → «сейчас соединю»: менеджер слышит подсказку, кто звонит и что нужно, и берёт разговор.',
+            'Реклама и предложения → вежливо просит прислать на почту с сайта; ошибся номером — извиняется.',
+            'Цены и сроки не называет — это говорит менеджер.',
+        ],
+        connections: [
+            'Задачи берёт у Романа из «Пропущенных звонков»; итог разговора — строкой в карточке «Мой день» и сообщением менеджеру.',
+            'Менеджер взял трубку после соединения — задача «перезвонить» закрыта разговором.',
+            'Голос — Яндекс (Ирина), слух — свой сервер распознавания, звонит с добавочного 108 через Телфин.',
+        ],
+        promptLabel: 'Инструкция',
+        promptText: 'Загружается из настроек ИИ-РОП → «Пропущенные звонки» (приветствие и инструкция помощника).',
+        promptSourceLabel: 'Настройки ИИ-РОП',
+        promptSourceHref: '/settings/sales-rop',
+        routes: ['/settings/sales-rop'],
     },
     {
         id: 'elena',

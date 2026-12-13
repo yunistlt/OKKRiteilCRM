@@ -77,6 +77,16 @@ type TeamDay = {
     workday: { start: number; end: number };
     norms: { talks: number | null; letters: number | null; tasks: number | null; bigDeal: number };
     managers: ManagerDay[];
+    voicebot: VoicebotDay | null;
+};
+
+type VoicebotDay = {
+    enabled: boolean;
+    calls: number;
+    transferred: number;
+    notClient: number;
+    noAnswer: number;
+    list: Array<{ at: string; phone: string; orderId: number | null; orderNumber: string | null; manager: string | null; result: string; summary: string | null }>;
 };
 
 const KIND_LABEL: Record<Task['kind'], string> = {
@@ -351,6 +361,7 @@ export default function TeamDayClient() {
                                     </Fragment>
                                 );
                             })}
+                            {day.voicebot && <VoicebotRow v={day.voicebot} />}
                         </tbody>
                     </table>
                 </section>
@@ -665,5 +676,87 @@ function LeadsBreakdown({ m }: { m: ManagerDay }) {
                 </table>
             )}
         </div>
+    );
+}
+
+/** Ирина — ИИ-менеджер: перезванивает первой на пропущенные с новых номеров. */
+function VoicebotRow({ v }: { v: VoicebotDay }) {
+    const [open, setOpen] = useState(false);
+    const stat = (value: number, label: string, tone = 'text-gray-900') => (
+        <span className="flex items-baseline gap-1 tabular-nums">
+            <span className={`text-lg font-black ${tone}`}>{num(value)}</span>
+            <span className="text-xs text-gray-500">{label}</span>
+        </span>
+    );
+    return (
+        <Fragment>
+            <tr className="hover:bg-gray-50">
+                <td className="border-b border-gray-200 px-3 py-2 align-top">
+                    <button
+                        type="button"
+                        onClick={() => setOpen((x) => !x)}
+                        className="flex items-center gap-1 text-left font-bold text-gray-900 hover:text-blue-700"
+                    >
+                        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        Ирина
+                    </button>
+                    <p className="ml-5 text-[11px] text-gray-500">
+                        ИИ-менеджер · {v.enabled ? 'включена' : <span className="font-semibold text-red-700">выключена</span>}
+                    </p>
+                </td>
+                <td colSpan={5} className="border-b border-gray-200 px-3 py-2 align-top">
+                    <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+                        <button type="button" onClick={() => setOpen((x) => !x)} className="hover:underline" title="Звонки Ирины за день">
+                            {stat(v.list.length, 'звонков')}
+                        </button>
+                        {stat(v.calls, 'разговоров')}
+                        {stat(v.transferred, 'соединила с менеджером', v.transferred ? 'text-green-700' : 'text-gray-900')}
+                        {stat(v.notClient, 'не клиенты')}
+                        {stat(v.noAnswer, 'не дозвонилась')}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-gray-500">
+                        перезванивает первой на пропущенные с новых номеров — в рабочее время клиента
+                    </p>
+                </td>
+            </tr>
+            {open && (
+                <tr>
+                    <td colSpan={6} className="border-b border-gray-300 bg-gray-50 px-3 py-3">
+                        {v.list.length === 0 ? (
+                            <p className="text-sm text-gray-600">Сегодня Ирина ещё не звонила.</p>
+                        ) : (
+                            <table className="w-full border-collapse text-sm">
+                                <thead>
+                                    <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500">
+                                        <th className="px-2 py-1">Время</th>
+                                        <th className="px-2 py-1">Телефон</th>
+                                        <th className="px-2 py-1">Заказ</th>
+                                        <th className="px-2 py-1">Менеджер</th>
+                                        <th className="px-2 py-1">Итог</th>
+                                        <th className="px-2 py-1">Что нужно клиенту</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {v.list.map((c, i) => (
+                                        <tr key={i} className="border-t border-gray-200">
+                                            <td className="px-2 py-1 tabular-nums">
+                                                {new Date(c.at).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' })}
+                                            </td>
+                                            <td className="px-2 py-1 tabular-nums">{c.phone}</td>
+                                            <td className="px-2 py-1">
+                                                {c.orderNumber ? <>№<OrderNumberLink number={c.orderNumber} from="my-day" /></> : '—'}
+                                            </td>
+                                            <td className="px-2 py-1">{c.manager ?? '—'}</td>
+                                            <td className="px-2 py-1">{c.result}</td>
+                                            <td className="px-2 py-1 text-gray-700">{c.summary ?? '—'}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </td>
+                </tr>
+            )}
+        </Fragment>
     );
 }
