@@ -1,0 +1,114 @@
+/**
+ * Голосовой бот перезвона — чистые правила (решения владельца 13.12.2026):
+ *   • бот звонит только НОВЫМ номерам (заявка заведена по звонку, клиента не знаем);
+ *   • один звонок бота на задачу — первым, пока менеджер ещё не набирал;
+ *   • задача после бота остаётся менеджеру, с итогом разговора;
+ *   • бот звонит с добавочного менеджера (108), поэтому его звонки нельзя
+ *     принимать за разговор менеджера — они вырезаются по окну звонка бота.
+ * Сервер бота — `ops/voicebot/`, связь — `lib/sales-rop/voicebot.ts`.
+ */
+import type { RawCallLite } from '@/lib/sales-rop/missed-calls-rules';
+
+export type BotOutcome = 'done' | 'refused' | 'silent' | 'hung_up' | 'too_long' | 'no_answer' | 'failed';
+
+export type BotFacts = {
+    /** client — нужна продукция; spam — сам что-то предлагает; wrong — ошибся номером. */
+    kind?: 'client' | 'spam' | 'wrong' | 'unknown';
+    product?: string;
+    details?: string;
+    callback?: string;
+    name?: string;
+    company?: string;
+    summary?: string;
+};
+
+export type BotCallInfo = {
+    taskId: number;
+    claimedAt: string;
+    endedAt: string | null;
+    outcome: BotOutcome | null;
+    facts: BotFacts;
+    seconds: number | null;
+};
+
+/** Сколько ждём итог от бота: дольше — считаем, что звонок сорвался. */
+export const BOT_CALL_MAX_MINUTES = 6;
+
+/** Окно, в котором исходящие на номер — это бот, а не менеджер. */
+export function botWindow(b: Pick<BotCallInfo, 'claimedAt' | 'endedAt'>): { from: number; to: number } {
+    const claimed = new Date(b.claimedAt).getTime();
+    const ended = b.endedAt ? new Date(b.endedAt).getTime() : claimed + BOT_CALL_MAX_MINUTES * 60e3;
+    return { from: claimed - 30e3, to: ended + 90e3 };
+}
+
+/** Убрать из звонков номера исходящие бота — иначе его разговор закроет задачу менеджера. */
+export function withoutBotCalls(calls: RawCallLite[], bots: Array<Pick<BotCallInfo, 'claimedAt' | 'endedAt'>>): RawCallLite[] {
+    if (!bots.length) return calls;
+    const windows = bots.map(botWindow);
+    return calls.filter((c) => {
+        if (String(c.direction ?? '') !== 'outgoing' || !c.started_at) return true;
+        const t = new Date(c.started_at).getTime();
+        return !windows.some((w) => t >= w.from && t <= w.to);
+    });
+}
+
+export type BotCandidate = {
+    id: number;
+    state: string;
+    orderCreated: boolean;
+    clientKnown: boolean;
+    attempts: number;
+    firstMissedAt: string;
+    lastMissedAt: string;
+    botCalled: boolean;
+};
+
+/**
+ * Какую задачу отдать боту сейчас: открытая, новый номер, бот ещё не звонил,
+ * менеджер ещё не набирал, прошла пауза после пропущенного (человек мог
+ * перезвонить сам) и звонок не старше maxAgeMinutes. Свежий — первым.
+ */
+export function pickBotTask<T extends BotCandidate>(tasks: T[], now: Date, opts: { graceSeconds: number; maxAgeMinutes: number }): T | null {
+    const nowMs = now.getTime();
+    const fit = tasks.filter((t) => {
+        if (t.state !== 'open' || !t.orderCreated || t.clientKnown || t.botCalled || t.attempts > 0) return false;
+        const last = new Date(t.lastMissedAt).getTime();
+        if (nowMs - last < opts.graceSeconds * 1000) return false;
+        return nowMs - last <= opts.maxAgeMinutes * 60e3;
+    });
+    fit.sort((a, b) => b.lastMissedAt.localeCompare(a.lastMissedAt));
+    return fit[0] ?? null;
+}
+
+/** Номер для набора: российский — 7 и десять цифр. */
+export function dialNumber(phone: string): string | null {
+    const d = String(phone ?? '').replace(/\D/g, '');
+    return d.length >= 10 ? `7${d.slice(-10)}` : null;
+}
+
+const OUTCOME_TEXT: Record<BotOutcome, string> = {
+    done: 'поговорил',
+    refused: 'клиент отказался',
+    silent: 'клиент молчал',
+    hung_up: 'клиент положил трубку',
+    too_long: 'разговор затянулся',
+    no_answer: 'не дозвонился',
+    failed: 'звонок сорвался',
+};
+
+/** Строка для менеджера: что узнал бот. */
+export function botSummary(b: BotCallInfo | null | undefined): string | null {
+    if (!b) return null;
+    if (!b.outcome) return 'Голосовой помощник сейчас звонит клиенту.';
+    const f = b.facts ?? {};
+    if (f.kind === 'spam') return `Голосовой помощник: это не клиент — ${f.summary || 'предлагал свои услуги'}. Попросил прислать предложение на почту.`;
+    if (f.kind === 'wrong') return 'Голосовой помощник: человек ошибся номером или не звонил.';
+    const parts = [
+        f.summary || f.product,
+        f.details && f.details !== f.summary ? f.details : null,
+        f.callback ? `перезвонить: ${f.callback}` : null,
+        [f.name, f.company].filter(Boolean).join(', ') || null,
+    ].filter(Boolean);
+    const head = `Голосовой помощник ${OUTCOME_TEXT[b.outcome] ?? b.outcome}`;
+    return parts.length ? `${head}: ${parts.join('; ')}.` : `${head}.`;
+}

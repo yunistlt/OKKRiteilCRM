@@ -58,6 +58,7 @@ import {
     type RetryStep,
     type WorkHours,
 } from '@/lib/sales-rop/missed-calls-rules';
+import { withoutBotCalls, type BotCallInfo, type BotFacts, type BotOutcome } from '@/lib/sales-rop/voicebot-rules';
 
 export type MissedSettings = {
     enabled: boolean;
@@ -144,6 +145,9 @@ type Decision = 'task' | 'bump' | 'skip' | 'seen';
 const EV_SEEN = 'missed_seen';
 const EV_TASK = 'missed_task';
 const EV_CLOSE = 'missed_close';
+/** Голосовой бот взял задачу и звонит / вернул итог (ops/voicebot, lib/sales-rop/voicebot.ts). */
+export const EV_BOT_CALL = 'missed_bot_call';
+export const EV_BOT_RESULT = 'missed_bot_result';
 /** Задачи старше — в разборе не участвуют: дозвон столько не живёт. */
 const TASK_LOOKBACK_DAYS = 30;
 /** manager_id события, у которого нет менеджера (журнал требует число). */
@@ -157,7 +161,7 @@ const iso = (v: unknown): string => {
 
 const mskDate = (iso: string | Date) => new Date(new Date(iso).getTime() + 3 * 3600e3).toISOString().slice(0, 10);
 
-async function addEvent(kind: string, managerId: number | null, at: string, orderId: number | null, payload: Record<string, unknown>): Promise<number> {
+export async function addEvent(kind: string, managerId: number | null, at: string, orderId: number | null, payload: Record<string, unknown>): Promise<number> {
     const { data, error } = await supabase
         .from('sales_rop_now_event')
         .insert({ manager_id: managerId ?? NO_MANAGER, plan_date: mskDate(at), order_id: orderId, kind, payload, created_by: 'missed-calls' })
@@ -184,7 +188,7 @@ async function markSeen(callId: string, key: string | null, startedAt: string, d
 }
 
 /** Задача — как её видят «Мой день» и отчёт: событие заведения + закрытие + звонки. */
-type StoredTask = {
+export type StoredTask = {
     id: number;
     managerId: number | null;
     orderId: number | null;
@@ -201,8 +205,8 @@ type StoredTask = {
 };
 
 /** Задачи из журнала: последние TASK_LOOKBACK_DAYS дней, с отметками закрытия. */
-async function loadStoredTasks(by: { keys?: string[]; managerId?: number; ids?: number[] } = {}): Promise<StoredTask[]> {
-    const since = new Date(Date.now() - TASK_LOOKBACK_DAYS * 864e5).toISOString();
+export async function loadStoredTasks(by: { keys?: string[]; managerId?: number; ids?: number[]; since?: string } = {}): Promise<StoredTask[]> {
+    const since = by.since ?? new Date(Date.now() - TASK_LOOKBACK_DAYS * 864e5).toISOString();
     let q = supabase
         .from('sales_rop_now_event')
         .select('id, manager_id, order_id, payload, created_at')
@@ -532,14 +536,49 @@ async function notifyManager(p: {
     }
 }
 
+/** Звонки бота по задачам: когда взял, когда вернул итог и что узнал. */
+export async function loadBotCalls(taskIds: number[]): Promise<Map<number, BotCallInfo>> {
+    const out = new Map<number, BotCallInfo>();
+    if (!taskIds.length) return out;
+    const since = new Date(Date.now() - TASK_LOOKBACK_DAYS * 864e5).toISOString();
+    const { data } = await supabase
+        .from('sales_rop_now_event')
+        .select('kind, payload, created_at')
+        .in('kind', [EV_BOT_CALL, EV_BOT_RESULT])
+        .gte('created_at', since)
+        .in('payload->>task_id', taskIds.map(String))
+        .order('created_at', { ascending: true });
+    for (const e of (data ?? []) as any[]) {
+        const p = e.payload ?? {};
+        const id = Number(p.task_id);
+        if (e.kind === EV_BOT_CALL) {
+            out.set(id, { taskId: id, claimedAt: iso(p.claimed_at ?? e.created_at), endedAt: null, outcome: null, facts: {}, seconds: null });
+        } else {
+            const prev = out.get(id);
+            out.set(id, {
+                taskId: id,
+                claimedAt: prev?.claimedAt ?? iso(e.created_at),
+                endedAt: iso(p.ended_at ?? e.created_at),
+                outcome: (p.outcome ?? 'failed') as BotOutcome,
+                facts: (p.facts ?? {}) as BotFacts,
+                seconds: p.seconds == null ? null : Number(p.seconds),
+            });
+        }
+    }
+    return out;
+}
+
 /** Состояние задач по звонкам: попытки, срок, закрытие. Закрытые пишутся событием. */
-async function evaluateStored(list: StoredTask[], s: MissedSettings, now: Date, write: boolean): Promise<{ tasks: MissedTask[]; closed: number }> {
+export async function evaluateStored(list: StoredTask[], s: MissedSettings, now: Date, write: boolean): Promise<{ tasks: MissedTask[]; closed: number }> {
     if (!list.length) return { tasks: [], closed: 0 };
     const calls = await callsByKey(Array.from(new Set(list.map((t) => t.phoneKey))), list.map((t) => t.firstMissedAt).sort()[0]);
+    const bots = await loadBotCalls(list.map((t) => t.id));
     let closed = 0;
     const tasks: MissedTask[] = [];
     for (const t of list) {
-        const own = calls.get(t.phoneKey) ?? [];
+        const bot = bots.get(t.id) ?? null;
+        // Бот звонит с добавочного менеджера — его разговор задачу не закрывает.
+        const own = withoutBotCalls(calls.get(t.phoneKey) ?? [], bot ? [bot] : []);
         const missed = missedFromClient(own, t.firstMissedAt);
         let state = t.state;
         let closeReason = t.closeReason;
@@ -579,6 +618,7 @@ async function evaluateStored(list: StoredTask[], s: MissedSettings, now: Date, 
             lastAttemptAt: ev.lastAttemptAt,
             nextAttemptAt: state === 'open' ? ev.nextAttemptAt : null,
             firstCallbackAt: ev.firstCallbackAt,
+            bot,
         });
     }
     return { tasks, closed };
@@ -616,6 +656,8 @@ export type MissedTask = {
     lastAttemptAt: string | null;
     nextAttemptAt: string | null;
     firstCallbackAt?: string | null;
+    /** Звонок голосового бота по задаче, если был. */
+    bot?: BotCallInfo | null;
 };
 
 /**
