@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { transferOrderManager } from '@/lib/own-crm/manager-transfer';
 import { historyActor } from '@/lib/own-crm/history-actor';
+import { isClientDevRole } from '@/lib/sales-roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,11 @@ const bodySchema = z.object({
 export async function POST(request: Request, { params }: { params: { id: string } }) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
+    // Менеджер развития менеджера заказа не меняет: его ставит ОКК при передаче
+    // в работу (владелец 13.12.2026).
+    if (isClientDevRole(session.user.role)) {
+        return NextResponse.json({ error: 'Менеджера заказа ставит ОКК при передаче в работу' }, { status: 403 });
+    }
 
     const orderKey = Number(params.id);
     if (!Number.isFinite(orderKey)) {

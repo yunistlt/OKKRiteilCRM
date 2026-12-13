@@ -23,8 +23,6 @@ type Handoff = {
     arbiterReason: string | null;
 };
 
-type Manager = { id: number; name: string };
-
 const STATE_TEXT: Record<Handoff['state'], string> = {
     handed: 'передана, ждёт решения менеджера',
     accepted: 'принята в работу',
@@ -49,8 +47,6 @@ export default function DevHandoffPanel({
     const [loaded, setLoaded] = useState(false);
     const [need, setNeed] = useState('');
     const [text, setText] = useState('');
-    const [managers, setManagers] = useState<Manager[]>([]);
-    const [toManagerId, setToManagerId] = useState('');
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState<string | null>(null);
 
@@ -67,14 +63,6 @@ export default function DevHandoffPanel({
     useEffect(() => {
         void load();
     }, [load]);
-
-    useEffect(() => {
-        if (!ownOrder || handoff || managers.length) return;
-        fetch('/api/okk/managers')
-            .then((r) => r.json())
-            .then((list) => setManagers(Array.isArray(list) ? list : []))
-            .catch(() => null);
-    }, [ownOrder, handoff, managers.length]);
 
     const send = async (body: Record<string, unknown>) => {
         setBusy(true);
@@ -111,7 +99,7 @@ export default function DevHandoffPanel({
             {!handoff && ownOrder && (
                 <div className="mt-2 space-y-2">
                     <p className="text-emerald-900">
-                        Клиент назвал потребность? Заполните заказ этой продукцией и передайте менеджеру ОП — сделку ведёт он.
+                        Клиент назвал потребность? Заполните заказ этой продукцией и передайте в работу — сделку ведёт менеджер клиента.
                     </p>
                     <textarea
                         value={need}
@@ -121,15 +109,10 @@ export default function DevHandoffPanel({
                         rows={2}
                     />
                     <div className="flex flex-wrap items-center gap-2">
-                        <select value={toManagerId} onChange={(e) => setToManagerId(e.target.value)} className="rounded-lg border border-emerald-200 bg-white px-2 py-1.5">
-                            <option value="">Кому — по общему правилу распределения</option>
-                            {managers
-                                .filter((m) => Number(m.id) !== Number(viewerManagerId))
-                                .map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                        </select>
+                        <span className="text-emerald-900">Заявка уйдёт менеджеру, за которым закреплён клиент.</span>
                         <button
                             disabled={busy}
-                            onClick={() => send({ action: 'handoff', need, toManagerId: toManagerId ? Number(toManagerId) : null })}
+                            onClick={() => send({ action: 'handoff', need })}
                             className="rounded-lg bg-emerald-700 px-4 py-1.5 font-medium text-white disabled:opacity-50"
                         >
                             Передать в работу

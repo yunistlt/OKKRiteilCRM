@@ -8,6 +8,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
+import { clientDevForeignOrder } from '@/lib/own-crm/client-dev-guard';
 import { addOwnPayment, paymentState, removeOwnPayment } from '@/lib/own-crm/payments';
 import { supabase } from '@/utils/supabase';
 import { resolveOrderRef } from '@/lib/own-crm/order-ref';
@@ -58,6 +59,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
 export async function POST(request: Request, { params }: { params: { id: string } }) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
+    { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
 
     const order = await ownOrder(params.id);
     const orderId = Number((order as any)?.id);
@@ -90,6 +92,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
 export async function DELETE(request: Request, { params }: { params: { id: string } }) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
+    { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
 
     const orderRef = await resolveOrderRef(params.id);
     const orderId = Number(orderRef?.id);

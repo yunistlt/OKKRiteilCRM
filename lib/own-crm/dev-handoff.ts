@@ -6,8 +6,9 @@
  * Как устроено:
  *   1. Менеджер развития заводит заказ на клиента и заполняет его продукцией,
  *      которую клиент назвал (конкретная потребность — товар или категория).
- *   2. «Передать в работу»: заказ уходит менеджеру ОП — тому, кого выбрали, или
- *      по общему правилу распределения (менеджеров развития там нет).
+ *   2. «Передать в работу»: заказ уходит менеджеру ОП, которого ставит ОКК, —
+ *      менеджеру, за которым закреплён клиент; не работает — по общему правилу
+ *      распределения. Выбрать менеджера руками нельзя (владелец 13.12.2026).
  *   3. Менеджер ОП принимает заявку или отклоняет её как пустую (с причиной).
  *   4. Отклонение можно оспорить — его разбирает ИИ-РОП (lib/own-crm/dev-handoff-arbiter.ts).
  *
@@ -207,10 +208,19 @@ async function cooldownDays(): Promise<number> {
 
 export type HandoffResult = { ok: true; handoff: Handoff; toManagerName: string } | { ok: false; reason: string };
 
+/** Менеджер карточки клиента, если он работает и не менеджер развития. */
+async function clientCardManager(clientId: number): Promise<number | null> {
+    const { data: card } = await supabase.from('clients').select('manager_id').eq('id', clientId).maybeSingle();
+    const id = Number(String((card as any)?.manager_id ?? '').replace(/[^0-9]/g, ''));
+    if (!id) return null;
+    if ((await getClientDevManagerIds()).has(id)) return null;
+    const { data: m } = await supabase.from('managers').select('active').eq('id', id).maybeSingle();
+    return m && (m as any).active !== false ? id : null;
+}
+
 export async function handOffOrder(params: {
     orderId: number;
     need: string;
-    toManagerId?: number | null;
     actor: Actor;
 }): Promise<HandoffResult> {
     const devId = Number(params.actor.managerId);
@@ -261,12 +271,11 @@ export async function handOffOrder(params: {
         }
     }
 
-    let toManagerId = params.toManagerId ? Number(params.toManagerId) : null;
-    if (toManagerId) {
-        if ((await getClientDevManagerIds()).has(toManagerId)) {
-            return { ok: false, reason: 'Передавать нужно менеджеру ОП' };
-        }
-    } else {
+    // Кому — решает ОКК, а не менеджер развития (владелец 13.12.2026):
+    // менеджер, за которым закреплён клиент; не работает или сам менеджер
+    // развития — по общему правилу распределения.
+    let toManagerId = await clientCardManager(clientId);
+    if (!toManagerId) {
         try {
             toManagerId = (await assignManagerForNewOrder({ phone: o.phone, email: o.email })).managerId;
         } catch (e: any) {
@@ -275,7 +284,7 @@ export async function handOffOrder(params: {
     }
 
     const { data: target } = await supabase.from('managers').select('id, first_name, last_name, active').eq('id', toManagerId).maybeSingle();
-    if (!target || (target as any).active === false) return { ok: false, reason: 'Этот менеджер не работает — выберите другого' };
+    if (!target || (target as any).active === false) return { ok: false, reason: 'Менеджер клиента не работает — сообщите РОПу' };
     const toName = [(target as any).last_name, (target as any).first_name].filter(Boolean).join(' ') || `Менеджер ${toManagerId}`;
 
     const edit = await editOrder(orderId, {

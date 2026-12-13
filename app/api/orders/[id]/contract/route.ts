@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { standardTerm } from '@/lib/legal/contract-terms';
 import { getSession } from '@/lib/auth';
+import { clientDevForeignOrder } from '@/lib/own-crm/client-dev-guard';
 import { supabase } from '@/utils/supabase';
 import { createOrderContract, CONTRACT_STATUS_LABELS } from '@/lib/legal/order-contract';
 
@@ -53,6 +54,7 @@ const CreateSchema = z.object({
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
+    { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
 
     const { id } = await params;
     const orderNumber = decodeURIComponent(String(id));

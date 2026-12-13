@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
+import { clientDevForeignOrder } from '@/lib/own-crm/client-dev-guard';
+import { isClientDevRole } from '@/lib/sales-roles';
 import { supabase } from '@/utils/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -60,6 +62,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
 
     const { id } = await params;
 
@@ -126,6 +129,16 @@ export async function PATCH(req: Request) {
 
     if (!Object.keys(patch).length) {
         return NextResponse.json({ error: 'nothing_to_update' }, { status: 400 });
+    }
+
+    // Менеджер развития в чужих заказах задачи не трогает (владелец 13.12.2026).
+    if (isClientDevRole(session.user?.role)) {
+        const { data: task } = await supabase.from('order_tasks').select('order_number').eq('id', body.id).maybeSingle();
+        const { data: order } = task
+            ? await supabase.from('orders').select('order_id').eq('number', String((task as any).order_number)).limit(1).maybeSingle()
+            : { data: null };
+        const deny = await clientDevForeignOrder(session, (order as any)?.order_id);
+        if (deny) return deny;
     }
 
     const { data, error } = await supabase
