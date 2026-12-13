@@ -40,6 +40,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 { name: 'Мой день', href: '/analytics', icon: '🎯', allowed: ['admin', 'okk', 'rop', 'manager'] },
                 { name: 'Заказы', href: '/orders', icon: '🧾', allowed: ['admin', 'okk', 'rop', 'manager'] },
                 { name: 'Клиенты', href: '/clients', icon: '🏢', allowed: ['admin', 'okk', 'rop', 'manager'] },
+                { name: 'Клиенты развития', href: '/clients/development', icon: '🌱', allowed: ['admin', 'rop'] },
                 { name: 'Письма', href: '/emails', icon: '✉️', allowed: ['admin', 'okk', 'rop', 'manager'] },
                 { name: 'Звонки', href: '/calls', icon: '📞', allowed: ['admin', 'okk', 'rop', 'manager'] },
                 // Файлы всех заказов одним списком: паспорт изделия ищут по

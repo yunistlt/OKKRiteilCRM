@@ -70,6 +70,8 @@ const BASE_ROUTE_RULES: RouteRule[] = [
     { prefix: '/api/files', label: 'API файлов', description: 'Список всех файлов заказов для раздела «Файлы».', category: 'ОКК', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
     { prefix: '/api/product-docs', label: 'API паспортов на продукцию', description: 'Поиск паспортов и инструкций в базе ЦехУспеха и выдача самого файла. Только чтение чужой базы.', category: 'ОКК', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
     { prefix: '/api/files/search', label: 'API поиска файлов', description: 'Поиск файла по названию во всех заказах — чтобы найти паспорт изделия, не помня номер заказа.', category: 'ОКК', allowed: ['admin', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
+    { prefix: '/clients/development', label: 'Клиенты развития', description: 'Отбор замолчавших клиентов по давности, сумме и категориям покупок и перезакрепление их на менеджера по развитию клиентов с предпросмотром.', category: 'Продажи', allowed: ['admin', 'rop'] },
+    { prefix: '/api/clients/development', label: 'API клиентов развития', description: 'Отбор клиентов развития, предпросмотр и перезакрепление, передача разбуженного клиента в работу.', category: 'Продажи', allowed: ['admin', 'rop'] },
     { prefix: '/api/clients', label: 'API клиентов', description: 'Данные реестра и карточки клиента.', category: 'ОКК', allowed: ['admin', 'buhgalter', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
     /**
      * Уставные документы компании для клиента. Маршрут публичный — его
