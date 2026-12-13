@@ -36,7 +36,6 @@ import { sendNotification } from '@/lib/notify/send';
 import { findOrdersByPhone } from '@/lib/orders-by-phone';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { isClientDevManager } from '@/lib/client-dev-managers';
-import { createMissedCallLead } from '@/lib/retailcrm/leads';
 import { plural } from '@/lib/sales-rop/rules';
 import {
     calledExtensions,
@@ -492,9 +491,9 @@ type Target = {
  *   • Номер известен — менеджеру его последнего живого заказа (живой — в
  *     статусе, который идёт в «Мой день»); живых нет — последнего заказа.
  *     Менеджер уволен или выключен — общее правило распределения.
- *   • Номер новый — заявка «Новая»; менеджер — тот, кому шёл звонок (один
- *     добавочный менеджера в ногах звонка), иначе это общая линия —
- *     распределение по общему правилу всех потоков заявок.
+ *   • Номер новый — только задача «перезвонить», заказа нет (владелец
+ *     13.12.2026): менеджер — тот, кому шёл звонок (один добавочный
+ *     менеджера в ногах звонка), иначе общая линия — общее правило.
  */
 async function resolveTarget(params: { phone: string; call: RawCallLite; settings: MissedSettings }): Promise<Target> {
     const orders = await findOrdersByPhone(params.phone, {
@@ -543,30 +542,21 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
         if (ids.length === 1) candidate = ids[0];
     }
 
-    try {
-        const lead = await createMissedCallLead({ phone: params.phone, managerId: candidate, callStartedAt: String(params.call.started_at) });
-        return {
-            managerId: lead.managerId,
-            reason: candidate && lead.managerId === candidate ? 'Новый номер — тому, кому шёл звонок' : 'Новый номер, общая линия — по правилу распределения заявок',
-            orderId: lead.id,
-            orderNumber: lead.number,
-            orderCreated: true,
-            clientKnown: false,
-            client: null,
-        };
-    } catch (e: any) {
-        // Заявка не завелась — задачу всё равно ставим: номер терять нельзя.
-        const assignment = await assignManagerForNewOrder({ managerId: candidate, phone: params.phone }).catch(() => null);
-        return {
-            managerId: assignment?.managerId ?? candidate,
-            reason: `Заявка не завелась (${String(e?.message ?? e).slice(0, 120)}) — задача без заказа`,
-            orderId: null,
-            orderNumber: null,
-            orderCreated: false,
-            clientKnown: false,
-            client: null,
-        };
-    }
+    // Номер новый — только задача «перезвонить», без заказа (владелец
+    // 13.12.2026, вариант 1): пропущенный может быть спамом. Заказ заводит
+    // Василиса, когда выяснила, что нужна продукция, или менеджер после разговора.
+    const assignment = await assignManagerForNewOrder({ managerId: candidate, phone: params.phone }).catch(() => null);
+    return {
+        managerId: assignment?.managerId ?? candidate,
+        reason: candidate && assignment?.managerId === candidate
+            ? 'Новый номер — тому, кому шёл звонок; заказ заведут после разговора'
+            : `Новый номер, общая линия — ${assignment?.reason ?? 'по правилу распределения'}; заказ заведут после разговора`,
+        orderId: null,
+        orderNumber: null,
+        orderCreated: false,
+        clientKnown: false,
+        client: null,
+    };
 }
 
 async function notifyManager(p: {
@@ -581,7 +571,7 @@ async function notifyManager(p: {
         ? p.orderCreated
             ? `Номер новый — заведена заявка №${p.orderNumber}.`
             : `Заказ №${p.orderNumber}${p.client ? ` — ${p.client}` : ''}.`
-        : '';
+        : 'Номер новый — заказа нет: если это заявка, заведите заказ после разговора.';
     const text = [
         `📞 Пропущенный звонок в ${moscowClock(p.startedAt)} с ${formatPhone(p.phone)}.`,
         order,

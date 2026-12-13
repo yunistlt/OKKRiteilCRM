@@ -80,7 +80,8 @@ export type ServiceKind = Exclude<TransferRoute, 'sales'>;
 
 /** Задача — Василисы: новый номер или известный с заказом в рекламации / производстве. */
 export function isBotTask(t: { orderCreated: boolean; clientKnown: boolean; service?: ServiceKind | null }): boolean {
-    return (t.orderCreated && !t.clientKnown) || Boolean(t.service);
+    // Новый номер — с заказом-заготовкой (до 13.12.2026) или без заказа.
+    return !t.clientKnown || Boolean(t.service);
 }
 
 /**

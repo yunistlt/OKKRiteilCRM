@@ -14,10 +14,14 @@ describe('pickBotTask — кому звонит помощник', () => {
     });
     it('свой клиент, уже звонил бот, менеджер уже набирал, закрыта — не берёт', () => {
         expect(pickBotTask([{ ...base, clientKnown: true }], now, opts)).toBeNull();
-        expect(pickBotTask([{ ...base, orderCreated: false }], now, opts)).toBeNull();
         expect(pickBotTask([{ ...base, botCalled: true }], now, opts)).toBeNull();
         expect(pickBotTask([{ ...base, attempts: 1 }], now, opts)).toBeNull();
         expect(pickBotTask([{ ...base, state: 'talked' }], now, opts)).toBeNull();
+    });
+    it('новый номер без заказа (с 13.12.2026) — тоже звонит Василиса', () => {
+        expect(pickBotTask([{ ...base, orderCreated: false }], now, opts)?.id).toBe(1);
+        expect(isBotTask({ orderCreated: false, clientKnown: false })).toBe(true);
+        expect(isBotTask({ orderCreated: false, clientKnown: true })).toBe(false);
     });
     it('пауза после пропущенного; давность не ограничена (владелец 13.12.2026)', () => {
         expect(pickBotTask([{ ...base, lastMissedAt: '2026-12-14T07:59:30Z' }], now, opts)).toBeNull();

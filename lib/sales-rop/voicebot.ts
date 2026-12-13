@@ -32,6 +32,7 @@ import { DEFAULT_NOW_SETTINGS } from '@/lib/sales-rop/now-rules';
 import { busyExtensions } from '@/lib/telphin';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { editOrder } from '@/lib/own-crm/edit-order';
+import { createCallLead } from '@/lib/retailcrm/leads';
 import {
     isBotTask,
     type ServiceKind,
@@ -252,7 +253,8 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
     // Реклама и ошибка номером — не клиент; свои клиенты и рекламации — без передачи.
     let managerId = task.managerId;
     const kind = input.facts?.kind;
-    const newLead = task.orderCreated && !task.clientKnown && !task.service;
+    const newNumber = !task.clientKnown && !task.service;
+    const newLead = newNumber && Boolean(task.orderId);
     const move = async (pick: () => Promise<{ managerId: number; reason: string } | null>) => {
         try {
             const to = await pick();
@@ -261,6 +263,26 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
             console.warn('[voicebot] заявку не передали:', e?.message);
         }
     };
+    // Новый номер без заказа (с 13.12.2026): задача — так же, как заявка выше;
+    // заказ заводим, только когда это заявка: соединила с менеджером или клиенту
+    // нужна продукция. Реклама, ошибка номером, отказ, недозвон — без заказа.
+    const noOrder = newNumber && !task.orderId;
+    let orderNumber = task.orderNumber;
+    if (noOrder && input.outcome === 'transferred' && input.answeredBy) {
+        await move(() => managerByExtension(input.answeredBy as string));
+    } else if (noOrder && input.outcome !== 'transferred' && kind !== 'spam' && kind !== 'wrong') {
+        await move(async () => {
+            const a = await assignManagerForNewOrder({});
+            return { managerId: a.managerId, reason: `Василиса не соединила — по правилу распределения: ${a.reason}` };
+        });
+    }
+    if (noOrder && kind !== 'spam' && kind !== 'wrong' && (input.outcome === 'transferred' || kind === 'client')) {
+        try {
+            orderNumber = await openLead(task, managerId, input.facts ?? {});
+        } catch (e: any) {
+            console.warn('[voicebot] заказ по звонку не завёлся:', e?.message);
+        }
+    }
     if (newLead && input.outcome === 'transferred' && input.answeredBy) {
         await move(() => managerByExtension(input.answeredBy as string));
     } else if (newLead && input.outcome !== 'transferred' && kind !== 'spam' && kind !== 'wrong') {
@@ -279,7 +301,7 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
     // Пока звонила Василиса, менеджер о задаче не знал — сообщаем при любом исходе, кроме соединения.
     // Рекламация / производство — продажам не пишем (владелец 13.12.2026: «никуда»).
     if (managerId && input.outcome !== 'transferred' && !task.service) {
-        const order = task.orderNumber ? ` (заявка №${task.orderNumber})` : '';
+        const order = orderNumber ? ` (заявка №${orderNumber})` : '';
         try {
             await sendNotification('sales.missed_call_dm', `🤖 ${formatPhone(task.phone)}${order}\n${summary}\nЗадача «перезвонить» — у вас в «Моём дне».`, {
                 managerId,
@@ -290,6 +312,32 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         }
     }
     return { ok: true };
+}
+
+/**
+ * Заказ по звонку Василисы: заявка подтверждена разговором. Заводится на
+ * менеджера задачи и привязывается к ней.
+ */
+async function openLead(
+    task: { id: number; phone: string; firstMissedAt: string },
+    managerId: number | null,
+    facts: BotFacts,
+): Promise<string> {
+    const summary = [facts.product && `Нужно: ${facts.product}`, facts.details, facts.callback && `Перезвонить: ${facts.callback}`, facts.summary]
+        .filter(Boolean)
+        .join('. ') || 'Василиса выяснила, что нужна наша продукция.';
+    const lead = await createCallLead({
+        phone: task.phone,
+        managerId,
+        callStartedAt: task.firstMissedAt,
+        summary: `Пропущенный звонок, перезвонила Василиса. ${summary}`,
+        clientName: facts.name ?? null,
+        company: facts.company ?? null,
+    });
+    const { data: row } = await supabase.from('sales_rop_now_event').select('payload').eq('id', task.id).maybeSingle();
+    const payload = { ...((row as any)?.payload ?? {}), order_number: lead.number, order_created: true };
+    await supabase.from('sales_rop_now_event').update({ order_id: lead.id, payload }).eq('id', task.id);
+    return lead.number;
 }
 
 /** Активный менеджер с этим добавочным Телфина. */

@@ -330,7 +330,11 @@ export function missedReason(t: {
     const times = t.missedCount > 1
         ? `${t.missedCount} раза, последний в ${moscowWhen(t.lastMissedAt, today)}`
         : `в ${moscowWhen(t.firstMissedAt, today)}`;
-    const who = t.orderCreated ? 'новый номер, заявка заведена по звонку' : t.clientKnown ? 'звонил клиент по заказу' : '';
+    const who = t.orderCreated
+        ? 'новый номер, заявка заведена по звонку'
+        : t.clientKnown
+            ? 'звонил клиент по заказу'
+            : 'новый номер, заказа нет — если это заявка, заведите заказ после разговора';
     const tries = t.attempts ? `. Уже набирали: ${t.attempts}` : '';
     return `Пропущенный звонок ${times} с ${formatPhone(t.phone)}${who ? ` — ${who}` : ''}${tries}. Перезвонить`;
 }
