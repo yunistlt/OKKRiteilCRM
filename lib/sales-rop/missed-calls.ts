@@ -25,6 +25,7 @@ import { supabase } from '@/utils/supabase';
 import { sendNotification } from '@/lib/notify/send';
 import { findOrdersByPhone } from '@/lib/orders-by-phone';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
+import { isClientDevManager } from '@/lib/client-dev-managers';
 import { createMissedCallLead } from '@/lib/retailcrm/leads';
 import { DEFAULT_STATUS_BLOCKS, type NowBlock } from '@/lib/sales-rop/now-rules';
 import { plural } from '@/lib/sales-rop/rules';
@@ -359,7 +360,11 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
     if (orders.length) {
         const live = orders.find((o: any) => (params.settings.statusBlocks[String(o.status)] ?? 'off') !== 'off');
         const order = live ?? orders[0];
-        const assignment = await assignManagerForNewOrder({ managerId: order.manager_id ?? null, phone: params.phone });
+        // Клиент, закреплённый за менеджером развития, — его клиент: перезванивает
+        // он сам (ТЗ «Менеджер по развитию клиентов», 13.12.2026). Новые номера
+        // ему не идут — это держит запрет в assignManagerForNewOrder.
+        const allowClientDev = order.manager_id != null && (await isClientDevManager(Number(order.manager_id)));
+        const assignment = await assignManagerForNewOrder({ managerId: order.manager_id ?? null, phone: params.phone, allowClientDev });
         const sameManager = Number(order.manager_id) === Number(assignment.managerId);
         return {
             managerId: assignment.managerId,

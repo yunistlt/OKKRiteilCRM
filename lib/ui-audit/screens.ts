@@ -98,6 +98,7 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
     { key: 'order-new', title: 'Новый заказ', section: 'ОКК', path: '/orders/new', route: '/orders/new' },
     { key: 'clients', title: 'Клиенты', section: 'ОКК', path: '/clients', route: '/clients' },
     { key: 'client-card', title: 'Карточка клиента', section: 'ОКК', path: '/clients/1', route: '/clients/[id]' },
+    { key: 'clients-development', title: 'Клиенты развития', section: 'ОКК', path: '/clients/development', route: '/clients/development' },
 
     { key: 'legal', title: 'Реестр исполнительных производств', section: 'Юридический отдел', path: '/legal', route: '/legal' },
     { key: 'legal-helpdesk', title: 'Юридический помощник', section: 'Юридический отдел', path: '/legal/helpdesk', route: '/legal/helpdesk' },
