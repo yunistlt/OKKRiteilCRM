@@ -42,7 +42,7 @@ function toTask(c: NowCard, currentKey: string | null): NowPlanTask {
     };
 }
 
-/** Недоделанное — в порядке очереди, сделанное — в конце. Сверх плана не считаем в «из N». */
+/** Недоделанное — в порядке очереди, сделанное — в конце. */
 export function planFromNowDay(day: Pick<NowDay, 'current' | 'queue' | 'done'>): {
     tasks: NowPlanTask[];
     total: number;
@@ -50,6 +50,5 @@ export function planFromNowDay(day: Pick<NowDay, 'current' | 'queue' | 'done'>):
 } {
     const currentKey = day.current?.key ?? null;
     const tasks = [...day.queue, ...day.done].map((c) => toTask(c, currentKey));
-    const inPlan = [...day.queue, ...day.done].filter((c) => !c.extra);
-    return { tasks, total: inPlan.length, done: day.done.filter((c) => !c.extra).length };
+    return { tasks, total: tasks.length, done: day.done.length };
 }

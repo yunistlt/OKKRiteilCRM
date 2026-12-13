@@ -6,7 +6,6 @@ import {
     countNoAnswers,
     heldOrderId,
     takenState,
-    pickOverdueTenders,
     isDone,
     doneChecklist,
     orderQueue,
@@ -62,13 +61,19 @@ describe('порядок очереди', () => {
         expect(q.map((x) => x.key)).toEqual(['c', 'b', 'a', 'd']);
     });
 
-    it('отложенные — после новых, тендеры — последними', () => {
+    it('отложенные — после новых, развитие — последним', () => {
         const q = orderQueue([
-            item({ key: 't', block: 'tender', amount: 9e9 }),
+            item({ key: 'd', block: 'development', amount: 9e9 }),
             item({ key: 'p', block: 'postponed' }),
             item({ key: 'n', block: 'new' }),
         ], at('10:00'), S);
-        expect(q.map((x) => x.key)).toEqual(['n', 'p', 't']);
+        expect(q.map((x) => x.key)).toEqual(['n', 'p', 'd']);
+    });
+
+    it('тендеров в дне нет: статусы тендера — не работа на день (владелец 13.12.2026)', () => {
+        for (const code of ['tender', 'ozhidanie-vykhoda-tendera', 'dubl-na-tender', 'tender-razmeshen']) {
+            expect(blockFor({ statusCode: code })).toBe('off');
+        }
     });
 
     it('новые — сразу после горячих, раньше заявок в работе', () => {
@@ -209,24 +214,13 @@ describe('недозвон по звонкам без ответа', () => {
     });
 });
 
-describe('просроченные тендеры — порцией', () => {
-    it('самые старые первыми, не больше порции', () => {
-        const rows = [
-            { n: 'c', contact_date: '2026-09-01', totalsumm: 1 },
-            { n: 'a', contact_date: '2026-06-22', totalsumm: 1 },
-            { n: 'b', contact_date: '2026-06-22', totalsumm: 5 },
-        ];
-        expect(pickOverdueTenders(rows, 2).map((r) => r.n)).toEqual(['b', 'a']);
-    });
-});
-
 describe('перезвонить позже', () => {
     const later = (hhmm: string) => at(hhmm).toISOString();
 
     it('до назначенного времени заказ ждёт, его не берут', () => {
         const q = orderQueue([
             item({ key: 'a', block: 'hot', amount: 9_000_000, callBackAt: later('15:00') }),
-            item({ key: 'b', block: 'tender', amount: 100 }),
+            item({ key: 'b', block: 'development', amount: 100 }),
         ], at('11:00'), S);
         expect(q.map((x) => x.key)).toEqual(['b', 'a']);
         expect(pickCurrent(q, 'a', at('11:00'), S)?.key).toBe('b');
@@ -235,7 +229,7 @@ describe('перезвонить позже', () => {
     it('в назначенное время встаёт первым — раньше горячих', () => {
         const q = orderQueue([
             item({ key: 'hot', block: 'hot', amount: 9_000_000 }),
-            item({ key: 'cb', block: 'tender', amount: 100, callBackAt: later('15:00') }),
+            item({ key: 'cb', block: 'development', amount: 100, callBackAt: later('15:00') }),
         ], at('15:00'), S);
         expect(q[0].key).toBe('cb');
     });

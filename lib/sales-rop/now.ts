@@ -31,7 +31,6 @@ import {
     moscowMinutes,
     orderQueue,
     parseClock,
-    pickOverdueTenders,
     pickCurrent,
     takenState,
     waitingAfterNoAnswer,
@@ -74,8 +73,6 @@ export type NowCard = QueueItem & {
         from: string;
         to: string;
     };
-    /** Сверх плана дня: следующая порция просроченных тендеров. */
-    extra?: boolean;
     readyText?: string | null;
 };
 
@@ -98,7 +95,7 @@ export type NowDay = {
 };
 
 const EVENT_KINDS = [
-    'plan_read', 'take', 'next', 'tender_batch', 'carry_over', 'no_answer', 'cant_now', 'call_later', 'doc_needed', 'doc_sent',
+    'plan_read', 'take', 'next', 'carry_over', 'no_answer', 'cant_now', 'call_later', 'doc_needed', 'doc_sent',
     'sim_call', 'sim_note', 'sim_step', 'sim_email',
 ] as const;
 export type NowEventKind = (typeof EVENT_KINDS)[number];
@@ -132,7 +129,6 @@ async function loadNowSettings(): Promise<{ s: NowSettings; blocks: Record<strin
             clientTo: num('now_client_to', DEFAULT_NOW_SETTINGS.clientTo),
             noAnswerReturnMinutes: num('now_no_answer_return_minutes', DEFAULT_NOW_SETTINGS.noAnswerReturnMinutes),
             noAnswerLimit: num('now_no_answer_limit', DEFAULT_NOW_SETTINGS.noAnswerLimit),
-            overdueTendersPerDay: num('now_overdue_tenders_per_day', DEFAULT_NOW_SETTINGS.overdueTendersPerDay),
             dayEnd: map.get('now_day_end') || DEFAULT_NOW_SETTINGS.dayEnd,
         },
     };
@@ -243,17 +239,15 @@ export async function loadNow(params: {
         ]);
 
     // Просроченные — только живая работа менеджера. Заказы не для менеджера
-    // (отгружен, производство, отмена) с забытой датой в выборку дальше не идут:
-    // иначе каждый пересчёт тащил бы по ним историю и звонки. Просроченные
-    // тендеры — порцией в день, самые старые первыми.
-    const overdueTenders: any[] = [];
+    // (отгружен, производство, отмена, тендер) с забытой датой в выборку дальше
+    // не идут: иначе каждый пересчёт тащил бы по ним историю и звонки.
+    // Тендеров в дне нет совсем (владелец 13.12.2026): по ним менеджер
+    // работает сам из списка «Заказы», когда день отработан.
     const dated = [...((datedToday ?? []) as any[]), ...((overdue ?? []) as any[])];
     const datedRows = dated.filter((o) => {
         const contact = String(o.contact_date ?? '').slice(0, 10);
         if (contact === date) return true;
-        const b = blockFor({ statusCode: o.status, map: blocks });
-        if (b === 'tender') { overdueTenders.push(o); return false; }
-        return b !== 'off';
+        return blockFor({ statusCode: o.status, map: blocks }) !== 'off';
     });
 
     // Задачи в карточках — только по заказам этого менеджера.
@@ -276,38 +270,6 @@ export async function loadNow(params: {
 
     const statusName = byStatusCode((statuses ?? []) as any[], (r) => String(r.name ?? ''));
     const ev = ((events ?? []) as any[]);
-
-    /**
-     * Просроченные тендеры — порциями (владелец 10.12.2026). Утром — первая
-     * порция в плане. Сделал всё по дню, а рабочий день не кончился — следующая.
-     * Какие тендеры выданы, запоминаем событием: иначе отработанный тендер
-     * (дата ушла вперёд) тут же заменялся бы следующим, и день не кончался бы
-     * никогда.
-     */
-    const batches = ev.filter((e) => e.kind === 'tender_batch');
-    const batchIds = new Set<number>(batches.flatMap((b) => ((b.payload?.ids ?? []) as any[]).map(Number)));
-    const extraIds = new Set<number>(batches.slice(1).flatMap((b) => ((b.payload?.ids ?? []) as any[]).map(Number)));
-    if (!batches.length) {
-        const first = pickOverdueTenders(overdueTenders, s.overdueTendersPerDay);
-        for (const o of first) batchIds.add(Number(o.order_id));
-        if (!params.peek && first.length) {
-            await supabase.from('sales_rop_now_event').insert({
-                manager_id: params.managerId, plan_date: date, kind: 'tender_batch',
-                payload: { ids: first.map((o) => Number(o.order_id)) }, preview: params.preview, created_by: params.actor ?? null,
-            });
-        }
-    }
-    const overdueById = new Map<number, any>(overdueTenders.map((o) => [Number(o.order_id), o]));
-    const missingBatch = Array.from(batchIds).filter((id) => !overdueById.has(id));
-    // Отработанный тендер из порции уже не просрочен — подтягиваем его, чтобы
-    // он остался в дне отмеченным, а не пропал.
-    const { data: workedTenders } = missingBatch.length
-        ? await supabase.from('orders').select(ORDER_COLUMNS).in('order_id', missingBatch)
-        : { data: [] as any[] };
-    for (const id of Array.from(batchIds)) {
-        const row = overdueById.get(id) ?? ((workedTenders ?? []) as any[]).find((o) => Number(o.order_id) === id);
-        if (row) datedRows.push(row);
-    }
 
     /**
      * Взятый заказ держится на экране, пока не отработан или не нажато
@@ -703,21 +665,8 @@ export async function loadNow(params: {
         cards.push(card);
     }
 
-    for (const c of cards) if (extraIds.has(c.orderId)) c.extra = true;
     const ordered = orderQueue(cards, now, s);
 
-    // Всё по дню сделано, а день не кончился — следующая порция просрочек.
-    const planReadNow = ev.some((e) => e.kind === 'plan_read');
-    if (!params.peek && planReadNow && ordered.length === 0 && nowMsk < parseClock(s.dayEnd)) {
-        const next = pickOverdueTenders(overdueTenders.filter((o) => !batchIds.has(Number(o.order_id))), s.overdueTendersPerDay);
-        if (next.length) {
-            await supabase.from('sales_rop_now_event').insert({
-                manager_id: params.managerId, plan_date: date, kind: 'tender_batch',
-                payload: { ids: next.map((o) => Number(o.order_id)) }, preview: params.preview, created_by: params.actor ?? null,
-            });
-            return loadNow(params);
-        }
-    }
     for (const c of ordered) c.why = whyHere(c, now, s);
 
     const planRead = ev.some((e) => e.kind === 'plan_read');
