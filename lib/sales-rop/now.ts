@@ -23,6 +23,7 @@ import {
     DEFAULT_NOW_SETTINGS,
     DEFAULT_STATUS_BLOCKS,
     blocksForWorking,
+    OVERDUE_EXCLUDED_BLOCKS,
     NOW_DONE_RULE,
     blockFor,
     callLaterGate,
@@ -237,7 +238,7 @@ export async function loadNow(params: {
                 .eq('manager_id', params.managerId)
                 .is('crm_deleted_at', null)
                 .lt('data_kontakta', date)
-                .in('status', Object.keys(blocks).filter((k) => blocks[k] !== 'off'))
+                .in('status', Object.keys(blocks).filter((k) => blocks[k] !== 'off' && !OVERDUE_EXCLUDED_BLOCKS.has(blocks[k])))
                 .order('data_kontakta', { ascending: true })
                 .limit(2000),
             supabase.from('crm_statuses').select('code, external_code, name'),
@@ -254,25 +255,28 @@ export async function loadNow(params: {
     // Просроченные — только живая работа менеджера. Заказы не для менеджера
     // (отгружен, производство, отмена, тендер) с забытой датой в выборку дальше
     // не идут: иначе каждый пересчёт тащил бы по ним историю и звонки.
-    // Тендеров в дне нет совсем (владелец 13.12.2026): по ним менеджер
-    // работает сам из списка «Заказы», когда день отработан.
+    // Тендеры — только с датой на сегодня (владелец 13.12.2026), просроченные нет.
     const dated = [...((datedToday ?? []) as any[]), ...((overdue ?? []) as any[])];
     const datedRows = dated.filter((o) => {
         const contact = String(o.contact_date ?? '').slice(0, 10);
         if (contact === date) return true;
-        return blockFor({ statusCode: o.status, map: blocks }) !== 'off';
+        const b = blockFor({ statusCode: o.status, map: blocks });
+        return b !== 'off' && !OVERDUE_EXCLUDED_BLOCKS.has(b);
     });
 
     // Задачи в карточках — только по заказам этого менеджера.
     const dueByNumber = new Map<string, string[]>();
+    /** Номера, у которых задача в карточке стоит именно на сегодня (не просрочена). */
+    const dueTodayNumbers = new Set<string>();
     for (const t of ((dueTasks ?? []) as any[])) {
         const n = String(t.order_number ?? '');
         if (!n) continue;
         const due = String(t.due_date ?? '').slice(0, 10);
         const late = due && due < date ? `просрочена с ${due.split('-').reverse().slice(0, 2).join('.')}: ` : '';
+        if (due === date) dueTodayNumbers.add(n);
         dueByNumber.set(n, [...(dueByNumber.get(n) ?? []), `${late}${t.due_time && !late ? `${String(t.due_time).slice(0, 5)} ` : ''}${t.title ?? 'задача'}`]);
     }
-    const { data: taskedOrders } = dueByNumber.size
+    const { data: taskedAll } = dueByNumber.size
         ? await supabase
             .from('orders')
             .select(ORDER_COLUMNS)
@@ -280,6 +284,12 @@ export async function loadNow(params: {
             .is('crm_deleted_at', null)
             .in('number', Array.from(dueByNumber.keys()))
         : { data: [] as any[] };
+    // Тендер по просроченной задаче в день не встаёт — только задача на сегодня
+    // (владелец 13.12.2026: тендеры в дне — только с датой на сегодня).
+    const taskedOrders = ((taskedAll ?? []) as any[]).filter((o) => {
+        const b = blockFor({ statusCode: o.status, map: blocks });
+        return !OVERDUE_EXCLUDED_BLOCKS.has(b) || dueTodayNumbers.has(String(o.number));
+    });
 
     const statusName = byStatusCode((statuses ?? []) as any[], (r) => String(r.name ?? ''));
     const ev = ((events ?? []) as any[]);

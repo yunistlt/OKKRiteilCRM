@@ -10,8 +10,8 @@ describe('blocksForWorking — рабочие статусы с доски (вл
     it('без галочки «Рабочий» — вне «Моего дня», хоть и есть в таблице', () => {
         expect(blockFor({ statusCode: 'tender-razmeshen', map: blocks })).toBe('off');
     });
-    it('рабочий без блока (тендеры, новый статус) — в день не идёт', () => {
+    it('рабочий без блока (новый статус) — в день не идёт; тендер — в «Тендеры»', () => {
         expect(blockFor({ statusCode: 'novyi-status', map: blocks })).toBe('off');
-        expect(blockFor({ statusCode: 'tender', map: blocksForWorking(['tender'], DEFAULT_STATUS_BLOCKS) })).toBe('off');
+        expect(blockFor({ statusCode: 'tender', map: blocksForWorking(['tender'], DEFAULT_STATUS_BLOCKS) })).toBe('tender');
     });
 });

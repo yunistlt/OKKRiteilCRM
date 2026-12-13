@@ -15,6 +15,7 @@ import {
     pickCurrent,
     type QueueItem,
 } from '@/lib/sales-rop/now-rules';
+import { OVERDUE_EXCLUDED_BLOCKS } from '@/lib/sales-rop/now-rules';
 import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 
 const at = (hhmm: string) => new Date(`2026-12-10T${hhmm}:00+03:00`);
@@ -70,10 +71,11 @@ describe('порядок очереди', () => {
         expect(q.map((x) => x.key)).toEqual(['n', 'p', 'd']);
     });
 
-    it('тендеров в дне нет: статусы тендера — не работа на день (владелец 13.12.2026)', () => {
+    it('тендеры — блок «Тендеры», просроченные в день не тянутся (владелец 13.12.2026)', () => {
         for (const code of ['tender', 'ozhidanie-vykhoda-tendera', 'dubl-na-tender', 'tender-razmeshen']) {
-            expect(blockFor({ statusCode: code })).toBe('off');
+            expect(blockFor({ statusCode: code })).toBe('tender');
         }
+        expect(OVERDUE_EXCLUDED_BLOCKS.has('tender')).toBe(true);
     });
 
     it('новые — сразу после горячих, раньше заявок в работе', () => {

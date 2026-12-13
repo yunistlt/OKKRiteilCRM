@@ -19,15 +19,16 @@
  * решения отсюда.
  */
 
-export type NowBlock = 'missed' | 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'off';
+export type NowBlock = 'missed' | 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
 
 /** Блоки по порядку. «off» — не работа менеджера, в очередь не попадает. */
 /**
  * Порядок блоков: новые — сразу после горячих (владелец 11.12.2026).
  * Пропущенный звонок — выше всего (владелец 13.12.2026: «самая приоритетная,
- * самая горячая задача»). Тендеров в дне нет (владелец 13.12.2026).
+ * самая горячая задача»). Тендеры — последними и только с датой контакта на
+ * сегодня (владелец 13.12.2026: «они же отмечены как рабочие»).
  */
-export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['missed', 'hot', 'new', 'work', 'postponed', 'development'];
+export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['missed', 'hot', 'new', 'work', 'postponed', 'development', 'tender'];
 
 export const BLOCK_TITLES: Record<NowBlock, string> = {
     missed: 'Пропущенные звонки — перезвонить',
@@ -36,6 +37,7 @@ export const BLOCK_TITLES: Record<NowBlock, string> = {
     new: 'Новые заявки',
     postponed: 'Отложенные',
     development: 'Развитие клиентов',
+    tender: 'Тендеры',
     off: 'Не работа менеджера',
 };
 
@@ -55,10 +57,22 @@ export const DEFAULT_STATUS_BLOCKS: Record<string, NowBlock> = {
     'novyi-1': 'new',
     'zapros-kontaktov': 'new',
     otlozeno: 'postponed',
-    // Тендеры (tender, ozhidanie-vykhoda-tendera, dubl-na-tender,
-    // tender-razmeshen) в день не идут — владелец 13.12.2026: по ним менеджер
-    // работает сам из списка «Заказы». Статус без блока = «off».
+    // Тендеры — в день только с датой контакта на сегодня, просроченные нет
+    // (владелец 13.12.2026); см. OVERDUE_EXCLUDED_BLOCKS.
+    tender: 'tender',
+    'ozhidanie-vykhoda-tendera': 'tender',
+    'dubl-na-tender': 'tender',
+    'tender-razmeshen': 'tender',
+    // «Отмена: Дубль на тендер» (tender-s-dubliruyuschimi-zayavkami) — это
+    // отмена, а не тендер: в план не идёт.
 };
+
+/**
+ * Блоки, в которые просроченная дата контакта не тянет заказ: тендеров у
+ * менеджера сотни с забытой датой (у Гордеевой 262), в день — только
+ * назначенные на сегодня (владелец 13.12.2026).
+ */
+export const OVERDUE_EXCLUDED_BLOCKS: ReadonlySet<NowBlock> = new Set<NowBlock>(['tender']);
 
 /**
  * Справочник блоков «Моего дня»: статус попадает в день, только если он
