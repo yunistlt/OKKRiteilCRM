@@ -1,0 +1,13 @@
+[Unit]
+Description=OKK voice bot dispatcher (берёт задачи «перезвонить» у ОКК)
+After=network-online.target okk-voicebot.service asterisk.service
+Wants=okk-voicebot.service
+
+[Service]
+WorkingDirectory=/root/voicebot
+ExecStart=/root/voicebot/venv/bin/python dispatch.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

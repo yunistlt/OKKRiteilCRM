@@ -50,6 +50,14 @@ YANDEX_API_KEY=...   # отдельным файлом yandex.env
 
 Проверка без телефона: `BOT_PORT=9093 python bot.py` и `BOT_PORT=9093 python fake_call.py`.
 
+## Связь с ОКК
+
+`dispatch.py` (служба `okk-voicebot-dispatch`) раз в 20 с спрашивает у ОКК задачу
+«перезвонить» (`/api/telphin/voicebot/claim`), кладёт `tasks/<uuid>.json` с текстами из
+настроек ИИ-РОП и звонит. Бот по UUID берёт тексты, в конце пишет `.result.json`,
+диспетчер отправляет итог в `/api/telphin/voicebot/result`. Ключ и адрес — `/root/stt/worker.env`.
+Включать службу после выкатки ОКК: `systemctl enable --now okk-voicebot-dispatch`.
+
 ## Защита
 
 Asterisk слушает только UDP 5060 и RTP 10000–10200. Чужие SIP-запросы режет
