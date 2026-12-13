@@ -8,6 +8,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { resolvePageTitle } from '@/lib/nav';
 import { useBreadcrumbs } from '@/components/ui/BreadcrumbsContext';
 import DayProgressBar from '@/components/sales-rop/DayProgressBar';
+import { TrainerButton } from '@/components/training/Trainer';
 
 export default function Header() {
     const pathname = usePathname();
@@ -78,6 +79,8 @@ export default function Header() {
                 <DayProgressBar />
 
                 <div className="ml-auto flex items-center gap-2">
+                {/* Тренажёр — у тех, для чьей роли есть курс (владелец 13.12.2026). */}
+                <TrainerButton />
                 {/* На рабочем месте план висит постоянно справа; кнопка нужна
                     только на телефоне, где он открывается поверх экрана. */}
                 <button

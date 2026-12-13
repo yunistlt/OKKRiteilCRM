@@ -216,7 +216,7 @@ export default function ClientContactPanel({
     };
 
     return (
-        <div className="mb-3 border border-gray-200 bg-white text-xs">
+        <div data-train="client-contact" className="mb-3 border border-gray-200 bg-white text-xs">
             <div
                 className="flex items-baseline gap-2 border-b border-gray-200 bg-gray-100 px-3 py-1"
                 title="Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется, когда будет звонок или письмо и итог — комментарий и дата следующего контакта."
@@ -227,7 +227,7 @@ export default function ClientContactPanel({
 
             <div className="grid grid-cols-1 gap-px bg-gray-200 lg:grid-cols-3">
                 {/* Позвонить */}
-                <div className="bg-white px-3 py-2">
+                <div data-train="client-call" className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Позвонить</div>
                     {phones.length === 0 && (
                         <div className="text-gray-500">Телефонов нет — добавьте номер в «Телефоны компании» или контактному лицу.</div>
@@ -259,7 +259,7 @@ export default function ClientContactPanel({
                 </div>
 
                 {/* Написать письмо */}
-                <div className="bg-white px-3 py-2">
+                <div data-train="client-letter" className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Написать письмо</div>
                     {!letterOpen && (
                         <button
@@ -335,7 +335,7 @@ export default function ClientContactPanel({
                 </div>
 
                 {/* Итог контакта */}
-                <div className="bg-white px-3 py-2">
+                <div data-train="client-note" className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Итог контакта</div>
                     <textarea
                         value={comment}

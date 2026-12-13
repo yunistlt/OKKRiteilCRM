@@ -548,7 +548,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
     return (
         <div className="flex h-screen flex-col bg-gray-50 p-4">
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-2">
-                <div className="flex items-baseline gap-3">
+                <div data-train="client-head" className="flex items-baseline gap-3">
                     <h1 className="text-xl font-bold text-gray-900">{client?.company_name || 'Клиент без названия'}</h1>
                     <a href="/clients" className="text-xs font-semibold text-gray-500 hover:text-gray-900">← К списку клиентов</a>
                     {/* Новый заказ прямо из карточки (Андрей 11.12.2026): при работе
@@ -559,12 +559,13 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                         href={`/orders/new?client=${encodeURIComponent(String(clientId))}`}
                         target="_blank"
                         rel="noopener"
+                        data-train="client-new-order"
                         className="bg-blue-600 px-3 py-1.5 text-xs font-black uppercase tracking-widest text-white hover:bg-blue-700"
                     >
                         + Новый заказ
                     </a>
                 </div>
-                <div className="flex gap-px bg-gray-200 text-xs">
+                <div data-train="client-stats" className="flex gap-px bg-gray-200 text-xs">
                     <div className="bg-white px-3 py-2">
                         <div className="text-[11px] uppercase tracking-wide text-gray-500">Заказов</div>
                         <div className="font-semibold text-gray-900">{formatIntRu(client?.orders_count || 0)}</div>
@@ -957,7 +958,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                     {/* Кто ведёт клиента. Стоит первым: от владельца карточки
                         зависят задачи «напомнить о себе» в плане дня, и раньше
                         его не было видно вовсе (доработки №32 и №37). */}
-                    <div className="border-b border-gray-200 bg-gray-100 px-4 py-2 font-bold uppercase tracking-wide text-gray-700">
+                    <div data-train="client-manager" className="border-b border-gray-200 bg-gray-100 px-4 py-2 font-bold uppercase tracking-wide text-gray-700">
                         Менеджер клиента
                     </div>
                     <div className="border-b border-gray-200 px-4 py-3">
@@ -983,7 +984,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                         {managerError && <FormError>{managerError}</FormError>}
                     </div>
 
-                    <div className="border-b border-gray-200 bg-gray-100 px-4 py-2 font-bold uppercase tracking-wide text-gray-700">
+                    <div data-train="client-about" className="border-b border-gray-200 bg-gray-100 px-4 py-2 font-bold uppercase tracking-wide text-gray-700">
                         О компании
                     </div>
                     {!relation && (
@@ -1043,7 +1044,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                     />
                 </div>
 
-                <div className="bg-white text-xs lg:col-span-1">
+                <div data-train="client-orders" className="bg-white text-xs lg:col-span-1">
                     <div className="border-b border-gray-200 bg-gray-100 px-4 py-2 font-bold uppercase tracking-wide text-gray-700">
                         Заказы
                     </div>
@@ -1064,7 +1065,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                         </div>
                     ))}
 
-                    <div className="border-y border-gray-200 bg-gray-100 px-4 py-2 font-bold uppercase tracking-wide text-gray-700">
+                    <div data-train="client-calls" className="border-y border-gray-200 bg-gray-100 px-4 py-2 font-bold uppercase tracking-wide text-gray-700">
                         Звонки
                     </div>
                     {calls.length === 0 && (

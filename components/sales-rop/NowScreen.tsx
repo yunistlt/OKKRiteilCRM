@@ -166,9 +166,9 @@ function NowScreen() {
  */
 function Waiting({ day }: { day: NowDay }) {
     const left = day.queue;
-    if (!left.length) return <p className="p-6 text-sm text-gray-700">План дня отработан.</p>;
+    if (!left.length) return <p data-train="now-waiting" className="p-6 text-sm text-gray-700">План дня отработан.</p>;
     return (
-        <div className="p-6">
+        <div data-train="now-waiting" className="p-6">
             <p className="text-sm font-bold text-gray-900">Сейчас брать нечего. Остальные заказы дня ждут своего времени:</p>
             <ul className="mt-2 divide-y divide-gray-200 border border-gray-200 bg-white">
                 {left.map((c) => (
@@ -239,7 +239,7 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
         .map((b) => ({ block: b, items: day.queue.filter((c) => c.block === b) }))
         .filter((g) => g.items.length);
     return (
-        <div className="mx-auto max-w-3xl">
+        <div data-train="now-plan" className="mx-auto max-w-3xl">
             {groups.length === 0 && <p className="mt-4 text-sm text-gray-600">На сегодня в плане заказов нет.</p>}
             {groups.map((g) => (
                 <section key={g.block} className="mt-4">
@@ -261,7 +261,7 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
                     </ol>
                 </section>
             ))}
-            <button type="button" disabled={busy} onClick={onRead} className="mt-6 bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
+            <button type="button" data-train="now-plan-read" disabled={busy} onClick={onRead} className="mt-6 bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
                 Ознакомилась, начать работу
             </button>
         </div>
@@ -453,7 +453,7 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
         <div>
             {/* Подсказки и кнопки — одним рядом, а не друг под другом: сверху
                 уходило пол экрана (Гордеева, заказ 900901, 11.12.2026). */}
-            <div className="mb-2 flex flex-wrap items-stretch gap-2 lg:flex-nowrap">
+            <div data-train="now-hints" className="mb-2 flex flex-wrap items-stretch gap-2 lg:flex-nowrap">
                 {folded && hasHints ? (
                     <FoldedHints card={card} duplicates={duplicates.length} onOpen={() => setFolded(false)} />
                 ) : (
@@ -466,7 +466,7 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
                     {/* Пропущенный звонок «Перезвонить позже» не откладывается: дозвон идёт по шагам сам. */}
                     {!card.ready && card.kind === 'call' && !card.missed && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
                     {card.ready && (
-                        <button type="button" disabled={busy} onClick={() => { void act({ kind: 'next', key: card.key }).then(setNextError); }} className="bg-blue-700 px-8 py-2 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
+                        <button type="button" data-train="now-next" disabled={busy} onClick={() => { void act({ kind: 'next', key: card.key }).then(setNextError); }} className="bg-blue-700 px-8 py-2 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
                             Дальше
                         </button>
                     )}

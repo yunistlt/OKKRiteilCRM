@@ -93,7 +93,7 @@ export default function DevHandoffPanel({
     const boss = viewerRole === 'admin' || viewerRole === 'rop';
 
     return (
-        <div className="col-span-full rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <div data-train="dev-handoff" className="col-span-full rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
             <div className="font-semibold text-emerald-900">Клиент развития</div>
 
             {!handoff && ownOrder && (

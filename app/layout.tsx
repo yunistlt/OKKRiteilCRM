@@ -42,6 +42,7 @@ import IncomingMailAlerts from "@/components/orders/IncomingMailAlerts";
 import RingingCallAlert from "@/components/calls/RingingCallAlert";
 import QaOverlay from "@/components/qa/QaOverlay";
 import UiEventsTracker from "@/components/UiEventsTracker";
+import Trainer from "@/components/training/Trainer";
 
 export default async function RootLayout({
     children,
@@ -107,6 +108,8 @@ export default async function RootLayout({
                     {/* Журнал действий: где люди спотыкаются и какие клики лишние
                         (решение владельца 09.12.2026). Отчёт — /settings/ui-events. */}
                     {session ? <UiEventsTracker /> : null}
+                    {/* Тренажёр по ролям: уроки на настоящих экранах (владелец 13.12.2026). */}
+                    {session ? <Trainer /> : null}
                 </AuthProvider>
             </body>
         </html>
