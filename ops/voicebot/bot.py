@@ -31,6 +31,8 @@ VAD_BYTES = 512  # VAD на 8 кГц ест по 256 отсчётов (32 мс)
 
 YANDEX_MODEL = os.environ.get("BOT_TTS_MODEL", "livetts")
 YANDEX_VOICE = os.environ.get("BOT_VOICE", "irina")
+# Темп речи: 1.0 — обычный. Владелец просил +30 % (13.12.2026), у LiveTTS потолок 1.2.
+YANDEX_SPEED = float(os.environ.get("BOT_SPEED", "1.2"))
 LLM_MODEL = os.environ.get("BOT_LLM", "yandexgpt-5.1/latest")  # 0,3–0,4 с на ответ (замер 13.12.2026)
 MAX_TURNS = 10
 
@@ -97,7 +99,7 @@ def yandex_post(url: str, body: dict, timeout=20):
 def tts_stream(text: str):
     """Яндекс SpeechKit v3 отдаёт звук кусками — отдаём их по мере прихода."""
     with yandex_post("https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis", {
-        "model": YANDEX_MODEL, "text": text, "hints": [{"voice": YANDEX_VOICE}],
+        "model": YANDEX_MODEL, "text": text, "hints": [{"voice": YANDEX_VOICE}, {"speed": YANDEX_SPEED}],
         "outputAudioSpec": {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": SR}},
     }) as resp:
         for raw in resp:
@@ -110,7 +112,7 @@ def tts_stream(text: str):
 
 
 def tts_cache_file(text: str) -> Path:
-    return TTS_CACHE / (hashlib.sha1(f"{YANDEX_MODEL}|{YANDEX_VOICE}|{text}".encode()).hexdigest() + ".pcm")
+    return TTS_CACHE / (hashlib.sha1(f"{YANDEX_MODEL}|{YANDEX_VOICE}|{YANDEX_SPEED}|{text}".encode()).hexdigest() + ".pcm")
 
 
 # ---------- слух ----------

@@ -77,7 +77,11 @@ async def main():
                 body = await r.readexactly(size) if size else b""
                 if head[0] == 0x00:
                     break
-                track.append((time.monotonic() - t0, body))
+                # Кадры бота идут сплошным потоком: кладём встык, а не по времени прихода —
+                # иначе при неровном приходе они ложатся внахлёст и запись хрипит.
+                at = max(time.monotonic() - t0, state.get("bot_end", 0.0))
+                track.append((at, body))
+                state["bot_end"] = at + len(body) / 2 / SR
                 state["spoke"] = True
                 state["last"] = time.monotonic()
         except (asyncio.IncompleteReadError, ConnectionError):
