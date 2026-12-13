@@ -23,10 +23,20 @@ const SIM_KINDS = ['sim_call', 'sim_note', 'sim_step', 'sim_email', 'no_answer']
 
 type Who = { managerId: number; preview: boolean; leader: boolean; actor: string; now: Date };
 
-/** Менеджеры отдела продаж — для выбора в режиме проверки. Состав — из настроек бота. */
+/**
+ * Менеджеры для выбора в режиме проверки: отдел продаж из настроек бота и
+ * менеджеры по развитию клиентов (их план собирается отдельно, в настройки
+ * отдела они не входят, а руководителю и тренажёру их день тоже нужен).
+ */
 async function salesManagers() {
-    const { data: row } = await supabase.from('sales_rop_settings').select('value').eq('key', 'plan_manager_ids').maybeSingle();
-    const ids = String((row as any)?.value ?? '').split(',').map((x) => Number(x.trim())).filter(Boolean);
+    const [{ data: row }, { data: devUsers }] = await Promise.all([
+        supabase.from('sales_rop_settings').select('value').eq('key', 'plan_manager_ids').maybeSingle(),
+        supabase.from('users').select('retail_crm_manager_id').eq('role', 'client_dev').not('retail_crm_manager_id', 'is', null),
+    ]);
+    const ids = Array.from(new Set([
+        ...String((row as any)?.value ?? '').split(',').map((x) => Number(x.trim())),
+        ...((devUsers ?? []) as any[]).map((u) => Number(u.retail_crm_manager_id)),
+    ].filter(Boolean)));
     if (!ids.length) return [];
     const { data } = await supabase.from('managers').select('id, first_name, last_name').in('id', ids);
     return ((data ?? []) as any[]).map((m) => ({ id: Number(m.id), name: [m.first_name, m.last_name].filter(Boolean).join(' ') }));
@@ -42,6 +52,10 @@ async function resolve(request: Request): Promise<Who | NextResponse> {
     const leader = LEADERS.includes(String(session.user.role));
 
     const managerId = leader && as ? as : own;
+    // as=pick — руководитель с собственным днём просит выбор менеджера (тренажёр).
+    if (leader && url.searchParams.get('as') === 'pick') {
+        return NextResponse.json({ needManager: true, managers: await salesManagers() });
+    }
     if (!managerId) {
         if (leader) return NextResponse.json({ needManager: true, managers: await salesManagers() });
         return NextResponse.json({ error: 'К вашей учётной записи не привязан менеджер' }, { status: 400 });

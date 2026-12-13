@@ -67,8 +67,13 @@ function stepPath(step: TrainStep, role: AppRole): string | null {
 function onStepPage(step: TrainStep, pathname: string, role: AppRole) {
     if (step.pathMatch) return step.pathMatch.test(pathname);
     const path = stepPath(step, role);
-    if (path) return pathname === path.split('?')[0];
-    return true;
+    if (!path) return true;
+    const [base, query] = path.split('?');
+    if (pathname !== base) return false;
+    // Параметры пути должны быть в адресе (значение любое): ?as=pick и ?as=139 — оба «на месте».
+    if (!query || typeof window === 'undefined') return true;
+    const current = new URLSearchParams(window.location.search);
+    return Array.from(new URLSearchParams(query).keys()).every((k) => current.has(k));
 }
 
 /** Рамка не шире экрана: высокая колонка или меню иначе уходят за край. */

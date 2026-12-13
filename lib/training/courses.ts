@@ -18,7 +18,7 @@ const menu = (href: string) => `aside[data-ui-audit-zone="sidebar"] a[href="${hr
  */
 const LEADERS: AppRole[] = ['admin', 'rop'];
 const myDay = (role: AppRole) => (LEADERS.includes(role) ? '/analytics/now' : '/analytics');
-const previewPicked = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('as');
+const previewPicked = () => typeof window !== 'undefined' && Number(new URLSearchParams(window.location.search).get('as')) > 0;
 /** Новый заказ на клиента, чья карточка открыта: та же ссылка, что у кнопки «+ Новый заказ». */
 const newOrderForClient = () => {
     if (typeof document === 'undefined') return '/orders/new';
@@ -118,7 +118,7 @@ const CLIENT_DEV: TrainCourse = {
                 {
                     title: 'Режим проверки',
                     roles: LEADERS,
-                    path: myDay,
+                    path: '/analytics/now?as=pick',
                     target: '[data-train="now-pick"]',
                     waitFor: previewPicked,
                     text: 'У вас «Мой день» — день отдела. Чтобы увидеть экран менеджера по развитию, откроем его день '
