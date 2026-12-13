@@ -37,7 +37,6 @@ import { findOrdersByPhone } from '@/lib/orders-by-phone';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { isClientDevManager } from '@/lib/client-dev-managers';
 import { createMissedCallLead } from '@/lib/retailcrm/leads';
-import { DEFAULT_STATUS_BLOCKS, type NowBlock } from '@/lib/sales-rop/now-rules';
 import { plural } from '@/lib/sales-rop/rules';
 import {
     calledExtensions,
@@ -68,7 +67,12 @@ export type MissedSettings = {
     autodialWindowMinutes: number;
     ignoreKeys: Set<string>;
     hours: WorkHours;
-    statusBlocks: Record<string, NowBlock>;
+    /**
+     * Рабочие статусы продаж — галочка «Рабочий» на доске статусов
+     * (Настройки → Статусы → Доска, status_settings.is_working). Заказ в таком
+     * статусе — живая сделка: пропущенный идёт её менеджеру (владелец 13.12.2026).
+     */
+    workingStatuses: Set<string>;
     /** Голосовой помощник Василиса: пока она может позвонить, задача ждёт её, а не менеджера. */
     bot: {
         enabled: boolean;
@@ -93,18 +97,16 @@ export async function loadMissedSettings(): Promise<MissedSettings> {
     const { data } = await supabase
         .from('sales_rop_settings')
         .select('key, value')
-        .or('key.like.missed_call_%,key.eq.now_status_blocks,key.like.voicebot_%');
+        .or('key.like.missed_call_%,key.like.voicebot_%');
     const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
     const num = (k: string, d: number) => {
         const v = Number(map.get(k));
         return map.has(k) && map.get(k) !== '' && Number.isFinite(v) && v >= 0 ? v : d;
     };
-    let statusBlocks = DEFAULT_STATUS_BLOCKS;
-    try {
-        if (map.get('now_status_blocks')) statusBlocks = { ...DEFAULT_STATUS_BLOCKS, ...JSON.parse(map.get('now_status_blocks') as string) };
-    } catch {
-        // Битый JSON — работаем по умолчанию, как и «Мой день».
-    }
+    const { data: working, error: workingError } = await supabase.from('status_settings').select('code').eq('is_working', true);
+    // Без списка рабочих статусов не отличить живую сделку — пусть подкачка повторит позже.
+    if (workingError) throw new Error(`рабочие статусы не загрузились: ${workingError.message}`);
+    const workingStatuses = new Set(((working ?? []) as any[]).map((r) => String(r.code)));
     return {
         enabled: String(map.get('missed_call_enabled') ?? 'false') === 'true',
         steps: parseRetrySteps(map.get('missed_call_retry_steps')),
@@ -117,7 +119,7 @@ export async function loadMissedSettings(): Promise<MissedSettings> {
             startHour: parseInt(process.env.TELPHIN_CALLBACK_START_HOUR || '9', 10),
             endHour: parseInt(process.env.TELPHIN_CALLBACK_END_HOUR || '21', 10),
         },
-        statusBlocks,
+        workingStatuses,
         bot: {
             enabled: map.get('voicebot_enabled') === 'true',
             complaintStatuses: codeList(map.get('voicebot_complaint_statuses')),
@@ -478,7 +480,7 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
     });
 
     if (orders.length) {
-        const live = orders.find((o: any) => (params.settings.statusBlocks[String(o.status)] ?? 'off') !== 'off');
+        const live = orders.find((o: any) => params.settings.workingStatuses.has(String(o.status)));
         // Живого заказа продаж нет, а есть рекламация или заказ в производстве /
         // доставке — звонок не про продажу: Василиса перезвонит и соединит со
         // специалистом (владелец 13.12.2026). Задача остаётся за менеджером заказа —
