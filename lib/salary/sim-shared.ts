@@ -34,6 +34,8 @@ export interface SimManagerBase {
     conversionDenominator: number;
     grade: number | null;
     planTarget: number | null; // личный план baseline-месяца (если задан)
+    devHandoffs?: number; // менеджер развития: заявок, принятых менеджерами ОП
+    devHandoffSales?: number; // менеджер развития: продаж по переданным заявкам
 }
 
 /** Свернуть полные метрики менеджера в компактный срез (вызывается на сервере). */
@@ -51,6 +53,8 @@ export function toSimBase(m: ManagerMetrics, share: number, grade: number | null
         countsByCategory: m.countsByCategory,
         revenueByCategory: m.revenueByCategory,
         sameDayShare: baseOrders > 0 ? sameDay / baseOrders : 0,
+        devHandoffs: m.devHandoffs?.length ?? 0,
+        devHandoffSales: m.devHandoffSales?.length ?? 0,
         repeatOrdinalShares: (() => {
             const counts: Record<number, number> = {};
             for (const o of m.countedOrders) {
@@ -161,6 +165,8 @@ export function buildScaledMetrics(b: SimManagerBase, s: number, repeatCounts?: 
         conversion: { numerator: N2, denominator: denom, pct: b.conversionPct, eligible: denom >= 1 },
         workedDays: null,
         marginTotal: 0,
+        devHandoffs: fakeHandoffs((b.devHandoffs ?? 0) * s),
+        devHandoffSales: fakeHandoffSales(b, (b.devHandoffSales ?? 0) * s, avg),
     };
 }
 
@@ -203,6 +209,20 @@ export interface SimManagerInputs {
     fieldsFilledShare: number | null; // доля заполненных ТЗ, %
     discountMetricValue: number | null; // метрика скидочной дисциплины
     grade: number | null; // грейд
+    devHandoffs: number; // менеджер развития: принятых переданных заявок
+    devHandoffSales: number; // менеджер развития: продаж по ним
+}
+
+/** Заглушки переданных заявок для симулятора: блоку важно только их число. */
+function fakeHandoffs(n: number): NonNullable<ManagerMetrics['devHandoffs']> {
+    return Array.from({ length: Math.max(0, Math.round(n)) }, (_, i) => ({ orderId: -(i + 1), number: null, clientName: null, acceptedAt: '2026-01-15' }));
+}
+function fakeHandoffSales(b: SimManagerBase, n: number, avg: number): CountedOrder[] {
+    return Array.from({ length: Math.max(0, Math.round(n)) }, (_, i) => ({
+        orderId: -(100000 + i), number: null, managerId: b.id, clientId: null, clientName: null, deals: 0,
+        type: 'permanent' as OrderType, category: null, enteredAt: '2026-01-15', createdAt: '2026-01-10',
+        totalsumm: avg, goodsBase: avg, discountAmount: 0, discountPct: 0, revenueNoVat: avg, margin: 0, clientOrdinal: null,
+    }));
 }
 
 /** Дефолтные показатели из реального baseline-среза менеджера. */
@@ -221,6 +241,8 @@ export function inputsFromBase(b: SimManagerBase): SimManagerInputs {
         fieldsFilledShare: b.fieldsFilledShare,
         discountMetricValue: b.discountMetricValue,
         grade: b.grade,
+        devHandoffs: b.devHandoffs ?? 0,
+        devHandoffSales: b.devHandoffSales ?? 0,
     };
 }
 
@@ -259,6 +281,8 @@ export function buildMetricsFromInputs(b: SimManagerBase, inp: SimManagerInputs)
         conversion: { numerator: N, denominator: Math.max(0, Math.round(inp.incomingCount)), pct: inp.conversionPct, eligible: Math.round(inp.incomingCount) >= 1 },
         workedDays: null,
         marginTotal: 0,
+        devHandoffs: fakeHandoffs(inp.devHandoffs ?? 0),
+        devHandoffSales: fakeHandoffSales(b, inp.devHandoffSales ?? 0, avg),
     };
 }
 

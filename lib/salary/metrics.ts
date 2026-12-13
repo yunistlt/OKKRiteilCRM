@@ -71,6 +71,27 @@ export interface EngineerOrder {
     enteredAt: string; // дата передачи в производство (период начисления)
 }
 
+/**
+ * Заявка, переданная менеджером по развитию клиентов менеджеру ОП и принятая в
+ * работу (client_dev_handoffs, решение владельца 13.12.2026).
+ */
+export interface DevHandoffMetric {
+    orderId: number;
+    number: string | null;
+    clientName: string | null;
+    /** Когда принята (или засчитана арбитром) — по ней период. */
+    acceptedAt: string;
+}
+
+/** Строка выгрузки client_dev_handoffs для расчёта. */
+export interface DevHandoffRow {
+    order_id: number;
+    order_number: string | null;
+    woken_by: number;
+    accepted_at: string;
+    client_name?: string | null;
+}
+
 export interface ManagerMetrics {
     managerId: number;
     countedOrders: CountedOrder[];
@@ -86,6 +107,10 @@ export interface ManagerMetrics {
     workedDays: number | null; // отработанные дни (для пропорции оклада); null = полный месяц
     absenceDays?: number; // рабочих дней отсутствия за период (отпуск и т.п.); нет/0 — не отсутствовал
     marginTotal: number;
+    /** Принятые в периоде заявки, переданные этим менеджером развития. */
+    devHandoffs?: DevHandoffMetric[];
+    /** Заказы по его переданным заявкам, вошедшие в производство в периоде. */
+    devHandoffSales?: CountedOrder[];
     engineerOrders?: EngineerOrder[]; // ТОЛЬКО для участников-инженеров (см. collectEngineerMetrics); менеджерские блоки игнорируют
 }
 
@@ -265,6 +290,12 @@ export function buildPeriodMetrics(input: {
     absenceDaysByManager?: Map<number, number>;
     /** Номер покупки клиента по заказу (RPC salary_client_purchase_ordinals). */
     ordinalsByOrder?: Map<number, number>;
+    /**
+     * Все принятые переданные заявки менеджеров развития (за любой срок): по
+     * ним — и премия за принятую заявку (принята в периоде), и премия за
+     * продажу (заказ вошёл в производство в периоде).
+     */
+    devHandoffs?: DevHandoffRow[];
     config: SalaryConfig;
 }): PeriodMetrics {
     const { year, month, rows, clientDeals, incomingByManager, qualityByManager, dutyByManager, config } = input;
@@ -310,11 +341,44 @@ export function buildPeriodMetrics(input: {
         byManager.set(managerId, list);
     }
 
-    // Менеджеры с любой активностью (засчитанные заказы ИЛИ входящие ИЛИ дежурства)
+    // Переданные заявки менеджеров развития. Заказ ведёт менеджер ОП (он и
+    // получает свою обычную премию), менеджеру развития — сверху, по атрибуции.
+    const periodStart = `${year}-${String(month).padStart(2, '0')}-01`;
+    const periodEnd = month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+    const inPeriod = (iso: string | null | undefined) => {
+        const d = String(iso ?? '').slice(0, 10);
+        return d >= periodStart && d < periodEnd;
+    };
+    const handoffByManager = new Map<number, DevHandoffMetric[]>();
+    const wokenByOrder = new Map<number, number>();
+    for (const h of input.devHandoffs ?? []) {
+        const devId = Number(h.woken_by);
+        if (!Number.isFinite(devId) || devId <= 0) continue;
+        wokenByOrder.set(Number(h.order_id), devId);
+        if (!inPeriod(h.accepted_at)) continue;
+        const list = handoffByManager.get(devId) ?? [];
+        list.push({ orderId: Number(h.order_id), number: h.order_number ?? null, clientName: h.client_name ?? null, acceptedAt: h.accepted_at });
+        handoffByManager.set(devId, list);
+    }
+    const handoffSalesByManager = new Map<number, CountedOrder[]>();
+    for (const list of Array.from(byManager.values())) {
+        for (const o of list) {
+            const devId = wokenByOrder.get(o.orderId);
+            if (!devId) continue;
+            const sales = handoffSalesByManager.get(devId) ?? [];
+            sales.push(o);
+            handoffSalesByManager.set(devId, sales);
+        }
+    }
+
+    // Менеджеры с любой активностью (засчитанные заказы ИЛИ входящие ИЛИ дежурства
+    // ИЛИ переданные заявки)
     const managerIds = new Set<number>([
         ...Array.from(byManager.keys()),
         ...Array.from(incomingByManager.keys()),
         ...Array.from(dutyByManager.keys()),
+        ...Array.from(handoffByManager.keys()),
+        ...Array.from(handoffSalesByManager.keys()),
     ]);
 
     const managers: ManagerMetrics[] = [];
@@ -382,6 +446,8 @@ export function buildPeriodMetrics(input: {
                     : null,
             absenceDays: absenceDaysByManager.get(managerId) ?? 0,
             marginTotal,
+            devHandoffs: handoffByManager.get(managerId) ?? [],
+            devHandoffSales: handoffSalesByManager.get(managerId) ?? [],
         });
     }
 
@@ -591,8 +657,42 @@ export async function collectPeriodMetrics(
         absenceDaysByManager,
         workedDaysByManager,
         ordinalsByOrder,
+        devHandoffs: await loadDevHandoffs(),
         config,
     });
+}
+
+/**
+ * Принятые переданные заявки менеджеров развития. Таблицы ещё нет (миграция не
+ * накачена) — пустой список: расчёт остальным не ломаем.
+ *
+ * «Принята» — менеджер ОП принял её в работу или арбитр засчитал спорную.
+ */
+export async function loadDevHandoffs(): Promise<DevHandoffRow[]> {
+    const { data, error } = await supabase
+        .from('client_dev_handoffs')
+        .select('order_id, order_number, woken_by, state, decided_at, arbitrated_at, arbiter_verdict')
+        .eq('state', 'accepted');
+    if (error) return [];
+    const rows = (data ?? []) as any[];
+    const ids = rows.map((r) => Number(r.order_id)).filter((x) => x > 0);
+    const names = new Map<number, string | null>();
+    for (let i = 0; i < ids.length; i += 200) {
+        const { data: orders } = await supabase
+            .from('orders')
+            .select('order_id, customer')
+            .in('order_id', ids.slice(i, i + 200));
+        for (const o of (orders ?? []) as any[]) {
+            names.set(Number(o.order_id), o.customer?.name ?? o.customer?.nickName ?? null);
+        }
+    }
+    return rows.map((r) => ({
+        order_id: Number(r.order_id),
+        order_number: r.order_number ?? null,
+        woken_by: Number(r.woken_by),
+        accepted_at: String(r.arbiter_verdict === 'accepted' && r.arbitrated_at ? r.arbitrated_at : r.decided_at),
+        client_name: names.get(Number(r.order_id)) ?? null,
+    }));
 }
 
 interface EngineerOrderRow {

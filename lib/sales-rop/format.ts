@@ -486,6 +486,30 @@ export function formatContactDates(d: ContactDates, dailyTarget: number): string
     return lines.join('\n');
 }
 
+/** Строка отчёта по менеджеру развития клиентов (ТЗ 13.12.2026, п. 6). */
+export interface ClientDevReportRow {
+    managerName: string;
+    calls: number;
+    talks: number;
+    handedToday: number;
+    acceptedMonth: number;
+    amountMonth: number;
+}
+
+/** Строки отчёта. Нет менеджеров развития — пусто, отчёт про блок молчит. */
+export function formatClientDevLines(rows: ClientDevReportRow[]): string[] {
+    if (rows.length === 0) return [];
+    const lines = ['', 'Развитие клиентов:'];
+    for (const r of rows) {
+        lines.push(
+            `${r.managerName}: звонков ${r.calls}, ответили ${r.talks}; ` +
+                `передано заявок сегодня ${r.handedToday}; ` +
+                `за месяц принято ${r.acceptedMonth} на ${money(r.amountMonth)} ₽`,
+        );
+    }
+    return lines;
+}
+
 export function formatOwnerReport(params: {
     date: string;
     header: string;
@@ -496,6 +520,8 @@ export function formatOwnerReport(params: {
     staleInvoices: number;
     /** Стадии, которые не собрались. Отчёт вышел неполным — и это должно быть видно. */
     degraded?: string[];
+    /** Менеджеры развития клиентов (ТЗ 13.12.2026, п. 6). */
+    development?: ClientDevReportRow[];
 }): string {
     const lines = params.header ? [params.header, ''] : [];
 
@@ -511,6 +537,8 @@ export function formatOwnerReport(params: {
         );
         if (r.amountUntouched > 0) lines.push(`   не тронуто на ${money(r.amountUntouched)} ₽`);
     }
+
+    lines.push(...formatClientDevLines(params.development ?? []));
 
     // То, что не решается внутри отдела и требует внимания владельца.
     const attention: string[] = [];

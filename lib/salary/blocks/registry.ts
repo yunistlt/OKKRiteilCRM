@@ -34,6 +34,8 @@ export const DEFAULT_BLOCK_PARAMS: Record<string, any> = {
     dept_plan_coef: { tiers: [{ min: 110, k: 1.15 }, { min: 100, k: 1.0 }, { min: 0, k: 0.9 }] },
     volume_bonus: { threshold: 3000000, bonus: 10000 },
     same_day_sale: { rate: 500 },
+    dev_handoff_bonus: { rate: 2000 },
+    dev_handoff_sale_bonus: { rate: 5000 },
     // Пороги — плейсхолдер под текущую задачу бизнеса (доплата за 3-ю и 6-ю покупку).
     // Строки добавляются/удаляются в конструкторе: платить можно за любую по счёту.
     repeat_client_bonus: { tiers: [{ ordinal: 3, bonus: 10000 }, { ordinal: 6, bonus: 15000 }] },

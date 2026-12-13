@@ -77,3 +77,20 @@ describe('права роли «Менеджер по развитию клие�
         }
     });
 });
+
+describe('вечерний отчёт: развитие клиентов', () => {
+    it('строка с обзвоном, ответами и деньгами', async () => {
+        const { formatOwnerReport } = await import('@/lib/sales-rop/format');
+        const text = formatOwnerReport({
+            date: '2026-12-15', header: '', rows: [], invoicesToday: 1, overdueContacts: 0, overdueAmount: 0, staleInvoices: 0,
+            development: [{ managerName: 'Ярослав', calls: 40, talks: 12, handedToday: 2, acceptedMonth: 3, amountMonth: 1250000 }],
+        });
+        expect(text).toContain('Развитие клиентов:');
+        expect(text).toMatch(/Ярослав: звонков 40, ответили 12; передано заявок сегодня 2; за месяц принято 3 на 1\s250\s000 ₽/);
+    });
+    it('нет менеджеров развития — блока нет', async () => {
+        const { formatOwnerReport } = await import('@/lib/sales-rop/format');
+        const text = formatOwnerReport({ date: '2026-12-15', header: '', rows: [], invoicesToday: 1, overdueContacts: 0, overdueAmount: 0, staleInvoices: 0 });
+        expect(text).not.toContain('Развитие клиентов');
+    });
+});

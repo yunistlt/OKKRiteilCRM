@@ -417,6 +417,59 @@ const percentZaRaschet: BonusBlock<{
     },
 };
 
+// ── Менеджер по развитию клиентов: переданные заявки ────────────────────────
+// Решение владельца 13.12.2026: менеджер развития будит старого клиента и
+// передаёт заявку менеджеру ОП — сделку ведёт ОП. За звонки не платим, только
+// за результат: принятая менеджером ОП заявка и продажа по ней. Менеджер ОП
+// получает свою обычную премию, менеджеру развития — сверху (атрибуция —
+// client_dev_handoffs, lib/own-crm/dev-handoff.ts). Суммы — в params схемы.
+const devHandoffBonus: BonusBlock<{ rate: number }> = {
+    code: 'dev_handoff_bonus',
+    name: 'Премия за переданную заявку',
+    methodology:
+        'За каждую заявку разбуженного клиента, которую менеджер ОП принял в работу в этом месяце, начисляется ставка. ' +
+        'Засчитывается заявка с конкретной потребностью (товар или категория) и заполненным заказом; отклонённая как пустая — нет, ' +
+        'спорную разбирает ИИ-РОП. Одна заявка на клиента за период дозвона.',
+    kind: 'variable',
+    group: 'flat',
+    requiredMetrics: ['dev_handoffs'],
+    paramSchema: z.object({ rate: z.number().nonnegative() }),
+    compute(m, p) {
+        const list = m.devHandoffs ?? [];
+        const amount = round2(list.length * p.rate);
+        return {
+            amount,
+            explain: `${list.length} принятых заявок × ${rub(p.rate)} = ${rub(amount)}`,
+            tariff: [{ label: 'За заявку, принятую менеджером ОП в работу', value: rub(p.rate), active: list.length > 0 }],
+            orders: list.map((h) => ({ id: h.orderId, number: h.number, clientName: h.clientName, note: 'заявка принята в работу', amount: p.rate })),
+            dataFill: fullFill(list.length),
+        };
+    },
+};
+
+const devHandoffSaleBonus: BonusBlock<{ rate: number }> = {
+    code: 'dev_handoff_sale_bonus',
+    name: 'Премия за продажу по переданной заявке',
+    methodology:
+        'За каждый заказ по переданной заявке, который в этом месяце передан в производство, начисляется ставка. ' +
+        'Факт продажи — тот же, что у всей зарплаты: статус «передано в производство».',
+    kind: 'variable',
+    group: 'flat',
+    requiredMetrics: ['dev_handoff_sales'],
+    paramSchema: z.object({ rate: z.number().nonnegative() }),
+    compute(m, p) {
+        const list = m.devHandoffSales ?? [];
+        const amount = round2(list.length * p.rate);
+        return {
+            amount,
+            explain: `${list.length} продаж по переданным заявкам × ${rub(p.rate)} = ${rub(amount)}`,
+            tariff: [{ label: 'За заказ по переданной заявке, переданный в производство', value: rub(p.rate), active: list.length > 0 }],
+            orders: list.map((o) => ({ id: o.orderId, number: o.number, clientName: o.clientName, note: 'передан в производство', amount: p.rate })),
+            dataFill: fullFill(list.length),
+        };
+    },
+};
+
 export const EXTRA_BLOCKS: BonusBlock[] = [
     gradeMultiplier,
     planAttainment,
@@ -430,4 +483,6 @@ export const EXTRA_BLOCKS: BonusBlock[] = [
     fastContactBonus,
     fieldsBonus,
     percentZaRaschet,
+    devHandoffBonus,
+    devHandoffSaleBonus,
 ];

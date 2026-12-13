@@ -62,6 +62,8 @@ const INPUT_DESCS: InputDesc[] = [
     { key: 'fastContactShare', label: 'Скорость первого контакта', blocks: ['fast_contact_bonus'], min: 0, maxOf: () => 100, step: 1, fmt: pctFmt },
     { key: 'fieldsFilledShare', label: 'Заполнение ТЗ', blocks: ['fields_bonus'], min: 0, maxOf: () => 100, step: 1, fmt: pctFmt },
     { key: 'discountMetricValue', label: 'Скидочная дисциплина', blocks: ['discount_bonus'], min: 0, maxOf: () => 100, step: 0.5, fmt: pctFmt },
+    { key: 'devHandoffs', label: 'Принятых переданных заявок', blocks: ['dev_handoff_bonus'], min: 0, maxOf: (b) => Math.max(30, Math.ceil(((b.devHandoffs ?? 0) + 1) * 3)), step: 1, fmt: shtFmt },
+    { key: 'devHandoffSales', label: 'Продаж по переданным заявкам', blocks: ['dev_handoff_sale_bonus'], min: 0, maxOf: (b) => Math.max(20, Math.ceil(((b.devHandoffSales ?? 0) + 1) * 3)), step: 1, fmt: shtFmt },
     { key: 'grade', label: 'Грейд', blocks: ['grade_multiplier'], min: 1, maxOf: () => 5, step: 1, fmt: (v) => 'грейд ' + Math.round(v) },
 ];
 
@@ -74,6 +76,7 @@ const INPUT_OWNER: Record<InputKey, string> = {
     qualityAvgScore: 'k_quality', qualityScriptPct: 'script_bonus',
     fastContactShare: 'fast_contact_bonus', fieldsFilledShare: 'fields_bonus',
     discountMetricValue: 'discount_bonus', grade: 'grade_multiplier',
+    devHandoffs: 'dev_handoff_bonus', devHandoffSales: 'dev_handoff_sale_bonus',
 };
 
 const PLAN_BLOCKS = ['plan_attainment', 'plan_accelerator', 'plan_coef'];

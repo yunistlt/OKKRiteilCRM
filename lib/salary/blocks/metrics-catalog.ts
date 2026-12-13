@@ -36,6 +36,8 @@ export const METRICS_CATALOG: Record<string, MetricDef> = {
     client_purchase_ordinal: { code: 'client_purchase_ordinal', label: 'Какая по счёту покупка клиента', source: 'salary_client_purchase_ordinals (история покупок клиента)', availability: 'full' },
     order_cancel: { code: 'order_cancel', label: 'Отмена заказа', source: 'orders.customFields.prichiny_otmeny', availability: 'full' },
     manager_grade: { code: 'manager_grade', label: 'Грейд менеджера', source: 'salary_grade (авто-ранг по истории)', availability: 'full' },
+    dev_handoffs: { code: 'dev_handoffs', label: 'Переданные заявки, принятые менеджером ОП (менеджер по развитию клиентов)', source: 'client_dev_handoffs (state = accepted)', availability: 'full' },
+    dev_handoff_sales: { code: 'dev_handoff_sales', label: 'Продажи по переданным заявкам (передано в производство)', source: 'client_dev_handoffs + засчитанные заказы периода', availability: 'full' },
     engineer_orders: { code: 'engineer_orders', label: 'Заказы инженера-расчётчика (сумма + время расчёта)', source: 'salary_engineer_orders (customFields.inzhener_zakaza + order_history_log)', availability: 'full' },
 };
 

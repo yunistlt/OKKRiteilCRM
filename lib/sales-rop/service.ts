@@ -42,6 +42,7 @@ import { reviewCallDay } from '@/lib/sales-rop/call-review';
 import { applyRefusals, formatRefusals } from '@/lib/sales-rop/refusal';
 import { applyNoContact, findNoContact } from '@/lib/sales-rop/no-contact';
 import { generateGreeting } from '@/lib/sales-rop/greeting';
+import { loadClientDevReport, type ClientDevReportRow } from './client-dev-report';
 import { arrangeClientDevPlan } from '@/lib/sales-rop/client-dev-plan';
 import type { EveningRow } from '@/lib/sales-rop/format';
 
@@ -2321,6 +2322,13 @@ export async function runEvening(today: string, opts: { dryRun?: boolean } = {})
     const direct = settings.deliverPlansToDm ? await loadDirectChats() : new Map<number, string>();
 
     // Отчёт владельцу: отдел целиком и то, что требует его решения.
+    // Менеджеры развития клиентов: обзвон, ответы, переданные заявки и деньги.
+    let devReport: ClientDevReportRow[] = [];
+    try {
+        devReport = await loadClientDevReport(today, callsById, (id) => who.get(id)?.name);
+    } catch (e: any) {
+        degraded.push(`развитие клиентов: ${String(e?.message ?? e).slice(0, 120)}`);
+    }
     const { data: att } = await supabase.rpc('sales_rop_attention');
     const attention = ((att ?? []) as any[])[0] ?? {};
     const ownerText = formatOwnerReport({
@@ -2332,6 +2340,7 @@ export async function runEvening(today: string, opts: { dryRun?: boolean } = {})
         overdueAmount: Number(attention.overdue_amount ?? 0),
         staleInvoices: Number(attention.stale_invoices ?? 0),
         degraded,
+        development: devReport,
     });
 
     let sent = false;

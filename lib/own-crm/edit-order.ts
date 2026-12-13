@@ -4,6 +4,7 @@
  * Пишем только в свою базу — при любом источнике заказа. RetailCRM с
  * 09.10.2026 архив на чтение, наружу не пишем вообще.
  */
+import { isClientDevManager } from '@/lib/client-dev-managers';
 import { supabase } from '@/utils/supabase';
 import { editOwnOrder } from './own-orders';
 import { prependComment } from './comment-entries';
@@ -52,6 +53,12 @@ export type OrderEdit = {
     managerComment?: string | null;
     statusCode?: string | null;
     managerId?: number | null;
+    /**
+     * Отдать заказ менеджеру по развитию клиентов. Без этой отметки правка
+     * менеджера на него отклоняется: новые заявки ему не назначаются ни в
+     * каком случае, в том числе переводом руками (решение владельца 13.12.2026).
+     */
+    allowClientDev?: boolean;
     customFields?: Record<string, unknown>;
     /** Поля самого заказа: имя контакта, телефон, почта. */
     contact?: Record<string, unknown>;
@@ -147,7 +154,7 @@ async function findOrder(orderKey: number | string) {
 
     const { data } = await supabase
         .from('orders')
-        .select('id, order_id, number, site, is_own, status, card_id:raw_payload->customer->>id')
+        .select('id, order_id, number, site, is_own, status, manager_id, card_id:raw_payload->customer->>id')
         .eq('id', ref.id)
         .maybeSingle();
 
@@ -165,6 +172,11 @@ export async function editOrder(orderKey: number, edit: OrderEdit): Promise<Edit
     const order = await findOrder(orderKey);
     if (!order) {
         return { ok: false, reason: 'Заказ не найден' };
+    }
+
+    if (edit.managerId && !edit.allowClientDev && Number(edit.managerId) !== Number((order as any).manager_id)
+        && (await isClientDevManager(edit.managerId))) {
+        return { ok: false, reason: 'Менеджеру по развитию клиентов заявки не передаются — выберите менеджера ОП' };
     }
 
     /**

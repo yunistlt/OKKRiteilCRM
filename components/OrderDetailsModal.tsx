@@ -9,6 +9,7 @@ import { checkCounterpartyByInn, CounterpartyScoreResult } from '@/lib/legal-cou
 import CallInitiator from './calls/CallInitiator';
 import PhoneFieldCall from './calls/PhoneFieldCall';
 import ManagerTransfer from './orders/ManagerTransfer';
+import DevHandoffPanel from './orders/DevHandoffPanel';
 import TextWithOrderLinks from './ui/TextWithOrderLinks';
 import { CardSection, CardSectionsProvider } from './orders/CardSections';
 import ItemPhoto from './orders/ItemPhoto';
@@ -1317,6 +1318,15 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                                 orderKey={orderId}
                                 currentManagerId={order.manager_id}
                                 currentManagerName={order.manager_name || null}
+                                onDone={() => void fetchDetails()}
+                            />
+                            {/* Клиент развития: передать в работу / принять / оспорить
+                                (решение владельца 13.12.2026). */}
+                            <DevHandoffPanel
+                                orderKey={orderId}
+                                orderManagerId={order.manager_id}
+                                viewerRole={user?.role ?? null}
+                                viewerManagerId={user?.retail_crm_manager_id ?? null}
                                 onDone={() => void fetchDetails()}
                             />
                             {/* Юрлицо заказа: от него идут реквизиты продавца, расчётный
