@@ -78,6 +78,7 @@ def one_round() -> bool:
     res = wait_result(call_id, t0)
     outcome = res.get("outcome") or "failed"
     facts = {k: str(v) for k, v in (res.get("facts") or {}).items() if v}
+    answered_by = ""
     if res.get("transfer"):  # бот соединяет с менеджером — ждём, чем кончился набор
         dial = SHARED / f"{call_id}.dial"
         for _ in range(60):
@@ -85,8 +86,11 @@ def one_round() -> bool:
                 break
             time.sleep(1)
         status = dial.read_text().strip() if dial.exists() else ""
+        peer = SHARED / f"{call_id}.peer"
         if status == "ANSWER":
             outcome = "transferred"
+            # кто взял трубку — ему ОКК отдаёт заявку
+            answered_by = peer.read_text().strip() if peer.exists() else ""
         else:
             facts["transfer"] = "менеджер не взял трубку"
         for f in SHARED.glob(f"{call_id}.*"):
@@ -98,6 +102,8 @@ def one_round() -> bool:
         "facts": facts,
         "dialog": [d for d in res.get("dialog") or [] if d.get("who") in ("bot", "client") and d.get("text")],
     }
+    if answered_by:
+        body["answeredBy"] = answered_by
     for attempt in range(5):
         try:
             print("итог", task["id"], body["outcome"], okk("/api/telphin/voicebot/result", body), flush=True)

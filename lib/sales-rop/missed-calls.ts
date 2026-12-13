@@ -427,6 +427,8 @@ export async function registerMissedCall(
                 state.talkCall?.telphin_call_id ?? null,
             );
         }
+    } else if (target.service) {
+        // Рекламация / производство — не продажи: менеджеру не пишем (владелец 13.12.2026).
     } else if (settings.bot.enabled && isBotTask(target)) {
         // Сначала звонит Василиса; менеджер узнает о задаче из её итога.
     } else if (!opts.backfill && target.managerId && isWorkTime(now, settings.hours)) {
@@ -741,6 +743,10 @@ export async function loadMissedForManager(params: {
     const awaiting = tasks.filter((t) => awaitingBot(t, now, botOpts));
     return {
         tasks: tasks
+            // Рекламация и производство — не продажи: этими заказами занимаются
+            // специалист по рекламациям и логист, в «Мой день» менеджеру не идут
+            // (владелец 13.12.2026). Звонит Василиса и соединяет с ними.
+            .filter((t) => !t.service)
             .filter((t) => !awaiting.includes(t))
             .filter((t) => t.state === 'open' || ((t.state === 'talked' || t.state === 'gave_up') && t.closedAt && t.closedAt >= params.dayFrom && t.closedAt <= params.dayTo)),
         awaitingOrderIds: awaiting.map((t) => Number(t.orderId)).filter(Boolean),

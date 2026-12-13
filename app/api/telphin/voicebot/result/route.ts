@@ -21,6 +21,8 @@ const Body = z.object({
     }).partial().default({}),
     dialog: z.array(z.object({ who: z.string(), text: z.string().optional(), t: z.number().optional() }).passthrough()).max(200).default([]),
     endedAt: z.string().datetime().optional(),
+    /** Добавочный менеджера, который взял трубку при соединении. */
+    answeredBy: z.string().regex(/^[0-9a-z]{1,10}$/).optional(),
 });
 
 /** Голосовой бот возвращает итог звонка по задаче (см. claim). */

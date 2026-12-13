@@ -200,8 +200,9 @@ def free_extensions(exts: list[str]) -> list[str]:
 
 
 def dial_string(exts: list[str]) -> str:
-    """Строка набора для Asterisk: звоним всем свободным сразу, берёт первый."""
-    return "&".join(f"Local/{e}@vb-sim-manager/n" if e in SIM_EXTS else f"PJSIP/{e}@telphin" for e in exts)
+    """Строка набора для Asterisk: звоним всем свободным сразу, берёт первый.
+    Каждый — своим звеном vb-mgr: оно пишет, кто взял трубку (<uuid>.peer)."""
+    return "&".join(f"Local/{e}@vb-mgr/n" for e in exts if re.fullmatch(r"\d{2,6}|sim|busy", e))
 
 
 def llm_facts(dialog: list[dict]) -> dict:
