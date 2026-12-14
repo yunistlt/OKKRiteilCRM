@@ -188,7 +188,7 @@ export default function Sidebar() {
                         {/* Номер сборки: по нему видно, дошло ли обновление до прода. */}
                         {BUILD_SHA && (
                             <p
-                                className="mt-0.5 font-mono text-[10px] leading-none text-gray-500"
+                                className="mt-1 font-mono text-[12px] leading-none text-gray-400"
                                 title={BUILD_TIME ? `Собрано ${new Date(BUILD_TIME).toLocaleString('ru-RU')}` : undefined}
                             >
                                 {isCollapsed && !isMobileOpen ? BUILD_SHA : `сборка ${BUILD_SHA}`}
