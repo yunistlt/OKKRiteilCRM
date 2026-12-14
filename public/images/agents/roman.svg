@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400" role="img" aria-label="Роман — руководитель отдела продаж">
+  <rect width="400" height="400" fill="#1e3a8a"/>
+  <rect y="300" width="400" height="100" fill="#1e40af"/>
+  <!-- jacket -->
+  <path d="M64 400 C64 318 118 278 200 278 C282 278 336 318 336 400 Z" fill="#1f2937"/>
+  <!-- shirt -->
+  <path d="M168 282 L200 360 L232 282 Z" fill="#f8fafc"/>
+  <!-- tie -->
+  <path d="M192 294 L208 294 L212 352 L200 368 L188 352 Z" fill="#b91c1c"/>
+  <path d="M190 284 L210 284 L206 298 L194 298 Z" fill="#991b1b"/>
+  <!-- lapels -->
+  <path d="M168 282 L188 352 L150 310 Z" fill="#111827"/>
+  <path d="M232 282 L212 352 L250 310 Z" fill="#111827"/>
+  <!-- neck -->
+  <rect x="183" y="234" width="34" height="50" fill="#e3a982"/>
+  <!-- face -->
+  <ellipse cx="200" cy="186" rx="64" ry="72" fill="#eebd97"/>
+  <!-- ears -->
+  <ellipse cx="136" cy="192" rx="10" ry="16" fill="#e3a982"/>
+  <ellipse cx="264" cy="192" rx="10" ry="16" fill="#e3a982"/>
+  <!-- short hair -->
+  <path d="M136 176 C130 116 176 102 204 104 C246 106 272 130 264 176 C258 152 244 142 228 140 C208 134 182 136 166 146 C152 152 142 160 136 176 Z" fill="#3f2a1d"/>
+  <!-- brows -->
+  <rect x="164" y="168" width="24" height="5" rx="2" fill="#3f2a1d"/>
+  <rect x="212" y="168" width="24" height="5" rx="2" fill="#3f2a1d"/>
+  <!-- eyes -->
+  <ellipse cx="176" cy="188" rx="6" ry="8" fill="#2b1d14"/>
+  <ellipse cx="224" cy="188" rx="6" ry="8" fill="#2b1d14"/>
+  <!-- nose -->
+  <path d="M200 194 L194 214 L204 214" stroke="#c98d6a" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <!-- smile -->
+  <path d="M184 226 Q200 236 216 226" stroke="#a5654a" stroke-width="5" fill="none" stroke-linecap="round"/>
+</svg>

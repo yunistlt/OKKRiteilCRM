@@ -113,6 +113,10 @@
       "schedule": "*/5 5-14 * * 1-5"
     },
     {
+      "path": "/api/cron/anna-client-dev",
+      "schedule": "7,22,37,52 5-14 * * 1-5"
+    },
+    {
       "path": "/api/cron/system-jobs/salary-estimate-classify",
       "schedule": "*/30 5-14 * * 1-5"
     },
