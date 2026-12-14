@@ -35,6 +35,7 @@ import {
     formatClock,
     dayProgressOf,
     heldOrderId,
+    carriesOver,
     isDone,
     moscowMinutes,
     orderQueue,
@@ -978,6 +979,18 @@ async function ensureCarryOver(managerId: number, date: string): Promise<void> {
         ]);
         // Пропущенные звонки переносить не нужно: открытая задача сама идёт изо дня в день.
         const left = new Set(prevDay.queue.filter((c) => c.kind === 'call' && !c.missed).map((c) => c.orderId));
+        // Дата следующего контакта сегодня или позже — заказ встанет в день
+        // по ней сам, переносить задачу не нужно (владелец 14.12.2026: «дата
+        // в заказе на 15 — ставить в „Мой день“ на 15»).
+        if (left.size) {
+            const { data: dated } = await supabase
+                .from('orders')
+                .select('order_id, data_kontakta')
+                .in('order_id', Array.from(left));
+            for (const o of (dated ?? []) as any[]) {
+                if (!carriesOver(o.data_kontakta, date)) left.delete(Number(o.order_id));
+            }
+        }
         const ddmm = prev.split('-').reverse().slice(0, 2).join('.');
         const rows = ((prevTasks ?? []) as any[])
             .filter((t) => t.task_key && left.has(Number(t.order_id)))

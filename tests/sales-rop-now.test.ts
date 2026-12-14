@@ -350,6 +350,20 @@ describe('«Перезвонить позже» — только в рабоче
     });
 });
 
+describe('carriesOver — перенос несделанной задачи', () => {
+    it('дата контакта завтра — не переносим, встанет в день по дате', async () => {
+        const { carriesOver } = await import('@/lib/sales-rop/now-rules');
+        expect(carriesOver('2026-12-15', '2026-12-14')).toBe(false);
+        expect(carriesOver('2026-12-14', '2026-12-14')).toBe(false);
+    });
+    it('даты нет или прошла — переносим', async () => {
+        const { carriesOver } = await import('@/lib/sales-rop/now-rules');
+        expect(carriesOver(null, '2026-12-14')).toBe(true);
+        expect(carriesOver('', '2026-12-14')).toBe(true);
+        expect(carriesOver('2026-12-11', '2026-12-14')).toBe(true);
+    });
+});
+
 describe('пояс по юридическому адресу', () => {
     it('по индексу', () => {
         expect(moscowShiftByAddress('350010, г. Краснодар, ул. Им. Петра Метальникова, дом 1')).toBe(0);
