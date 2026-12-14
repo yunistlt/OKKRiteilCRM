@@ -24,8 +24,7 @@ import { publishNowDay } from '@/lib/sales-rop/now-day-store';
 import { doneChecklist } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
 import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
-import MyDayClient from '@/app/analytics/MyDayClient';
-import BulkEmailModal from '@/components/orders/BulkEmailModal';
+import MyDayClient, { type DayTender } from '@/app/analytics/MyDayClient';
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
@@ -170,13 +169,25 @@ function NowScreen() {
 }
 
 /**
- * «Мой день» со статистикой — как до работы по карточкам — и письмо тендерам.
+ * «Мой день» со статистикой — как до работы по карточкам.
  *
  * Владелец 14.12.2026: тендеры дня отрабатываются одним письмом сразу по
- * нескольким заказам, а не по одному через «Дальше». Отмеченные уходят тем же
- * окном, что и письмо из списка заказов: свой текст или шаблон, дата контакта.
- * Отправленный тендер «Мой день» считает отработанным письмом.
+ * нескольким заказам, а не по одному через «Дальше». Они — вкладка «Тендеры»
+ * в «Моих задачах», где собраны все задачи дня. В режиме проверки письмо не
+ * отправить: оно ушло бы настоящим клиентам.
  */
+/** Тендеры дня без отработанных и без повторов: текущая карточка тоже может быть тендером. */
+function tendersOf(day: NowDay): DayTender[] {
+    const seen = new Set<string>();
+    const out: DayTender[] = [];
+    for (const c of [day.current, ...day.queue]) {
+        if (!c || c.block !== 'tender' || c.done || !c.orderNumber || seen.has(c.orderNumber)) continue;
+        seen.add(c.orderNumber);
+        out.push({ orderNumber: c.orderNumber, client: c.client, amount: c.amount, statusName: c.statusName });
+    }
+    return out;
+}
+
 function DayOverview({ day, onResume, onSent }: { day: NowDay; onResume: () => void; onSent: () => void }) {
     const current = day.current;
 
@@ -198,75 +209,8 @@ function DayOverview({ day, onResume, onSent }: { day: NowDay; onResume: () => v
                     {current ? `Вернуться к заказу №${current.orderNumber}` : 'Вернуться к работе'}
                 </button>
             </div>
-            <TenderLetter day={day} onSent={onSent} />
-            <MyDayClient />
+            <MyDayClient tenders={tendersOf(day)} tendersReadOnly={day.preview} onTenderSent={onSent} />
         </div>
-    );
-}
-
-/** Тендеры дня: отметить и отправить одно письмо всем отмеченным. */
-function TenderLetter({ day, onSent }: { day: NowDay; onSent: () => void }) {
-    const seen = new Set<string>();
-    const tenders = [day.current, ...day.queue]
-        .filter((c): c is NowCard => Boolean(c) && c!.block === 'tender' && !c!.done && Boolean(c!.orderNumber))
-        .filter((c) => (seen.has(c.orderNumber) ? false : (seen.add(c.orderNumber), true)));
-    const [picked, setPicked] = useState<Set<string>>(new Set());
-    const [open, setOpen] = useState(false);
-
-    if (!tenders.length) return null;
-    const all = tenders.every((c) => picked.has(c.orderNumber));
-
-    return (
-        <section data-train="now-tenders" className="border border-gray-200 bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-3 py-2">
-                <label className="flex cursor-pointer items-center gap-2 text-sm font-black uppercase tracking-widest text-gray-900">
-                    <input
-                        type="checkbox"
-                        checked={all}
-                        onChange={(e) => setPicked(e.target.checked ? new Set(tenders.map((c) => c.orderNumber)) : new Set())}
-                        className="h-4 w-4"
-                    />
-                    Тендеры дня · {tenders.length}
-                </label>
-                <button
-                    type="button"
-                    disabled={!picked.size || day.preview}
-                    title={day.preview ? 'В режиме проверки письма не отправляются' : undefined}
-                    onClick={() => setOpen(true)}
-                    className="bg-blue-700 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-800 disabled:bg-gray-300"
-                >
-                    Одно письмо выбранным{picked.size ? ` (${picked.size})` : ''}
-                </button>
-            </div>
-            <ul className="divide-y divide-gray-100">
-                {tenders.map((c) => (
-                    <li key={c.key} className="flex items-baseline gap-3 px-3 py-2 text-sm">
-                        <input
-                            type="checkbox"
-                            checked={picked.has(c.orderNumber)}
-                            onChange={(e) => setPicked((prev) => {
-                                const next = new Set(prev);
-                                if (e.target.checked) next.add(c.orderNumber); else next.delete(c.orderNumber);
-                                return next;
-                            })}
-                            className="h-4 w-4 self-center"
-                        />
-                        <span className="min-w-0 flex-1">
-                            <b>№{c.orderNumber}</b> — {c.client}
-                            <span className="text-gray-600"> · {c.statusName}</span>
-                        </span>
-                        <span className="shrink-0 tabular-nums text-gray-800">{formatRub(c.amount)}</span>
-                    </li>
-                ))}
-            </ul>
-            {open && (
-                <BulkEmailModal
-                    numbers={Array.from(picked)}
-                    onClose={() => setOpen(false)}
-                    onDone={() => { setPicked(new Set()); onSent(); }}
-                />
-            )}
-        </section>
     );
 }
 
