@@ -49,6 +49,7 @@ import {
     isTalk,
     isWorkTime,
     mergeClientOrders,
+    talkingAt,
     moscowClock,
     parsePhoneList,
     parseRetrySteps,
@@ -93,7 +94,7 @@ const LIVE_LOOKBACK_HOURS = 24;
 
 const RAW_COLUMNS = [
     'telphin_call_id', 'direction', 'from_number', 'to_number', 'from_number_normalized', 'to_number_normalized',
-    'started_at', 'recording_url', 'raw_payload', 'transcription_status',
+    'started_at', 'recording_url', 'raw_payload', 'transcription_status', 'duration_sec',
 ].join(', ');
 
 export async function loadMissedSettings(): Promise<MissedSettings> {
@@ -432,13 +433,17 @@ export async function registerMissedCall(
         return 'bump';
     }
 
-    // — Разговор с этим номером уже был после звонка — задача не нужна —
+    // — Разговор с этим номером уже был после звонка или шёл в ту минуту — задача не нужна —
     const { data: later } = await supabase
         .from('raw_telphin_calls')
         .select(RAW_COLUMNS)
         .or(`from_number_normalized.eq.${key},to_number_normalized.eq.${key}`)
-        .gte('started_at', startedAt)
+        .gte('started_at', new Date(new Date(startedAt).getTime() - 3600e3).toISOString())
         .limit(50);
+    if (talkingAt(startedAt, (later ?? []) as unknown as RawCallLite[])) {
+        await markSeen(callId, key, startedAt, 'skip', 'Звонил во время разговора с менеджером');
+        return 'skip';
+    }
     const state = evaluateTask({
         firstMissedAt: startedAt,
         calls: (later ?? []) as unknown as RawCallLite[],
