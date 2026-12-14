@@ -165,7 +165,7 @@ export async function POST(request: Request) {
             });
             return NextResponse.json({ ok: true });
         }
-        if (b.kind !== 'plan_read' && b.kind !== 'next' && !b.orderId) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
+        if (b.kind !== 'plan_read' && !b.orderId) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
         if (b.kind === 'cant_now' && !b.reason) return NextResponse.json({ error: 'Напишите причину' }, { status: 400 });
         if (b.kind === 'doc_needed' && !b.what) return NextResponse.json({ error: 'Какой документ?' }, { status: 400 });
         if (b.kind === 'call_later') {
