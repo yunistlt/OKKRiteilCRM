@@ -221,7 +221,15 @@ export type DoneParts = {
     step: boolean;
 };
 
-export type ItemKind = 'call' | 'doc';
+/**
+ * Что за дело в карточке.
+ *  call — звонок по заказу (разговор, итог, следующий шаг);
+ *  doc  — отправить документ;
+ *  task — задача из карточки заказа, из-за которой заказ встал в день
+ *         (владелец 14.12.2026, заказ 53399): менеджер работает с самой
+ *         задачей — выполнил, перенёс или поправил, звонок не обязателен.
+ */
+export type ItemKind = 'call' | 'doc' | 'task';
 
 export type QueueItem = {
     key: string;
@@ -337,7 +345,7 @@ export function carriesOver(contactDate: string | null | undefined, day: string)
 
 export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers' | 'missed'>, s: NowSettings): boolean {
     if (item.missed) return item.missed.state !== 'open';
-    if (item.kind === 'doc') return item.parts.action;
+    if (item.kind === 'doc' || item.kind === 'task') return item.parts.action;
     if (item.noAnswers >= s.noAnswerLimit) return true;
     return item.parts.action && item.parts.note && item.parts.step;
 }
@@ -365,6 +373,7 @@ export function doneChecklist(
         return [{ label: `Перезвонить на ${item.missed.phone} — задача закроется сама после разговора`, ok: item.parts.action }];
     }
     if (item.kind === 'doc') return [{ label: 'Документ отправлен клиенту', ok: item.parts.action }];
+    if (item.kind === 'task') return [{ label: TASK_ACTION_LABEL, ok: item.parts.action }];
     const action = {
         label: item.byMail
             ? 'Письмо клиенту'
@@ -379,6 +388,21 @@ export function doneChecklist(
         { label: 'Комментарий в заказе', ok: item.parts.note },
         { label: 'Следующий шаг: дата следующего контакта позже сегодня или новый статус', ok: item.parts.step },
     ];
+}
+
+/** Что закрывает задачу из карточки заказа — экран и справка. */
+export const TASK_ACTION_LABEL = 'Действие с задачей: выполнена, перенесена на другой срок или изменена';
+
+/**
+ * Задачу из карточки сегодня трогали руками: отметили, перенесли, поправили
+ * текст. Создание задачи действием не считается — поэтому правка должна быть
+ * позже создания.
+ */
+export function taskTouchedToday(t: { created_at?: string | null; updated_at?: string | null }, dayStartIso: string): boolean {
+    const upd = new Date(String(t.updated_at ?? '')).getTime();
+    const created = new Date(String(t.created_at ?? '')).getTime();
+    if (!Number.isFinite(upd) || upd < new Date(dayStartIso).getTime()) return false;
+    return !Number.isFinite(created) || upd - created > 1000;
 }
 
 /** Часть отработки звонка, человеческими словами (для экрана и разбора). */
@@ -464,6 +488,8 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
             if (x.urgentDoc) return 0;
             return afterLunch ? 1 : 2;
         }
+        // Задача из карточки — не обязательно звонок: часы клиента её не держат.
+        if (x.kind === 'task') return afterLunch ? 2 : 1;
         if (!x.clock.open) return 3;
         return afterLunch ? 2 : 1;
     };
@@ -563,7 +589,9 @@ export const NOW_DONE_RULE =
     'Заказ отработан, когда есть разговор с клиентом (по новой заявке — только звонок, дальше по воронке '
     + 'вместо разговора можно письмо по заказу), итог записан в заказ и стоит следующий шаг: '
     + 'дата следующего контакта, смена статуса или отказ с причиной. '
-    + 'Три недозвона за день тоже закрывают заказ.';
+    + 'Три недозвона за день тоже закрывают заказ. '
+    + 'Заказ, вставший в день только из-за задачи в его карточке, закрывает любое действие с этой задачей: '
+    + 'выполнена, перенесена на другой срок или изменена.';
 
 /**
  * Счётчик дня в полосе над экраном (просьба ОП 11.12.2026: «сколько на
