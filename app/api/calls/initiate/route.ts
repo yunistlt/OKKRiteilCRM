@@ -4,6 +4,7 @@ import { upsertCanonicalTelphinCall } from '@/lib/telphin-webhook-sync';
 import { initiateManagerOutgoingCall } from '@/lib/telphin';
 import { broadcastCallEvent } from '@/lib/call-broadcast';
 import { actorName, bindCallToClient } from '@/lib/client-contact';
+import { bindCallToOrder, chooseOrderForCall } from '@/lib/call-binding';
 import { getSession } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -106,6 +107,32 @@ export async function POST(req: NextRequest) {
      * не придётся. Без привязки звонок не засчитается задаче развития, поэтому
      * сбой здесь — ошибка, а не предупреждение.
      */
+    /**
+     * Звонок из карточки заказа — привязываем к этому заказу сразу при наборе
+     * (`okk_card`). Раньше номер заказа сюда приходил и терялся: синк Телфина
+     * перезаписывал строку звонка, а автопривязка по телефону отказывала, если
+     * у клиента два открытых заказа. Итог — разговор был, а «Мой день» его не
+     * видел и не пускал «Дальше» (Матвеева, заказ 900825, 14.12.2026).
+     * Строки звонка в базе может не оказаться (сбой выше) — тогда кладём выбор
+     * заказа, его перенесёт в привязку разбор звонка (`bindCallStrict`).
+     */
+    if (normalizedOrderId && !shouldMock) {
+      const session = await getSession().catch(() => null);
+      const by = actorName(session?.user);
+      try {
+        await bindCallToOrder({
+          callId: callSid,
+          orderId: normalizedOrderId,
+          method: 'okk_card',
+          reason: 'Набран из карточки заказа',
+          by,
+        });
+      } catch (bindError) {
+        console.error('Звонок из заказа: прямая привязка не удалась, кладём выбор заказа:', bindError);
+        await chooseOrderForCall({ callId: callSid, orderId: normalizedOrderId, by });
+      }
+    }
+
     if (normalizedClientId) {
       const session = await getSession().catch(() => null);
       await bindCallToClient({
