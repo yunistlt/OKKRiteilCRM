@@ -21,18 +21,20 @@ import { formatRub } from '@/lib/format';
 
 type PlanFact = { fact: number; dayPlan: number | null; planNow: number | null; normSource?: 'setting' | 'average' | null };
 
+/** Заказ дня — как у менеджера на экране «Мой день». */
 type Task = {
+    key: string;
     orderId: number;
     orderNumber: string;
     client: string;
+    clientCardId: number | null;
     amount: number;
     statusName: string;
+    block: string;
     reason: string;
-    kind: 'lead' | 'promise' | 'plan' | 'stale' | 'development';
-    block?: string;
-    clientCardId?: number | null;
+    current: boolean;
     done: boolean;
-    doneBy?: string | null;
+    doneBy: string | null;
 };
 
 type Focus = {
@@ -87,14 +89,6 @@ type VoicebotDay = {
     notClient: number;
     noAnswer: number;
     list: Array<{ at: string; phone: string; orderId: number | null; orderNumber: string | null; manager: string | null; result: string; summary: string | null }>;
-};
-
-const KIND_LABEL: Record<Task['kind'], string> = {
-    lead: 'Новая заявка',
-    promise: 'Обещание клиенту',
-    plan: 'План дня',
-    stale: 'Нет движения',
-    development: 'Развитие клиента',
 };
 
 const num = (n: number) => n.toLocaleString('ru-RU');
@@ -397,9 +391,9 @@ function ManagerDetails({ m }: { m: ManagerDay }) {
                     <table className="w-full border-collapse bg-white text-xs">
                         <tbody>
                             {m.tasks.open.map((t) => (
-                                <tr key={`${t.orderId}-${t.kind}`} className="border-b border-gray-100">
+                                <tr key={t.key} className="border-b border-gray-100">
                                     <td className="px-2 py-1 whitespace-nowrap">№<OrderNumberLink number={t.orderNumber} from="my-day" /></td>
-                                    <td className="px-2 py-1 whitespace-nowrap text-gray-500">{KIND_LABEL[t.kind]}</td>
+                                    <td className="px-2 py-1 whitespace-nowrap text-gray-500">{t.block}{t.current && <b className="ml-1 text-blue-700">· сейчас</b>}</td>
                                     <td className="max-w-[220px] truncate px-2 py-1 font-semibold" title={t.client}>{t.client}</td>
                                     <td className="px-2 py-1 text-gray-600"><span className="line-clamp-2" title={t.reason}>{t.reason}</span></td>
                                     <td className="px-2 py-1 text-right whitespace-nowrap tabular-nums">{formatRub(t.amount)}</td>
@@ -411,7 +405,7 @@ function ManagerDetails({ m }: { m: ManagerDay }) {
                 {m.tasks.done.length > 0 && (
                     <p className="mt-2 text-[11px] text-gray-500">
                         Сделано: {m.tasks.done.map((t, i) => (
-                            <span key={`${t.orderId}-${t.kind}`}>
+                            <span key={t.key}>
                                 {i > 0 && ', '}№<OrderNumberLink number={t.orderNumber} from="my-day" />{t.doneBy ? ` (${t.doneBy})` : ''}
                             </span>
                         ))}
@@ -504,29 +498,18 @@ function TasksBreakdown({ m }: { m: ManagerDay }) {
             <BreakdownTitle>
                 Задачи дня — сделано {num(m.tasks.done.length)} из {num(m.tasks.total)}
             </BreakdownTitle>
-            <p className="mb-2 text-xs text-gray-600">Задача сделана, если по заказу сегодня был звонок, письмо, комментарий или смена статуса.</p>
+            <p className="mb-2 text-xs text-gray-600">Те же заказы и в том же порядке, что у менеджера на экране «Мой день». Сделано — по тем же правилам, что у менеджера.</p>
             {rows.length === 0 ? (
                 <p className="text-sm text-gray-600">Плана на сегодня нет.</p>
             ) : (
                 <table className="w-full border-collapse bg-white text-xs">
                     <tbody>
                         {rows.map((t) => (
-                            <tr key={`${t.orderId}-${t.kind}`} className="border-b border-gray-100">
+                            <tr key={t.key} className="border-b border-gray-100">
                                 <td className="px-2 py-1 whitespace-nowrap">
-                                    {/* Развитие клиента ведёт в карточку клиента, остальное — в заказ. */}
-                                    {t.kind === 'development' ? (
-                                        t.clientCardId ? (
-                                            <Link href={`/clients/${t.clientCardId}`} className="font-semibold text-blue-700 hover:underline">
-                                                карточка клиента
-                                            </Link>
-                                        ) : (
-                                            <span className="text-gray-400">—</span>
-                                        )
-                                    ) : (
-                                        <>№<OrderNumberLink number={t.orderNumber} from="my-day" /></>
-                                    )}
+                                    №<OrderNumberLink number={t.orderNumber} from="my-day" />
                                 </td>
-                                <td className="px-2 py-1 whitespace-nowrap text-gray-500">{KIND_LABEL[t.kind]}</td>
+                                <td className="px-2 py-1 whitespace-nowrap text-gray-500">{t.block}{t.current && <b className="ml-1 text-blue-700">· сейчас</b>}</td>
                                 <td className="max-w-[220px] truncate px-2 py-1 font-semibold" title={t.client}>{t.client}</td>
                                 <td className="px-2 py-1 text-gray-600"><span className="line-clamp-2" title={t.reason}>{t.reason}</span></td>
                                 <td className="px-2 py-1 text-right whitespace-nowrap tabular-nums">{formatRub(t.amount)}</td>

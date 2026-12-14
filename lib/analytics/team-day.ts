@@ -6,7 +6,10 @@
  * заявкам, и заказы, которые держать в фокусе».
  *
  * Своих правил здесь нет — только сборка готового:
- *   • задачи дня — та же очередь, что видит сам менеджер (`loadQueue`);
+ *   • задачи дня — тот же расчёт, что строит экран «Мой день» менеджера
+ *     (`loadNow`, только чтение): даты контакта, задачи в карточках и
+ *     добавленное ИИ-РОПом. До 14.12.2026 здесь считался лишь план ИИ-РОПа
+ *     (`sales_rop_task`) — у руководителя было 6 задач, у менеджера 51;
  *   • звонки — тот же срез, что у вечернего отчёта бота (`loadMetrics`);
  *   • выручка месяца — снимок зарплаты (`loadPlan`);
  *   • касания по заказам — одна функция базы на систему (`sales_rop_touches`);
@@ -18,7 +21,8 @@
  */
 import { loadVoicebotDay, type VoicebotDay } from '@/lib/sales-rop/voicebot';
 import { supabase } from '@/utils/supabase';
-import { loadMetrics, loadPlan, loadQueue, type NextAction } from '@/lib/analytics/my-day';
+import { loadMetrics, loadPlan } from '@/lib/analytics/my-day';
+import { loadNow, type NowCard } from '@/lib/sales-rop/now';
 import { loadPresaleOrders, loadSettings } from '@/lib/sales-rop/service';
 import { touchClosesTask } from '@/lib/sales-rop/touch-rules';
 import { TSEH_UTC_OFFSET_HOURS } from '@/lib/sales-rop/local-day';
@@ -59,6 +63,42 @@ export type FocusOrder = {
     touchedToday: string | null;
 };
 
+/** Заказ дня менеджера — строка расшифровки цифры «Задачи дня». */
+export type DayTask = {
+    key: string;
+    orderId: number;
+    orderNumber: string;
+    client: string;
+    clientCardId: number | null;
+    amount: number;
+    statusName: string;
+    /** Блок дня, как у менеджера на экране: «Горячие», «Тендеры»… */
+    block: string;
+    /** Почему заказ в дне — первая строка причины с экрана менеджера. */
+    reason: string;
+    /** Этот заказ сейчас открыт у менеджера. */
+    current: boolean;
+    done: boolean;
+    doneBy: string | null;
+};
+
+function toDayTask(c: NowCard, current: boolean): DayTask {
+    return {
+        key: c.key,
+        orderId: c.orderId,
+        orderNumber: c.orderNumber,
+        client: c.client || 'Покупатель не указан',
+        clientCardId: c.clientCardId,
+        amount: c.amount,
+        statusName: c.statusName,
+        block: c.blockTitle,
+        reason: String(c.reason ?? '').split('\n')[0],
+        current,
+        done: c.done,
+        doneBy: c.doneBy,
+    };
+}
+
 /** Звонок дня — строка расшифровки цифры «Разговоры». */
 export type DayCall = {
     at: string;
@@ -91,7 +131,7 @@ export type NormBasis = { total: number; workdays: number } | null;
 export type ManagerDay = {
     managerId: number;
     name: string;
-    tasks: PlanFact & { total: number; open: NextAction[]; done: NextAction[] };
+    tasks: PlanFact & { total: number; open: DayTask[]; done: DayTask[] };
     calls: PlanFact & { total: number; minutes: number; list: DayCall[] };
     letters: PlanFact & { list: DayLetter[]; basis: NormBasis };
     leads: PlanFact & {
@@ -265,7 +305,6 @@ function daysSince(iso: string | null | undefined, now: Date): number | null {
 }
 
 export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
-    // Та же дата, что у очереди менеджера (`loadQueue`), иначе задачи разойдутся.
     const date = now.toISOString().slice(0, 10);
     const settings = await loadSettings();
     const share = workdayShare(now, settings.workdayStartHour, settings.workdayEndHour);
@@ -295,14 +334,20 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
 
     const managers = await Promise.all(
         roster.map(async (m): Promise<ManagerDay> => {
-            const [queue, plan, metrics] = await Promise.all([
-                loadQueue(m.id, now),
+            const [day, plan, metrics] = await Promise.all([
+                // peek: только посмотреть — без переноса несделанного и без
+                // «взял заказ», иначе руководитель сдвигал бы день менеджера.
+                loadNow({ managerId: m.id, preview: false, peek: true, now }),
                 loadPlan(m.id, now),
                 loadMetrics(m.id, now),
             ]);
 
-            const done = queue.filter((a) => a.done);
-            const open = queue.filter((a) => !a.done);
+            const done = day.done.map((c) => toDayTask(c, false));
+            const open = [
+                ...(day.current ? [toDayTask(day.current, true)] : []),
+                ...day.queue.map((c) => toDayTask(c, false)),
+            ];
+            const total = done.length + open.length;
 
             const myLeads = leads.filter((l) => l.managerId === m.id);
             const processed = myLeads.filter((l) => touchClosesTask(touched.get(l.orderId) ?? null) || !l.isNew);
@@ -354,7 +399,7 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
             return {
                 managerId: m.id,
                 name: m.name,
-                tasks: { ...planFact(done.length, queue.length || null, share, 'setting'), total: queue.length, open, done },
+                tasks: { ...planFact(done.length, total || null, share, 'setting'), total, open, done },
                 calls: {
                     ...(talksNorm !== null
                         ? planFact(metrics.talksToday, talksNorm, share, 'setting')
