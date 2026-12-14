@@ -338,3 +338,17 @@ describe('«Перезвонить позже» — только в рабоче
         expect(callLaterTimeError(m('15:00'), m('14:30'), callLaterWindow(4, S))).toContain('дату следующего контакта');
     });
 });
+
+describe('carriesOver — перенос несделанной задачи', () => {
+    it('дата контакта завтра — не переносим, встанет в день по дате', async () => {
+        const { carriesOver } = await import('@/lib/sales-rop/now-rules');
+        expect(carriesOver('2026-12-15', '2026-12-14')).toBe(false);
+        expect(carriesOver('2026-12-14', '2026-12-14')).toBe(false);
+    });
+    it('даты нет или прошла — переносим', async () => {
+        const { carriesOver } = await import('@/lib/sales-rop/now-rules');
+        expect(carriesOver(null, '2026-12-14')).toBe(true);
+        expect(carriesOver('', '2026-12-14')).toBe(true);
+        expect(carriesOver('2026-12-11', '2026-12-14')).toBe(true);
+    });
+});

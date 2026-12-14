@@ -312,6 +312,16 @@ export function heldOrderId(ev: NowEventLite[], dayOrderIds: Set<number>): numbe
 }
 
 /** Отработан ли заказ. */
+/**
+ * Переносить ли несделанную задачу на новый день. Дата следующего контакта
+ * сегодня или позже — нет: заказ встанет в «Мой день» по своей дате
+ * (владелец 14.12.2026). Даты нет или она прошла — переносим.
+ */
+export function carriesOver(contactDate: string | null | undefined, day: string): boolean {
+    const d = String(contactDate ?? '').slice(0, 10);
+    return !/^\d{4}-\d{2}-\d{2}$/.test(d) || d < day;
+}
+
 export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers' | 'missed'>, s: NowSettings): boolean {
     if (item.missed) return item.missed.state !== 'open';
     if (item.kind === 'doc') return item.parts.action;
