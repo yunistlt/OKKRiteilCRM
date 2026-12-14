@@ -28,7 +28,7 @@ function reset(pool: number[], lastOrderManager: number | null) {
     db.incoming_emails = [];
     db.widget_sessions = [];
     db.managers = [DEV, ...OP].map((id) => ({ id, first_name: `М${id}`, last_name: '', active: true, raw_data: { id } }));
-    db.orders = lastOrderManager ? [{ manager_id: lastOrderManager, created_at: '2025-01-01', phone: '+79001234567' }] : [];
+    db.orders = lastOrderManager ? [{ manager_id: lastOrderManager, created_at: '2025-01-01', phone: '+79001234567', email: 'client@example.com' }] : [];
 }
 
 function query(table: string) {
@@ -44,6 +44,7 @@ function query(table: string) {
             return builder;
         },
         not: () => builder,
+        is: () => builder,
         gte: () => builder,
         lte: () => builder,
         ilike: () => builder,
