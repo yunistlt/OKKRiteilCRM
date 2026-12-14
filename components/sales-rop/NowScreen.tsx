@@ -10,7 +10,7 @@
  * Обновляется при открытии, после каждого действия и когда человек вернулся на
  * вкладку — без фонового опроса (ЗАКОН о нагрузке).
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import OrderDetailsModal from '@/components/OrderDetailsModal';
 import ClientCard from '@/app/components/ClientCard';
 import { setNowLock } from '@/lib/sales-rop/now-lock';
@@ -269,6 +269,35 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
 }
 
 /**
+ * «Не дозвонились» (владелец 14.12.2026): активна, только когда ОКК видит в
+ * Телфине исходящий звонок клиенту без разговора после открытия карточки.
+ * Нажали — появляется «Дальше», карточка вернётся по кругу.
+ */
+function NoAnswer({ card, busy, act, preview }: { card: NowCard; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; preview: boolean }) {
+    const [note, setNote] = useState<string | null>(null);
+    const gate = card.noAnswerGate;
+    const allowed = preview || Boolean(gate?.allowed);
+    return (
+        <>
+            <button
+                type="button"
+                disabled={busy || !allowed}
+                onClick={() => { setNote(null); void act({ kind: 'no_answer', key: card.key, orderId: card.orderId || undefined }).then((err) => { if (err) setNote(err); }); }}
+                className={allowed
+                    ? 'border border-blue-700 bg-white px-2 py-0.5 text-sm font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-50'
+                    : 'border border-gray-300 bg-white px-2 py-0.5 text-sm font-bold text-gray-400'}
+            >
+                Не дозвонились
+            </button>
+            {!gate?.allowed && gate?.hint && (
+                <span className="order-last w-full text-xs text-gray-700">{preview ? `У менеджера кнопка пока серая: ${gate.hint}` : gate.hint}</span>
+            )}
+            {note && <span className="order-last w-full text-xs font-semibold text-red-700">{note}</span>}
+        </>
+    );
+}
+
+/**
  * «Перезвонить позже»: менеджер выбирает время по своим часам, заказ уходит
  * и встаёт первым в это время (владелец 11.12.2026: после КП клиенту нужно
  * перезвонить сегодня, а дата следующего контакта — только на будущее).
@@ -343,7 +372,7 @@ function CallLater({ card, date, busy, act }: { card: NowCard; date: string; bus
  * Чего не хватает до «Дальше»: те же условия, что считает ОКК. Без этого
  * менеджер не понимает, почему кнопки нет (Елена, заказ 53362, 11.12.2026).
  */
-function ToNext({ card }: { card: NowCard }) {
+function ToNext({ card, noAnswer }: { card: NowCard; noAnswer?: ReactNode }) {
     const list = doneChecklist(card);
     return (
         <div className="min-w-0 border-l-4 border-blue-700 bg-blue-50 px-3 py-1.5 text-sm text-gray-900 lg:max-w-[40%]">
@@ -356,11 +385,14 @@ function ToNext({ card }: { card: NowCard }) {
                 ))}
             </ul>
             {card.kind === 'call' && !card.byMail && (
-                <p className="text-xs text-gray-700">
-                    {card.missed
-                        ? 'Не дозвонились — следующая попытка встанет сама, «Дальше» появится.'
-                        : 'Не дозвонились — заказ отложится сам, «Дальше» появится.'}
-                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {noAnswer}
+                    <span className="text-xs text-gray-700">
+                        {card.missed
+                            ? 'следующая попытка встанет сама, появится «Дальше»'
+                            : 'заказ вернётся через 30 минут, появится «Дальше»'}
+                    </span>
+                </div>
             )}
         </div>
     );
@@ -384,11 +416,13 @@ function useFolded(): [boolean, (v: boolean) => void] {
     return [folded, set];
 }
 
-function FoldedHints({ card, duplicates, onOpen }: { card: NowCard; duplicates: number; onOpen: () => void }) {
+function FoldedHints({ card, duplicates, onOpen, noAnswer }: { card: NowCard; duplicates: number; onOpen: () => void; noAnswer?: ReactNode }) {
     const list = card.ready ? [] : doneChecklist(card);
     const left = list.filter((x) => !x.ok).length;
     return (
-        <button type="button" onClick={onOpen} className="flex flex-wrap items-center gap-x-3 border-l-4 border-blue-700 bg-blue-50 px-3 py-1 text-left text-sm text-gray-900 hover:bg-blue-100">
+        <div className="flex flex-wrap items-center gap-x-3 border-l-4 border-blue-700 bg-blue-50 px-3 py-1 text-sm text-gray-900">
+        {noAnswer}
+        <button type="button" onClick={onOpen} className="flex flex-wrap items-center gap-x-3 text-left hover:underline">
             {list.length > 0 && (
                 <span className={left ? 'text-red-700' : 'text-green-800'}>
                     До «Дальше»: {left ? `не сделано ${left} из ${list.length}` : 'всё сделано'}
@@ -397,6 +431,7 @@ function FoldedHints({ card, duplicates, onOpen }: { card: NowCard; duplicates: 
             {duplicates > 0 && <span className="font-semibold text-amber-800">Возможный дубль: {duplicates}</span>}
             <span className="text-blue-700 underline">Показать подсказки</span>
         </button>
+        </div>
     );
 }
 
@@ -436,6 +471,10 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
     // 11.12.2026). Спрашиваем один раз на заказ, таймер выше их не трогает.
     const duplicates = useDuplicates(card.block === 'new' ? card.orderId : null);
     const [folded, setFolded] = useFolded();
+    // «Не дозвонились» — прямо в блоке подсказок, а не отдельной кнопкой справа (владелец 14.12.2026).
+    const noAnswer = !card.ready && card.kind === 'call' && !card.byMail
+        ? <NoAnswer card={card} busy={busy} act={act} preview={preview} />
+        : undefined;
     const hasHints = !card.ready || duplicates.length > 0;
 
     // Карточка заказа встаёт до низа окна.
@@ -455,10 +494,10 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
                 уходило пол экрана (Гордеева, заказ 900901, 11.12.2026). */}
             <div data-train="now-hints" className="mb-2 flex flex-wrap items-stretch gap-2 lg:flex-nowrap">
                 {folded && hasHints ? (
-                    <FoldedHints card={card} duplicates={duplicates.length} onOpen={() => setFolded(false)} />
+                    <FoldedHints card={card} duplicates={duplicates.length} onOpen={() => setFolded(false)} noAnswer={noAnswer} />
                 ) : (
                     <>
-                        {!card.ready && <ToNext card={card} />}
+                        {!card.ready && <ToNext card={card} noAnswer={noAnswer} />}
                         <DuplicatesBar list={duplicates} />
                     </>
                 )}

@@ -15,7 +15,7 @@ import { byStatusCode } from '@/lib/own-crm/status-code';
 import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
-import { formatPhone, missedReason, moscowClock } from '@/lib/sales-rop/missed-calls-rules';
+import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/sales-rop/missed-calls-rules';
 import { botSummary } from '@/lib/sales-rop/voicebot-rules';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
@@ -40,6 +40,8 @@ import {
     pickCurrent,
     takenState,
     waitingAfterNoAnswer,
+    noAnswerGate,
+    type DialedCall,
     waitingCallBack,
     whyHere,
     type ClientClock,
@@ -80,6 +82,8 @@ export type NowCard = QueueItem & {
         from: string;
         to: string;
     };
+    /** «Не дозвонились»: активна, только если был исходящий звонок клиенту без разговора. Только у текущей карточки. */
+    noAnswerGate?: { allowed: boolean; hint: string | null };
     readyText?: string | null;
 };
 
@@ -686,6 +690,19 @@ export async function loadNow(params: {
     for (const m of missedTasks) {
         const o = m.orderId ? orderById.get(m.orderId) : undefined;
         const talkedNow = m.state === 'talked';
+        // «Не дозвонились» нажата после настоящего звонка (кнопка проверяет его
+        // по Телфину): это попытка, даже если Телфин склеил её с прошлой.
+        // Задача вернётся не раньше, чем через время возврата после недозвона.
+        const manual = ev
+            .filter((e) => e.kind === 'no_answer' && String(e.payload?.key ?? '') === `missed:${m.id}`)
+            .map((e) => String(e.created_at))
+            .sort()
+            .pop() ?? null;
+        const lastAttemptAt = [m.lastAttemptAt, manual].filter(Boolean).sort().pop() ?? null;
+        const manualBack = manual ? new Date(new Date(manual).getTime() + s.noAnswerReturnMinutes * 60e3).toISOString() : null;
+        const nextAt = m.state !== 'open'
+            ? null
+            : [m.nextAttemptAt, manualBack].filter(Boolean).sort().pop() ?? null;
         const card: NowCard = {
             key: `missed:${m.id}`,
             kind: 'call',
@@ -697,7 +714,7 @@ export async function loadNow(params: {
             lastNoAnswerAt: null,
             deferred: false,
             deferReason: null,
-            callBackAt: m.state === 'open' ? m.nextAttemptAt : null,
+            callBackAt: nextAt,
             createdDate: null,
             clock: clockFor(o),
             missed: {
@@ -705,7 +722,7 @@ export async function loadNow(params: {
                 missedAt: m.lastMissedAt,
                 phone: formatPhone(m.phone),
                 attempts: m.attempts,
-                lastAttemptAt: m.lastAttemptAt,
+                lastAttemptAt,
             },
             orderId: m.orderId ?? 0,
             orderNumber: m.orderNumber ?? '—',
@@ -821,6 +838,35 @@ export async function loadNow(params: {
             const picked = pickCurrent(ordered, nextPressed ? null : takenKey, now, s);
             current = picked ? { ...picked, ready: false, readyText: null } : null;
         }
+    }
+
+    /**
+     * Кнопка «Не дозвонились» у текущей карточки: был ли исходящий звонок на
+     * номер клиента после того, как карточка открылась. Один запрос по индексу
+     * номера и только для карточки на экране — экран опрашивает раз в 20 с.
+     */
+    if (current && !current.ready && current.kind === 'call' && !current.byMail) {
+        const phones = current.missed
+            ? [current.missed.phone]
+            : (current.callLater?.phones.map((p) => p.number) ?? (current.phone ? [current.phone] : []));
+        const keys = Array.from(new Set(phones.map((p) => phoneKey(p)).filter((k): k is string => Boolean(k))));
+        const since = takenKey === current.key && takenAt ? takenAt : now.toISOString();
+        let dialed: DialedCall[] = [];
+        if (keys.length) {
+            const { data: rows } = await supabase
+                .from('raw_telphin_calls')
+                .select('telphin_call_id, direction, to_number_normalized, started_at, recording_url, raw_payload, transcription_status')
+                .eq('direction', 'outgoing')
+                .in('to_number_normalized', keys)
+                .gte('started_at', since)
+                .limit(50);
+            dialed = ((rows ?? []) as any[]).map((c) => ({
+                key: String(c.to_number_normalized ?? ''),
+                startedAt: String(c.started_at),
+                talk: isTalk(c),
+            }));
+        }
+        current = { ...current, noAnswerGate: noAnswerGate({ phones, calls: dialed, since }) };
     }
 
     // Взятый заказ запоминаем: карточка не должна прыгать при обновлении.

@@ -13,6 +13,7 @@ import {
     callLaterWindow,
     callLaterTimeError,
     pickCurrent,
+    noAnswerGate,
     type QueueItem,
 } from '@/lib/sales-rop/now-rules';
 import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
@@ -358,5 +359,30 @@ describe('пояс по юридическому адресу', () => {
         expect(moscowShiftByAddress('г. Краснодар, ул. Красная')).toBeNull();
         expect(moscowShiftByAddress('100000, Казахстан, г. Караганда')).toBeNull();
         expect(moscowShiftByAddress(null)).toBeNull();
+    });
+});
+
+describe('кнопка «Не дозвонились» — только после настоящего звонка (владелец 14.12.2026)', () => {
+    const since = at('10:00').toISOString();
+    const call = (hhmm: string, talk = false, key = '9785081547') => ({ key, startedAt: at(hhmm).toISOString(), talk });
+    it('звонка не было — кнопка неактивна', () => {
+        expect(noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [], since }).allowed).toBe(false);
+    });
+    it('звонок до открытия карточки не считается', () => {
+        expect(noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [call('09:55')], since }).allowed).toBe(false);
+    });
+    it('звонок на другой номер не считается', () => {
+        expect(noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [call('10:05', false, '9001112233')], since }).allowed).toBe(false);
+    });
+    it('звонок клиенту без разговора — активна', () => {
+        expect(noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [call('10:05')], since })).toEqual({ allowed: true, hint: null });
+    });
+    it('был разговор — неактивна, надо записать итог', () => {
+        const g = noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [call('10:05'), call('10:07', true)], since });
+        expect(g.allowed).toBe(false);
+        expect(g.hint).toMatch(/разговор/);
+    });
+    it('любой из номеров клиента', () => {
+        expect(noAnswerGate({ phones: ['+7 495 000-00-00', '8 (978) 508-15-47'], calls: [call('10:05')], since }).allowed).toBe(true);
     });
 });
