@@ -70,19 +70,65 @@ export function clientDevReason(r: ClientDevCandidate): string {
 }
 
 /**
- * Кандидаты → задачи. Клиенты общие на всю компанию, поэтому делим их между
- * менеджерами развития по очереди, каждому — не больше нормы.
+ * Выход на мощность (владелец 14.12.2026): 100 контактов в день — целевая
+ * норма, выход на неё за первый месяц работы. Норма дня — по неделе от даты
+ * выхода: шаги `ramp` по неделям (25, 50, 75, 90), дальше — полная норма.
+ * Даты выхода нет — сразу полная норма. Шаг выше полной нормы её не превышает.
  */
-export function buildClientDevTasks(rows: ClientDevCandidate[], devIds: number[], perDay: number): Task[] {
+export function clientDevNormForDay(params: {
+    fullNorm: number;
+    startDate: string | null | undefined;
+    ramp: number[];
+    today: string;
+}): number {
+    const full = Math.max(0, Math.round(params.fullNorm));
+    const start = String(params.startDate ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return full;
+    const days = Math.floor((Date.parse(`${params.today}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
+    if (!Number.isFinite(days) || days < 0) return full;
+    const step = params.ramp[Math.floor(days / 7)];
+    return step == null ? full : Math.min(full, Math.max(0, Math.round(step)));
+}
+
+/** «139:2026-12-14, 200:2027-01-10» → менеджер → дата выхода. */
+export function parseClientDevStarts(raw: unknown): Map<number, string> {
+    const out = new Map<number, string>();
+    for (const part of String(raw ?? '').split(',')) {
+        const m = part.trim().match(/^(\d+)\s*:\s*(\d{4}-\d{2}-\d{2})$/);
+        if (m) out.set(Number(m[1]), m[2]);
+    }
+    return out;
+}
+
+/** «25,50,75,90» → [25, 50, 75, 90]. */
+export function parseClientDevRamp(raw: unknown): number[] {
+    return String(raw ?? '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean)
+        .map(Number)
+        .filter((x) => Number.isFinite(x) && x >= 0);
+}
+
+/**
+ * Кандидаты → задачи. Клиенты общие на всю компанию, поэтому делим их между
+ * менеджерами развития по очереди, каждому — не больше его нормы дня.
+ */
+export function buildClientDevTasks(
+    rows: ClientDevCandidate[],
+    devIds: number[],
+    perDay: number | ((managerId: number) => number),
+): Task[] {
     const taken = new Map<number, number>();
     const tasks: Task[] = [];
-    if (!devIds.length || perDay <= 0) return tasks;
+    const normOf = (id: number) => Math.max(0, Math.round(typeof perDay === 'function' ? perDay(id) : perDay));
+    if (!devIds.length || devIds.every((id) => normOf(id) <= 0)) return tasks;
     let turn = 0;
     for (const r of rows) {
         const orderId = Number(r.last_order_id);
         // Без заказа задачу не на что повесить: «Мой день» и итоги дня ведутся по заказу.
         if (!Number.isFinite(orderId) || orderId <= 0) continue;
-        const free = devIds.filter((id) => (taken.get(id) ?? 0) < perDay);
+        const free = devIds.filter((id) => (taken.get(id) ?? 0) < normOf(id));
         if (!free.length) break;
         const managerId = free[turn++ % free.length];
         taken.set(managerId, (taken.get(managerId) ?? 0) + 1);
@@ -141,16 +187,17 @@ export function applyClientDevPlan(
  */
 export async function arrangeClientDevPlan(
     plan: Map<number | null, Task[]>,
-    opts: { perDay: number; skip?: (managerId: number) => boolean },
+    opts: { perDay: number | ((managerId: number) => number); skip?: (managerId: number) => boolean },
 ): Promise<Map<number | null, Task[]>> {
     const dev = Array.from(await getClientDevManagerIds());
     if (!dev.length) return plan;
 
     const working = dev.filter((id) => !opts.skip?.(id));
-    const perDay = Math.max(0, Math.round(opts.perDay));
+    const normOf = (id: number) => Math.max(0, Math.round(typeof opts.perDay === 'function' ? opts.perDay(id) : opts.perDay));
+    const limit = working.reduce((sum, id) => sum + normOf(id), 0);
     const [picked, busy] = await Promise.all([
-        working.length && perDay
-            ? supabase.rpc('sales_client_dev_pick', { p_dev_ids: dev, p_limit: perDay * working.length, p_norepeat_days: NO_REPEAT_DAYS })
+        limit > 0
+            ? supabase.rpc('sales_client_dev_pick', { p_dev_ids: dev, p_limit: limit, p_norepeat_days: NO_REPEAT_DAYS })
             : Promise.resolve({ data: [], error: null }),
         supabase.rpc('sales_client_dev_busy_cards', { p_dev_ids: dev, p_days: NO_REPEAT_DAYS }),
     ]);
@@ -161,5 +208,5 @@ export async function arrangeClientDevPlan(
     const busyCards = new Set<number>(((busy.data ?? []) as Array<number | string>).map(Number));
     for (const r of rows) for (const id of r.card_ids ?? []) busyCards.add(Number(id));
 
-    return applyClientDevPlan(plan, new Set(dev), buildClientDevTasks(rows, working, perDay), busyCards);
+    return applyClientDevPlan(plan, new Set(dev), buildClientDevTasks(rows, working, normOf), busyCards);
 }
