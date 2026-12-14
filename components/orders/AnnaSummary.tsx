@@ -9,6 +9,7 @@
  * отдаёт только новые сводки, старые (по пустым данным) сюда не попадают.
  */
 import type { ReactNode } from 'react';
+import TextWithOrderLinks from '@/components/ui/TextWithOrderLinks';
 
 type Insights = {
     summary?: string;
@@ -45,7 +46,7 @@ function List({ items }: { items: string[] }) {
     return (
         <ul className="list-disc pl-4 space-y-0.5">
             {items.map((item, i) => (
-                <li key={i}>{item}</li>
+                <li key={i}><TextWithOrderLinks text={item} /></li>
             ))}
         </ul>
     );
@@ -64,7 +65,11 @@ export default function AnnaSummary({ insights }: { insights: Insights | null | 
     return (
         <div className="space-y-3">
             <div className="flex items-start gap-2">
-                <p className="text-sm text-gray-900 leading-relaxed flex-1">{insights.summary}</p>
+                <p className="text-sm text-gray-900 leading-relaxed flex-1">
+                    {/* Номера заказов в тексте — ссылки: «дубль заказа №900624»
+                        должен открываться щелчком (закон 02.10.2026). */}
+                    <TextWithOrderLinks text={insights.summary} />
+                </p>
                 {urgency && (
                     <span className={`shrink-0 text-xs px-2 py-0.5 border rounded ${urgency.cls}`}>{urgency.label}</span>
                 )}
@@ -77,8 +82,8 @@ export default function AnnaSummary({ insights }: { insights: Insights | null | 
                         {insights.lpr.role ? <span className="text-gray-500">, {insights.lpr.role}</span> : null}
                     </Row>
                 )}
-                {terms && <Row label="Сроки">{terms}</Row>}
-                {insights.budget?.constraints && <Row label="Условия по деньгам">{insights.budget.constraints}</Row>}
+                {terms && <Row label="Сроки"><TextWithOrderLinks text={terms} /></Row>}
+                {insights.budget?.constraints && <Row label="Условия по деньгам"><TextWithOrderLinks text={insights.budget.constraints} /></Row>}
                 {pains.length > 0 && <Row label="Что важно клиенту"><List items={pains.slice(0, 4)} /></Row>}
                 {competitors.length > 0 && <Row label="Конкуренты"><List items={competitors.slice(0, 4)} /></Row>}
                 {steps.length > 0 && <Row label="Следующий шаг"><List items={steps.slice(0, 3)} /></Row>}
