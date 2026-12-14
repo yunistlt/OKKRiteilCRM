@@ -26,6 +26,7 @@ import {
     fitDay,
     NOW_DONE_RULE,
     blockFor,
+    mailCountsAsAction,
     callLaterGate,
     callLaterWindow,
     clientClock,
@@ -532,8 +533,9 @@ export async function loadNow(params: {
         const contactDate = p.o?.contact_date ? String(p.o.contact_date).slice(0, 10) : null;
         const parts: DoneParts = {
             // Задача «клиент написал, ответа нет» делается письмом, а не звонком.
+            // После новой заявки письмо по заказу засчитывается как звонок.
             action: talked.has(p.orderId)
-                || (p.reasonCode === 'mail_unanswered' && emailed.has(p.orderId))
+                || ((p.reasonCode === 'mail_unanswered' || mailCountsAsAction(block)) && emailed.has(p.orderId))
                 || evBy('sim_call', p.orderId).length > 0,
             note: noted.has(p.orderId) || evBy('sim_note', p.orderId).length > 0,
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
@@ -604,7 +606,9 @@ export async function loadNow(params: {
         };
         card.done = isDone(card, s);
         card.doneBy = card.done
-            ? (card.noAnswers >= s.noAnswerLimit ? `недозвон ×${card.noAnswers}` : 'разговор, итог и следующий шаг')
+            ? (card.noAnswers >= s.noAnswerLimit
+                ? `недозвон ×${card.noAnswers}`
+                : `${talked.has(p.orderId) || !emailed.has(p.orderId) ? 'разговор' : 'письмо'}, итог и следующий шаг`)
             : null;
         cards.push(card);
     };

@@ -8,6 +8,7 @@ import {
     takenState,
     isDone,
     doneChecklist,
+    mailCountsAsAction,
     orderQueue,
     callLaterGate,
     callLaterWindow,
@@ -287,6 +288,14 @@ describe('doneChecklist — подсказка «до Дальше»', () => {
     it('письмо и документ — свои подписи', () => {
         expect(doneChecklist({ kind: 'call', block: 'work', byMail: true, parts: { action: false, note: false, step: false } })[0].label).toBe('Письмо клиенту');
         expect(doneChecklist({ kind: 'doc', block: 'work', parts: { action: false, note: true, step: true } })).toHaveLength(1);
+    });
+    it('новая заявка — только звонок, дальше по воронке — звонок или письмо (14.12.2026)', () => {
+        const parts = { action: false, note: false, step: false };
+        expect(mailCountsAsAction('new')).toBe(false);
+        expect(mailCountsAsAction('missed')).toBe(false);
+        for (const b of ['hot', 'work', 'postponed', 'tender'] as const) expect(mailCountsAsAction(b)).toBe(true);
+        expect(doneChecklist({ kind: 'call', block: 'new', parts })[0].label).toBe('Разговор с клиентом');
+        expect(doneChecklist({ kind: 'call', block: 'work', parts })[0].label).toBe('Разговор или письмо клиенту');
     });
     it('развитие: два пункта', () => {
         expect(doneChecklist({ kind: 'call', block: 'development', parts: { action: true, note: false, step: false } })).toHaveLength(2);
