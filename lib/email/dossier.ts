@@ -16,6 +16,7 @@
 import { supabase } from '@/utils/supabase';
 import { statusNamesByCode } from '@/lib/own-crm/status-code';
 import { formatRub } from '@/lib/format';
+import { findOrdersByEmail } from '@/lib/orders-by-email';
 
 /** Сколько номеров-кандидатов проверяем в CRM (защита от письма, набитого цифрами). */
 const MAX_ORDER_CANDIDATES = 5;
@@ -134,21 +135,28 @@ async function findOrders(numbers: string[]): Promise<OrderFact[]> {
     }));
 }
 
-/** История клиента: сколько заказов и когда последний. E-mail ищем в raw_payload (contact/customer). */
-async function clientHistory(email: string): Promise<{ count: number; last: { number: string; createdAt: string | null } | null } | null> {
+/**
+ * История клиента: сколько заказов и когда последний. Поиск общий —
+ * `findOrdersByEmail`. Сбой базы — null («проверить не удалось»), а не «заказов
+ * нет»: до 14.12.2026 запрос по `raw_payload` падал по таймауту, и модель
+ * получала ложный факт «новый контакт» про клиентов с заказами.
+ */
+async function clientHistory(email: string): Promise<{ count: number; last: { number: string; createdAt: string | null; statusName: string | null } | null } | null> {
     if (!email) return null;
     try {
-        const { data } = await supabase
-            .from('orders')
-            .select('number, created_at')
-            .or(`raw_payload->>email.eq.${email},raw_payload->contact->>email.eq.${email},raw_payload->customer->>email.eq.${email}`)
-            .order('created_at', { ascending: false })
-            .limit(50);
-        const rows = data || [];
+        const rows = await findOrdersByEmail(email, { columns: 'number, created_at, status', limit: 50 });
         if (!rows.length) return { count: 0, last: null };
+        // Статус последнего заказа — факт для модели: по «Отгружен» видно, что
+        // письмо о недокомплекте — вопрос по сделке, а не новая покупка.
+        const status = rows[0].status ? String(rows[0].status) : null;
+        const names = status ? await statusNames([status]) : new Map<string, string>();
         return {
             count: rows.length,
-            last: { number: String(rows[0].number), createdAt: rows[0].created_at ? String(rows[0].created_at).slice(0, 10) : null },
+            last: {
+                number: String(rows[0].number),
+                createdAt: rows[0].created_at ? String(rows[0].created_at).slice(0, 10) : null,
+                statusName: status ? names.get(status) || null : null,
+            },
         };
     } catch {
         return null;
@@ -219,7 +227,7 @@ export async function buildCrmDossier(input: DossierInput): Promise<string> {
         } else {
             const last = history.last;
             lines.push(
-                `- Клиент ${clientEmail}: заказов в CRM ${history.count}${last ? `, последний №${last.number}${last.createdAt ? ` от ${last.createdAt}` : ''}` : ''}.`
+                `- Клиент ${clientEmail}: заказов в CRM ${history.count}${last ? `, последний №${last.number}${last.createdAt ? ` от ${last.createdAt}` : ''}${last.statusName ? `, статус «${last.statusName}»` : ''}` : ''}.`
             );
         }
     }

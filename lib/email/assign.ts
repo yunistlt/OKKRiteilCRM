@@ -13,6 +13,7 @@
 import { supabase } from '@/utils/supabase';
 import { loadLeadWeights, pickByShare } from '@/lib/own-crm/lead-shares';
 import { withoutClientDev } from '@/lib/client-dev-managers';
+import { findOrdersByEmail } from '@/lib/orders-by-email';
 
 export interface AssignmentResult {
     managerId: number | null;
@@ -162,28 +163,20 @@ export async function getManagerLoad(pool: number[], loadCodes: string[]): Promi
     return load;
 }
 
-/** Менеджер последнего заказа клиента по email (или null). */
+/**
+ * Менеджер последнего заказа клиента по email (или null).
+ *
+ * Поиск общий — `findOrdersByEmail`. До 14.12.2026 здесь был свой: по трём
+ * путям внутри `raw_payload` без индекса. Каждый запрос падал по таймауту
+ * базы, ошибка читалась как «заказов нет», и с 23.11.2026 ни один известный
+ * клиент не ушёл к своему менеджеру. Ошибка базы теперь — исключение: письмо
+ * останется неразобранным и повторится следующим проходом.
+ */
 export async function findOwnerByEmail(email: string): Promise<number | null> {
     const e = normEmail(email);
     if (!e) return null;
-    // Точечный поиск по трём местам, где RetailCRM хранит email клиента (ilike = регистронезависимо).
-    // Берём самый свежий заказ с назначенным менеджером.
-    const paths = ['raw_payload->contact->>email', 'raw_payload->>email', 'raw_payload->customer->>email'];
-    let best: { managerId: number; createdAt: string } | null = null;
-    for (const path of paths) {
-        const { data } = await supabase
-            .from('orders')
-            .select('manager_id, created_at')
-            .not('manager_id', 'is', null)
-            .ilike(path, e)
-            .order('created_at', { ascending: false })
-            .limit(1);
-        const row = (data || [])[0] as any;
-        if (row && (!best || new Date(row.created_at) > new Date(best.createdAt))) {
-            best = { managerId: Number(row.manager_id), createdAt: row.created_at };
-        }
-    }
-    return best?.managerId ?? null;
+    const [last] = await findOrdersByEmail(e, { columns: 'manager_id, created_at', withManager: true, limit: 1 });
+    return last ? Number(last.manager_id) : null;
 }
 
 /** Менеджер последнего заказа клиента по телефону (или null). */

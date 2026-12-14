@@ -21,6 +21,8 @@
  */
 import { supabase } from '@/utils/supabase';
 import { normalizeCompanyName, normalizePhone, pickCustomerMatch, type CorporateCandidate } from '@/lib/retailcrm/customer-binding';
+import { findOrdersByEmail } from '@/lib/orders-by-email';
+import { findOrdersByPhone } from '@/lib/orders-by-phone';
 
 /** Свои карточки нумеруем с запасом от номеров RetailCRM, как и свои заказы. */
 export const OWN_CLIENT_ID_BASE = 900_000_000;
@@ -104,6 +106,34 @@ async function findByContacts(email: string, phone: string): Promise<CorporateCa
             .or(`email.ilike.${email},contact_email.ilike.${email}`)
             .limit(40);
         add(data as any[], 'почта');
+    }
+
+    /**
+     * Почта и телефон из ЗАКАЗОВ клиента. В карточке их часто нет: у
+     * ООО «РеКорд» (карточка 76365) ни почты, ни этого телефона — они записаны
+     * только в заказе 54820. Без этого шага письмо от того же адреса завело
+     * вторую карточку 900000627 (разбор 14.12.2026). Карточка такого заказа —
+     * кандидат с тем признаком, что совпал; название сверяется дальше, как и
+     * у остальных.
+     */
+    try {
+        const [byMail, byPhone] = await Promise.all([
+            email ? findOrdersByEmail(email, { columns: 'customer_id', limit: 20 }) : Promise.resolve([]),
+            phone ? findOrdersByPhone(phone, { columns: 'customer_id', limit: 20 }) : Promise.resolve([]),
+        ]);
+        const idsOf = (rows: any[]) => Array.from(new Set(rows.map((r) => Number(r.customer_id)).filter((id) => id > 0)));
+        for (const [ids, matchedBy] of [[idsOf(byMail), 'почта'], [idsOf(byPhone), 'телефон']] as const) {
+            if (!ids.length) continue;
+            const { data, error } = await supabase
+                .from('clients')
+                .select('id, company_name, legalName, orders_count')
+                .in('id', ids);
+            if (error) throw error;
+            add(data as any[], matchedBy);
+        }
+    } catch (error) {
+        // Без заказов остаётся поиск по самим карточкам — как было до 14.12.2026.
+        console.error('[own-client] контакты из заказов не проверены:', error);
     }
 
     /**
