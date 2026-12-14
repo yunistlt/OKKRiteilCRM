@@ -351,6 +351,15 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
         || user?.username
         || null;
     const [data, setData] = useState<OrderDetails | null>(null);
+    /**
+     * Чужой заказ у менеджера по развитию — только просмотр (владелец
+     * 13.12.2026, 14.12.2026): ему отдают клиентов, а не заказы. Сервер правку
+     * и так отклонит (editOrder, client-dev-guard) — здесь не показываем кнопок,
+     * которые всё равно не сработают.
+     */
+    const devReadOnly = isClientDevRole(user?.role)
+        && data?.order != null
+        && Number((data.order as any).manager_id) !== Number(user?.retail_crm_manager_id);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [replyOpen, setReplyOpen] = useState(false);
@@ -3464,7 +3473,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
              * сохраняет Ctrl/Cmd + Enter.
              */
             onKeyDown={(event) => {
-                if (event.key !== 'Enter' || event.shiftKey || savingOrder) return;
+                if (event.key !== 'Enter' || event.shiftKey || savingOrder || devReadOnly) return;
                 const target = event.target as HTMLElement;
                 const tag = target.tagName;
                 if (tag === 'BUTTON' || tag === 'A') return;
@@ -3631,6 +3640,9 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                             </button>
                             {/* Статус — справа в той же полосе, как в RetailCRM: одно
                                 место, человеческим языком, с цветом этапа. */}
+                            {devReadOnly ? (
+                                <span className="shrink-0 whitespace-nowrap border border-gray-200 px-2 py-1 text-xs text-gray-600">{statusLabel ?? 'Статус'}</span>
+                            ) : (
                             <OrderStatusSwitcher
                                 orderId={data?.order?.number ?? orderId}
                                 currentLabel={statusLabel ?? 'Сменить статус'}
@@ -3645,6 +3657,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                                     if (result?.productionFilesMissing) setFilesReminder('open');
                                 }}
                             />
+                            )}
                             <button onClick={onClose} className="shrink-0 border border-gray-300 text-gray-500 hover:bg-gray-50">✕</button>
                         </div>
                     </div>
@@ -3743,6 +3756,11 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                     className="flex items-center justify-between border-t px-4 py-1"
                     style={{ backgroundColor: tintFromColor(data?.statusColor, 0.14) || '#ffffff' }}
                 >
+                    {devReadOnly ? (
+                        <div className="flex items-center gap-2 text-xs font-semibold text-gray-700">
+                            Чужой заказ — только просмотр. Итог разговора пишите в карточке клиента.
+                        </div>
+                    ) : (
                     <div className="flex items-center gap-2">
                         {/* Кнопки активны всегда. Раньше они гасли, пока в
                             черновике нет правок, — но карточка умеет меняться и
@@ -3769,6 +3787,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                         {dirty && !saveNote && <span className="text-[11px] text-amber-700">Есть несохранённые изменения</span>}
                         <span className="text-[11px] text-gray-500">Enter тоже сохраняет; в комментарии — Ctrl + Enter</span>
                     </div>
+                    )}
                     <button onClick={onClose} className="border border-gray-300 px-3 py-1 text-xs text-gray-600 hover:bg-gray-50">Закрыть</button>
                 </footer>
             </div>

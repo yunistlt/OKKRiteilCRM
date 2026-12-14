@@ -43,3 +43,16 @@ export function clientDevNoMail(session: SessionLike): NextResponse | null {
         ? NextResponse.json({ error: CLIENT_DEV_NO_MAIL }, { status: 403 })
         : null;
 }
+
+export const CLIENT_DEV_NO_LEADS = 'Менеджеру по развитию новые заявки не передаются: счёт и КП по заявкам Ловца лидов готовят менеджеры ОП';
+
+/**
+ * Счета и КП Ловца лидов — это работа с новыми заявками и чужими заказами:
+ * менеджеру по развитию их не создать и не отправить (владелец 13.12.2026,
+ * 14.12.2026). Ответ 403 для client_dev; другим ролям — null.
+ */
+export function clientDevNoLeads(session: SessionLike): NextResponse | null {
+    return isClientDevRole(session?.user?.role)
+        ? NextResponse.json({ error: CLIENT_DEV_NO_LEADS }, { status: 403 })
+        : null;
+}

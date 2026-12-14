@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/utils/supabase';
 import { getSession } from '@/lib/auth';
+import { clientDevNoLeads } from '@/lib/own-crm/client-dev-guard';
 import { generateProposalPDF, ProposalData } from '@/lib/pdf-generator';
 import { getOpenAIClient } from '@/utils/openai';
 import { logError } from '@/lib/error-monitor';
@@ -36,6 +37,8 @@ export async function POST(req: NextRequest) {
     try {
         const managerSession = await getSession(req);
         if (!managerSession) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const devBlocked = clientDevNoLeads(managerSession);
+        if (devBlocked) return devBlocked;
 
         const body = await req.json();
         const { session_id, title, items, discount_pct = 0, valid_until, generate_intro } = body;

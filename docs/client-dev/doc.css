@@ -19,3 +19,8 @@ li { margin: 2px 0; }
 td ul { padding-left: 16px; margin: 0; }
 .note { font-size: 9.5pt; color: #4b5563; margin: 4px 0; }
 footer { margin-top: 18px; padding-top: 6px; border-top: 1px solid #d5dbe2; font-size: 8.5pt; color: #6b7785; }
+h3 { font-size: 11pt; margin: 12px 0 4px; page-break-after: avoid; }
+h3.good { color: #1e7a3c; }
+h3.bad { color: #b42318; }
+.dialog { border-left: 3px solid #d5dbe2; padding: 2px 10px; margin: 2px 0 4px; page-break-inside: avoid; }
+.dialog p { margin: 3px 0; }

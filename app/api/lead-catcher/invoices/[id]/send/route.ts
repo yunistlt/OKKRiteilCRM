@@ -2,6 +2,7 @@ import { appendOrderNote } from '@/lib/own-crm/edit-order';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/utils/supabase';
 import { getSession } from '@/lib/auth';
+import { clientDevNoLeads } from '@/lib/own-crm/client-dev-guard';
 import nodemailer from 'nodemailer';
 
 export const dynamic = 'force-dynamic';
@@ -80,6 +81,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     try {
         const managerSession = await getSession(req);
         if (!managerSession) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const devBlocked = clientDevNoLeads(managerSession);
+        if (devBlocked) return devBlocked;
 
         const { data: invoice, error: fetchErr } = await supabase
             .from('lead_invoices')
