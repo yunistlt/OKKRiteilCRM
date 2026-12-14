@@ -13,8 +13,13 @@
  *     трогают — чтобы клиенту не звонили двое.
  *
  * Клиент — группа компаний, иначе ИНН, иначе карточка (как в зарплате).
- * Отбор — SQL `sales_client_dev_pick`, «кого ведёт» — `sales_client_dev_busy_cards`
- * (migrations/20261213_client_dev_pick_company_wide.sql, _by_group.sql).
+ *
+ * С 14.12.2026 клиентов отбирает Анна (`anna-client-dev.ts`): в фоне разбирает
+ * пул развития и отмечает подходящих. Роман утром берёт только отмеченных и
+ * проверяет их на сегодня — нет текущего заказа, не было звонка или письма за
+ * `client_dev_touch_days` дней, не давали 90 дней — SQL `sales_client_dev_ready`;
+ * «кого ведёт» — `sales_client_dev_busy_cards`
+ * (migrations/20261214_client_dev_anna_marks.sql).
  */
 import { supabase } from '@/utils/supabase';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
@@ -44,6 +49,8 @@ export type ClientDevCandidate = {
     /** Сколько юрлиц клиента покупали и как они называются. */
     entities?: number | null;
     entity_names?: string[] | null;
+    /** Почему Анна отметила клиента для развития. */
+    anna_reason?: string | null;
 };
 
 /** Сколько дней клиент не приходит менеджеру развития повторно и не возвращается другим в развитие. */
@@ -57,6 +64,7 @@ export function clientDevReason(r: ClientDevCandidate): string {
     const suggest = (r.suggest_categories ?? []).filter(Boolean);
     const names = (r.entity_names ?? []).filter(Boolean);
     const parts = [
+        r.anna_reason ? `Анна: ${r.anna_reason.trim()}` : null,
         Number(r.entities ?? 1) > 1 && names.length ? `Группа из ${r.entities} юрлиц: ${names.join(', ')}.` : null,
         `${purchases(Number(r.orders_count ?? 0))} на ${money(Number(r.total_summ ?? 0))}` +
             (r.days_since !== null && r.days_since !== undefined ? `, последняя ${r.days_since} дн назад.` : '.'),
@@ -141,20 +149,25 @@ export function applyClientDevPlan(
  */
 export async function arrangeClientDevPlan(
     plan: Map<number | null, Task[]>,
-    opts: { perDay: number; skip?: (managerId: number) => boolean },
+    opts: { perDay: number; touchDays: number; skip?: (managerId: number) => boolean },
 ): Promise<Map<number | null, Task[]>> {
     const dev = Array.from(await getClientDevManagerIds());
     if (!dev.length) return plan;
 
     const working = dev.filter((id) => !opts.skip?.(id));
     const perDay = Math.max(0, Math.round(opts.perDay));
-    const [picked, busy] = await Promise.all([
-        working.length && perDay
-            ? supabase.rpc('sales_client_dev_pick', { p_dev_ids: dev, p_limit: perDay * working.length, p_norepeat_days: NO_REPEAT_DAYS })
-            : Promise.resolve({ data: [], error: null }),
-        supabase.rpc('sales_client_dev_busy_cards', { p_dev_ids: dev, p_days: NO_REPEAT_DAYS }),
-    ]);
+    // По очереди, а не разом: два запроса одновременно в 08:00 вместе с
+    // остальным утренним прогоном и уронили план 14.12.2026.
+    const picked = working.length && perDay
+        ? await supabase.rpc('sales_client_dev_ready', {
+              p_dev_ids: dev,
+              p_limit: perDay * working.length,
+              p_norepeat_days: NO_REPEAT_DAYS,
+              p_touch_days: Math.max(0, Math.round(opts.touchDays)),
+          })
+        : { data: [], error: null };
     if (picked.error) throw new Error(picked.error.message);
+    const busy = await supabase.rpc('sales_client_dev_busy_cards', { p_dev_ids: dev, p_days: NO_REPEAT_DAYS });
     if (busy.error) throw new Error(busy.error.message);
 
     const rows = (picked.data ?? []) as ClientDevCandidate[];

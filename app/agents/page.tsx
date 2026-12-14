@@ -190,7 +190,7 @@ export default async function AgentsDirectoryPage({ searchParams }: AgentsPagePr
                                     </div>
 
                                     {(() => {
-                                        const cost = agentCosts[agent.id];
+                                        const cost = agentCosts[agent.costAgentId ?? agent.id];
                                         const usesLlm = agent.id !== 'igor';
                                         const tokens = cost ? cost.promptTokens + cost.completionTokens : 0;
                                         return (
