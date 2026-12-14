@@ -10,6 +10,7 @@ import {
 import { routeNewOrder } from '@/lib/own-crm/own-order-insert';
 import { clientHintsForOrder, existingClientHint } from '@/lib/own-crm/lead-client';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
+import { phoneTail7 } from '@/lib/orders-by-phone';
 
 export async function getCrmConfig() {
     const url = process.env.RETAILCRM_URL || process.env.RETAILCRM_BASE_URL;
@@ -71,10 +72,50 @@ async function ensureManager(orderData: any): Promise<void> {
     orderData.managerId = assignment.managerId;
 }
 
+/**
+ * Доп. телефон заказа — первый номер письма, не совпадающий с основным
+ * (сравнение по последним семи цифрам, как ищет звонок).
+ */
+export function pickAdditionalPhone(main: string | null | undefined, phones: string[] | null | undefined): string | null {
+    const mainTail = phoneTail7(main);
+    for (const p of phones ?? []) {
+        const tail = phoneTail7(p);
+        if (tail && tail !== mainTail) return p;
+    }
+    return null;
+}
+
+/**
+ * Номера из письма без наших линий: в пересылке и цитате бывает подпись нашего
+ * менеджера с городским номером ЗМК. Наша линия — та, на которую звонят
+ * клиенты (входящие Телфина); списка номеров в коде нет. Один запрос по
+ * индексу на номер, номеров в письме — единицы.
+ */
+async function withoutOurLines(phones: string[] | undefined): Promise<string[]> {
+    const list = (phones ?? []).filter((p) => phoneTail7(p));
+    if (!list.length) return [];
+    const digits = list.map((p) => p.replace(/\D/g, '').slice(-10));
+    const { data, error } = await supabase
+        .from('raw_telphin_calls')
+        .select('to_number_normalized')
+        .eq('direction', 'incoming')
+        .in('to_number_normalized', digits)
+        .limit(digits.length * 5);
+    if (error) {
+        // Не проверили — доп. телефон не пишем: лучше без него, чем наш номер у клиента.
+        console.warn('[email-lead] наши линии не проверились:', error.message);
+        return [];
+    }
+    const ours = new Set(((data ?? []) as any[]).map((r) => String(r.to_number_normalized)));
+    return list.filter((_, i) => !ours.has(digits[i]));
+}
+
 export async function createEmailLead(params: {
     email: string;
     name?: string;
     phone?: string;
+    /** Все номера из письма: первый, отличный от основного, станет доп. телефоном. */
+    otherPhones?: string[];
     subject?: string;
     bodySnippet?: string;
     attachmentNames?: string[];
@@ -177,6 +218,8 @@ ${bodyPart}${attLine}${duplicateReason}`;
     };
     if (params.email) orderData.email = params.email;
     if (params.phone) orderData.phone = params.phone;
+    const additionalPhone = pickAdditionalPhone(params.phone, await withoutOurLines(params.otherPhones));
+    if (additionalPhone) orderData.additionalPhone = additionalPhone;
     if (duplicateOfNumber) {
         orderData.managerComment = `дубль ${duplicateOfNumber}`;
     } else if (recentHint) {
