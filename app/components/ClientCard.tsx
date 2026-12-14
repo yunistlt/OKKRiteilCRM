@@ -87,6 +87,7 @@ type CallRow = {
     managerName: string | null;
     orderNumber: string | null;
     missed: boolean;
+    outgoing: boolean;
     hasRecording: boolean;
     callId: string | null;
     clientNumber: string | null;
@@ -1084,7 +1085,8 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                             <div className="flex items-baseline justify-between gap-2">
                                 <span className="text-gray-900">
                                     {call.direction}
-                                    {call.missed && <span className="ml-2 text-red-600">пропущен</span>}
+                                    {/* Пропускает только входящий; исходящий без ответа — неудачный. */}
+                                    {call.missed && <span className="ml-2 text-red-600">{call.outgoing ? 'неудачный' : 'пропущен'}</span>}
                                 </span>
                                 {/* У пропущенного длительность — ожидание в очереди и автоответчик, не разговор. */}
                                 <span className="text-gray-500">{call.missed ? 'без разговора' : formatDuration(call.durationSec)}</span>
