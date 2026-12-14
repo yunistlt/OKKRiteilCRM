@@ -6,6 +6,7 @@ import { supabase } from '@/utils/supabase';
 import { syncRecordingToStorage } from './telphin-storage';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getOpenAIClient } from '@/utils/openai';
+import { channelByWords, channelPrior, recordedLeg, type Channel, type ChannelPrior } from '@/lib/stereo-roles';
 
 let _openai: OpenAI | null = null;
 function getOpenAI() {
@@ -497,7 +498,7 @@ function textsNearlyIdentical(a: string, b: string): boolean {
 }
 
 /** Бинарно определяет, какой канал — сотрудник компании (оператор). Каналы уже разделены, решение надёжное. */
-async function determineOperatorChannel(text0: string, text1: string): Promise<0 | 1> {
+async function determineOperatorChannel(text0: string, text1: string, fallback: Channel = 0): Promise<0 | 1> {
     try {
         const openai = getOpenAI();
         const resp = await openai.chat.completions.create({
@@ -505,7 +506,7 @@ async function determineOperatorChannel(text0: string, text1: string): Promise<0
             messages: [
                 {
                     role: 'system',
-                    content: 'Дано два канала записи телефонного разговора. Один канал — СОТРУДНИК компании (оператор/менеджер: представляется компанией, ведёт по скрипту, выставляет счёт/КП, отвечает по заказу). Другой — внешний АБОНЕНТ (клиент). Определи, какой канал — сотрудник компании. Ответ строго JSON: {"operator": 0} или {"operator": 1}.',
+                    content: 'Дано два канала записи телефонного разговора. Один канал — СОТРУДНИК нашей компании ЗМК (завод металлических конструкций): менеджер, логист, юрист или голосовой помощник Василиса. Другой — внешний АБОНЕНТ. Абонент тоже может назвать свою компанию («Алло, компания такая-то»), быть автоответчиком или голосовым меню («Вы позвонили в компанию…», «наберите добавочный») — это НЕ сотрудник. Определи, какой канал — сотрудник ЗМК. Ответ строго JSON: {"operator": 0} или {"operator": 1}.',
                 },
                 { role: 'user', content: `Канал 0: ${text0.slice(0, 1500)}\n\nКанал 1: ${text1.slice(0, 1500)}` },
             ],
@@ -516,26 +517,32 @@ async function determineOperatorChannel(text0: string, text1: string): Promise<0
         const r = JSON.parse(resp.choices[0].message.content || '{}');
         return r.operator === 1 ? 1 : 0;
     } catch (e) {
-        console.error('[Channels] operator detect failed, default 0:', e);
-        return 0;
+        console.error(`[Channels] operator detect failed, default ${fallback}:`, e);
+        return fallback;
     }
 }
 
 /**
  * Строит размеченный транскрипт из сегментов двух каналов (роли по каналу, детерминированно).
- * Возвращает null, если каналы непригодны (пусто/один канал/псевдо-стерео) — тогда нужен моно-fallback.
+ * Канал сотрудника: по устройству звонка из карточки Телфина (prior), иначе по нашим словам,
+ * иначе ИИ. Один канал пуст — весь текст одному говорящему, если ясно, кто он.
+ * Возвращает null, если каналы непригодны (пусто/псевдо-стерео/не понять, кто говорит) — тогда моно-fallback.
  */
-export async function buildTranscriptFromChannels(segments: ChannelSegment[]): Promise<string | null> {
+export async function buildTranscriptFromChannels(segments: ChannelSegment[], prior: ChannelPrior | null = null): Promise<string | null> {
     const segs = (segments || []).filter(s =>
         s && typeof s.text === 'string' && s.text.trim() && typeof s.start === 'number' && (s.channel === 0 || s.channel === 1));
-    if (segs.length < 2) return null;
+    if (!segs.length) return null;
 
     const t0 = segs.filter(s => s.channel === 0).sort((a, b) => a.start - b.start).map(s => s.text.trim()).join(' ').trim();
     const t1 = segs.filter(s => s.channel === 1).sort((a, b) => a.start - b.start).map(s => s.text.trim()).join(' ').trim();
-    if (!t0 || !t1) return null;                 // один канал пуст → не 2-сторонний
-    if (textsNearlyIdentical(t0, t1)) return null; // псевдо-стерео (дубль моно) → моно-fallback
+    if (t0 && t1 && textsNearlyIdentical(t0, t1)) return null; // псевдо-стерео (дубль моно) → моно-fallback
 
-    const operatorChannel = await determineOperatorChannel(t0, t1);
+    let operatorChannel: Channel | null = prior?.sure ? prior.channel : channelByWords(t0, t1);
+    if (operatorChannel == null) {
+        // Один канал пуст и по словам не понять, сотрудник это или абонент — пусть делит текст ИИ.
+        if (!t0 || !t1) return null;
+        operatorChannel = await determineOperatorChannel(t0, t1, prior?.channel ?? 0);
+    }
 
     const ordered = segs.slice().sort((a, b) => a.start - b.start);
     const lines: string[] = [];
@@ -551,12 +558,29 @@ export async function buildTranscriptFromChannels(segments: ChannelSegment[]): P
     return lines.join('\n');
 }
 
+/** Канал сотрудника по карточке звонка Телфина (какое плечо записано). */
+async function loadChannelPrior(callId: string): Promise<ChannelPrior | null> {
+    try {
+        const { data } = await supabase
+            .from('raw_telphin_calls')
+            .select('raw_payload, recording_url, record_uuids')
+            .eq('telphin_call_id', callId)
+            .limit(1)
+            .maybeSingle();
+        if (!data) return null;
+        return channelPrior(recordedLeg(data.raw_payload, data.recording_url, data.record_uuids));
+    } catch (e) {
+        console.warn('[Channels] карточка звонка не прочитана:', e);
+        return null;
+    }
+}
+
 /**
  * Финализация стерео-результата: детерминированные роли по каналам → AMD/запись. При непригодных
  * каналах откатывается на обычную текстовую диаризацию (моно-fallback).
  */
 export async function finalizeTranscriptFromChannels(callId: string, segments: ChannelSegment[]): Promise<string> {
-    const diarized = await buildTranscriptFromChannels(segments);
+    const diarized = await buildTranscriptFromChannels(segments, await loadChannelPrior(callId));
     if (diarized != null) {
         return await writeFinalTranscript(callId, diarized);
     }
