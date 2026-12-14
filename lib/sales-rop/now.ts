@@ -12,10 +12,11 @@
  */
 import { supabase } from '@/utils/supabase';
 import { byStatusCode } from '@/lib/own-crm/status-code';
-import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
+import { catchUpFreshCalls } from '@/lib/calls/fresh-calls';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
-import { formatPhone, missedReason, moscowClock } from '@/lib/sales-rop/missed-calls-rules';
+import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/sales-rop/missed-calls-rules';
 import { botSummary } from '@/lib/sales-rop/voicebot-rules';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
@@ -41,6 +42,8 @@ import {
     pickCurrent,
     takenState,
     waitingAfterNoAnswer,
+    noAnswerGate,
+    type DialedCall,
     waitingCallBack,
     whyHere,
     type ClientClock,
@@ -81,6 +84,8 @@ export type NowCard = QueueItem & {
         from: string;
         to: string;
     };
+    /** «Не дозвонились»: активна, только если был исходящий звонок клиенту без разговора. Только у текущей карточки. */
+    noAnswerGate?: { allowed: boolean; hint: string | null };
     readyText?: string | null;
 };
 
@@ -154,9 +159,11 @@ type OrderRow = {
     order_id: number;
     number: string;
     status: string;
+    manager_id: number | null;
     totalsumm: number | null;
     phone: string | null;
     region: string | null;
+    legal_address: string | null;
     contact_date: string | null;
     legal_name: string | null;
     nick_name: string | null;
@@ -171,8 +178,10 @@ type OrderRow = {
 };
 
 const ORDER_COLUMNS = [
-    'order_id', 'number', 'status', 'totalsumm', 'phone', 'created_at',
+    'order_id', 'number', 'status', 'manager_id', 'totalsumm', 'phone', 'created_at',
     'region:raw_payload->delivery->address->>region',
+    // Юридический адрес из реквизитов — пояс клиента с мобильным номером.
+    'legal_address:raw_payload->contragent->>legalAddress',
     'contact_date:raw_payload->customFields->>data_kontakta',
     'legal_name:raw_payload->contragent->>legalName',
     'nick_name:raw_payload->customer->>nickName',
@@ -203,6 +212,10 @@ export async function loadNow(params: {
     if (!params.peek && !params.preview && isWorkingDay(date, await loadWorkCalendar())) {
         await ensureCarryOver(params.managerId, date);
     }
+    // Только что закончил разговор — забрать его из Телфина и привязать сейчас,
+    // а не ждать опроса: иначе «Дальше» появлялась через 1,5–3 минуты
+    // (Матвеева, 14.12.2026). Подробно — lib/calls/fresh-calls.ts.
+    if (!params.peek) await catchUpFreshCalls(params.managerId, now);
 
     /**
      * Состав дня (владелец 10.12.2026): три источника, больше ничего.
@@ -490,7 +503,7 @@ export async function loadNow(params: {
     const nowMsk = moscowMinutes(now);
 
     const clockFor = (o: OrderRow | undefined): ClientClock => {
-        const shift = o ? (moscowShift(String(o.phone ?? '')) ?? moscowShiftByRegion(o.region)) : null;
+        const shift = o ? (moscowShift(String(o.phone ?? '')) ?? moscowShiftByRegion(o.region) ?? moscowShiftByAddress(o.legal_address)) : null;
         return clientClock(shift, nowMsk, s);
     };
 
@@ -531,15 +544,36 @@ export async function loadNow(params: {
             return;
         }
         const contactDate = p.o?.contact_date ? String(p.o.contact_date).slice(0, 10) : null;
+        /**
+         * Тендеры отрабатываются одним письмом сразу по нескольким заказам из
+         * «Моего дня» (владелец 14.12.2026). Письмо и есть действие, и оно же
+         * лежит в переписке заказа — отдельный комментарий не нужен. Следующий
+         * шаг — по-прежнему дата контакта: её ставит то же окно письма.
+         */
+        const tenderMailed = block === 'tender' && emailed.has(p.orderId);
         const parts: DoneParts = {
             // Задача «клиент написал, ответа нет» делается письмом, а не звонком.
             // После новой заявки письмо по заказу засчитывается как звонок.
             action: talked.has(p.orderId)
                 || ((p.reasonCode === 'mail_unanswered' || mailCountsAsAction(block)) && emailed.has(p.orderId))
+                || tenderMailed
                 || evBy('sim_call', p.orderId).length > 0,
-            note: noted.has(p.orderId) || evBy('sim_note', p.orderId).length > 0,
+            note: noted.has(p.orderId) || tenderMailed || evBy('sim_note', p.orderId).length > 0,
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
         };
+        /**
+         * Заказ передан другому менеджеру — это и есть шаг: у прежнего он
+         * отработан и уходит по «Дальше» (Матвеева, заказ 900911, 14.12.2026:
+         * перевела постоянного клиента на Елену, а заказ держал её день).
+         * Развитие ведётся по клиенту, а не по владельцу заказа, — не трогаем.
+         */
+        const handedOver = block !== 'development' && p.o?.manager_id != null
+            && Number(p.o.manager_id) !== params.managerId;
+        if (handedOver) {
+            parts.action = true;
+            parts.note = true;
+            parts.step = true;
+        }
         // Недозвон: звонок без ответа; в режиме проверки — имитация.
         // Развитие — по клиенту, а не по одному заказу (см. devDone выше).
         if (block === 'development' && p.clientCardId) {
@@ -605,11 +639,13 @@ export async function loadNow(params: {
             doneBy: null,
         };
         card.done = isDone(card, s);
-        card.doneBy = card.done
-            ? (card.noAnswers >= s.noAnswerLimit
-                ? `недозвон ×${card.noAnswers}`
-                : `${talked.has(p.orderId) || !emailed.has(p.orderId) ? 'разговор' : 'письмо'}, итог и следующий шаг`)
-            : null;
+        card.doneBy = handedOver
+            ? 'передан другому менеджеру'
+            : card.done
+                ? (card.noAnswers >= s.noAnswerLimit
+                    ? `недозвон ×${card.noAnswers}`
+                    : `${talked.has(p.orderId) || !emailed.has(p.orderId) ? 'разговор' : 'письмо'}, итог и следующий шаг`)
+                : null;
         cards.push(card);
     };
 
@@ -671,6 +707,19 @@ export async function loadNow(params: {
     for (const m of missedTasks) {
         const o = m.orderId ? orderById.get(m.orderId) : undefined;
         const talkedNow = m.state === 'talked';
+        // «Не дозвонились» нажата после настоящего звонка (кнопка проверяет его
+        // по Телфину): это попытка, даже если Телфин склеил её с прошлой.
+        // Задача вернётся не раньше, чем через время возврата после недозвона.
+        const manual = ev
+            .filter((e) => e.kind === 'no_answer' && String(e.payload?.key ?? '') === `missed:${m.id}`)
+            .map((e) => String(e.created_at))
+            .sort()
+            .pop() ?? null;
+        const lastAttemptAt = [m.lastAttemptAt, manual].filter(Boolean).sort().pop() ?? null;
+        const manualBack = manual ? new Date(new Date(manual).getTime() + s.noAnswerReturnMinutes * 60e3).toISOString() : null;
+        const nextAt = m.state !== 'open'
+            ? null
+            : [m.nextAttemptAt, manualBack].filter(Boolean).sort().pop() ?? null;
         const card: NowCard = {
             key: `missed:${m.id}`,
             kind: 'call',
@@ -682,7 +731,7 @@ export async function loadNow(params: {
             lastNoAnswerAt: null,
             deferred: false,
             deferReason: null,
-            callBackAt: m.state === 'open' ? m.nextAttemptAt : null,
+            callBackAt: nextAt,
             createdDate: null,
             clock: clockFor(o),
             missed: {
@@ -690,12 +739,12 @@ export async function loadNow(params: {
                 missedAt: m.lastMissedAt,
                 phone: formatPhone(m.phone),
                 attempts: m.attempts,
-                lastAttemptAt: m.lastAttemptAt,
+                lastAttemptAt,
             },
             orderId: m.orderId ?? 0,
             orderNumber: m.orderNumber ?? '—',
-            client: o ? clientOf(o) : formatPhone(m.phone),
-            clientCardId: null,
+            client: o ? clientOf(o) : m.client || formatPhone(m.phone),
+            clientCardId: m.clientCardId,
             statusName: o ? statusName.get(o.status) || '' : '',
             reason: missedReason({
                 phone: m.phone,
@@ -705,6 +754,7 @@ export async function loadNow(params: {
                 attempts: m.attempts,
                 orderCreated: m.orderCreated,
                 clientKnown: m.clientKnown,
+                hasOrder: Boolean(m.orderId),
             }, date),
             // Что узнал голосовой помощник, если он звонил первым.
             advice: (() => {
@@ -806,6 +856,35 @@ export async function loadNow(params: {
             const picked = pickCurrent(ordered, nextPressed ? null : takenKey, now, s);
             current = picked ? { ...picked, ready: false, readyText: null } : null;
         }
+    }
+
+    /**
+     * Кнопка «Не дозвонились» у текущей карточки: был ли исходящий звонок на
+     * номер клиента после того, как карточка открылась. Один запрос по индексу
+     * номера и только для карточки на экране — экран опрашивает раз в 20 с.
+     */
+    if (current && !current.ready && current.kind === 'call' && !current.byMail) {
+        const phones = current.missed
+            ? [current.missed.phone]
+            : (current.callLater?.phones.map((p) => p.number) ?? (current.phone ? [current.phone] : []));
+        const keys = Array.from(new Set(phones.map((p) => phoneKey(p)).filter((k): k is string => Boolean(k))));
+        const since = takenKey === current.key && takenAt ? takenAt : now.toISOString();
+        let dialed: DialedCall[] = [];
+        if (keys.length) {
+            const { data: rows } = await supabase
+                .from('raw_telphin_calls')
+                .select('telphin_call_id, direction, to_number_normalized, started_at, recording_url, raw_payload, transcription_status')
+                .eq('direction', 'outgoing')
+                .in('to_number_normalized', keys)
+                .gte('started_at', since)
+                .limit(50);
+            dialed = ((rows ?? []) as any[]).map((c) => ({
+                key: String(c.to_number_normalized ?? ''),
+                startedAt: String(c.started_at),
+                talk: isTalk(c),
+            }));
+        }
+        current = { ...current, noAnswerGate: noAnswerGate({ phones, calls: dialed, since }) };
     }
 
     // Взятый заказ запоминаем: карточка не должна прыгать при обновлении.

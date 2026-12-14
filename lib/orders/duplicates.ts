@@ -36,7 +36,7 @@ export type DuplicateKind = 'repeat' | 'tender';
 
 export const KIND_LABEL: Record<DuplicateKind, string> = {
     repeat: 'Повтор заявки этого клиента',
-    tender: 'Возможный дубль на тендер: другая организация, тот же товар и количество',
+    tender: 'Возможный дубль на тендер: другая организация, тот же товар, количество и город доставки',
 };
 
 export type DuplicateCandidate = {
@@ -51,7 +51,53 @@ export type DuplicateCandidate = {
     kind: DuplicateKind;
     /** Какие позиции совпали: «Шкаф ШРС-П-205 — 16 шт.». */
     matchedItems: string | null;
+    /** «Город доставки (менеджерам ОП)» похожего заказа, как его написал менеджер. */
+    deliveryCity: string | null;
+    /**
+     * Дубль на тендер: город доставки совпал (`same`) или у одного из заказов
+     * не заполнен (`unknown`) — тогда решает человек. Разные города — не дубль,
+     * такой заказ не показываем. У повтора заявки клиента — null.
+     */
+    cityMatch: 'same' | 'unknown' | null;
 };
+
+/** Поле заказа «Город доставки (менеджерам ОП)». */
+const CITY_FIELD = 'gorod_dostavki_menedzheram_op';
+
+// Слова, которые не называют место: «г. Тюмень» и «Тюмень» — один город.
+const CITY_NOISE = new Set([
+    'город', 'обл', 'область', 'край', 'респ', 'республика', 'район', 'округ', 'улица',
+    'поселок', 'посёлок', 'село', 'деревня', 'россия', 'заказчик', 'адрес', 'доставка',
+]);
+
+/**
+ * Слова-названия из свободного текста поля «Город доставки»: «г. Тюмень,»,
+ * «Тюмень.СНТ», «Санкт Петербург, Кемерово». Кириллицу режем явным классом —
+ * \w в JS-регулярках её не видит.
+ */
+export function cityWords(raw: string | null | undefined): Set<string> {
+    const text = String(raw ?? '').toLowerCase().replace(/ё/g, 'е');
+    const words = text.split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 4 && !CITY_NOISE.has(w));
+    return new Set(words);
+}
+
+/**
+ * Город тот же — есть общее слово-название. Пустой город у любого из двух —
+ * `unknown`: сравнить нечем.
+ */
+export function compareCities(a: string | null | undefined, b: string | null | undefined): 'same' | 'different' | 'unknown' {
+    const wa = cityWords(a);
+    const wb = cityWords(b);
+    if (!wa.size || !wb.size) return 'unknown';
+    return Array.from(wa).some((w) => wb.has(w)) ? 'same' : 'different';
+}
+
+/**
+ * Статусы, в которых в карточке заказа доступна кнопка «Поиск дубля»: новая
+ * заявка, когда и надо понять, не дубль ли она (владелец 14.12.2026).
+ * Коды — те же, что у блока «Новые заявки» «Моего дня».
+ */
+export const DUPLICATE_SEARCH_STATUSES: readonly string[] = ['novyi-1', 'zapros-kontaktov'];
 
 /** Окно поиска в днях: решение владельца 11.12.2026 («14 дней мало»). */
 export const DUPLICATE_WINDOW_DAYS = 30;
@@ -89,12 +135,23 @@ export async function loadDuplicateCandidates(orderIds: number[]): Promise<Map<n
     if (!rows.length) return result;
 
     const managerIds = Array.from(new Set(rows.map((r) => Number(r.dup_manager_id)).filter(Boolean)));
-    const [statusNames, managers] = await Promise.all([
+    // Город доставки — у дубля на тендер (владелец 14.12.2026: тот же товар,
+    // то же количество и тот же город). Нужен обоим заказам пары.
+    const cityIds = Array.from(new Set(
+        rows.filter((r) => r.kind === 'tender').flatMap((r) => [Number(r.order_id), Number(r.dup_order_id)]).filter(Boolean),
+    ));
+    const [statusNames, managers, cities] = await Promise.all([
         loadStatusNames(),
         managerIds.length
             ? supabase.from('managers').select('id, first_name, last_name').in('id', managerIds)
             : Promise.resolve({ data: [] as any[] }),
+        cityIds.length
+            ? supabase.from('orders').select(`order_id, city:raw_payload->customFields->>${CITY_FIELD}`).in('order_id', cityIds)
+            : Promise.resolve({ data: [] as any[] }),
     ]);
+    const cityById = new Map<number, string | null>(
+        ((cities.data ?? []) as any[]).map((o) => [Number(o.order_id), o.city ? String(o.city).trim() || null : null]),
+    );
     const managerById = new Map<number, string>(
         ((managers.data ?? []) as any[]).map((m) => [Number(m.id), [m.first_name, m.last_name].filter(Boolean).join(' ')]),
     );
@@ -102,6 +159,15 @@ export async function loadDuplicateCandidates(orderIds: number[]): Promise<Map<n
     for (const row of rows) {
         const matchedBy = ((row.matched_by ?? []) as string[]).filter((m): m is DuplicateMatch => m in MATCH_LABEL);
         if (!matchedBy.length) continue;
+
+        const kind: DuplicateKind = row.kind === 'tender' ? 'tender' : 'repeat';
+        const dupCity = cityById.get(Number(row.dup_order_id)) ?? null;
+        let cityMatch: DuplicateCandidate['cityMatch'] = null;
+        if (kind === 'tender') {
+            const cmp = compareCities(cityById.get(Number(row.order_id)), dupCity);
+            if (cmp === 'different') continue; // другой город — другой покупатель
+            cityMatch = cmp;
+        }
 
         const candidate: DuplicateCandidate = {
             orderNumber: String(row.dup_number ?? row.dup_order_id),
@@ -111,8 +177,10 @@ export async function loadDuplicateCandidates(orderIds: number[]): Promise<Map<n
             createdAt: String(row.dup_created_at ?? '').slice(0, 10),
             matchedBy,
             matchedText: describeMatch(matchedBy),
-            kind: row.kind === 'tender' ? 'tender' : 'repeat',
+            kind,
             matchedItems: row.matched_items ? String(row.matched_items) : null,
+            deliveryCity: dupCity,
+            cityMatch,
         };
 
         const key = Number(row.order_id);

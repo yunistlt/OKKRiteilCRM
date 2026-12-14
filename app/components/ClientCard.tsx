@@ -14,6 +14,8 @@ import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import CompanyGroupPanel from '@/components/clients/CompanyGroupPanel';
 import { FormError } from '@/components/ui/FormError';
 import ClientContactPanel, { type ContactLogEvent } from '@/components/clients/ClientContactPanel';
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
+import ClientCallTranscript from '@/components/clients/ClientCallTranscript';
 
 type Requisites = {
     contragentType?: string | null;
@@ -86,6 +88,10 @@ type CallRow = {
     orderNumber: string | null;
     missed: boolean;
     hasRecording: boolean;
+    callId: string | null;
+    clientNumber: string | null;
+    recordingUrl: string | null;
+    hasTranscript: boolean;
 };
 
 type HistoryRow = {
@@ -1085,9 +1091,19 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                             <div className="text-[11px] text-gray-500">
                                 {new Date(call.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
                                 {call.managerName ? ` · ${call.managerName}` : ''}
+                                {call.clientNumber ? ` · ${call.clientNumber}` : ''}
                                 {call.orderNumber ? <> · заказ №<OrderNumberLink number={call.orderNumber} /></> : ''}
-                                {call.hasRecording ? ' · есть запись' : ''}
+                                {/* Архив RetailCRM: запись была, но у нас её нет. */}
+                                {call.hasRecording && !call.recordingUrl ? ' · запись в архиве RetailCRM' : ''}
                             </div>
+                            {(call.recordingUrl || (call.hasTranscript && call.callId)) && (
+                                <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px]">
+                                    {call.recordingUrl && <CallRecordingButton url={call.recordingUrl} />}
+                                    {call.hasTranscript && call.callId && (
+                                        <ClientCallTranscript clientId={clientId} callId={call.callId} />
+                                    )}
+                                </div>
+                            )}
                         </div>
                     ))}
 

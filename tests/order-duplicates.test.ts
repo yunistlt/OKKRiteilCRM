@@ -6,12 +6,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  */
 
 const rpc = vi.fn();
+let cityRows: Array<{ order_id: number; city: string | null }> = [];
 vi.mock('@/utils/supabase', () => ({
     supabase: {
         rpc: (...args: any[]) => rpc(...args),
-        from: () => ({
+        from: (table: string) => ({
             select: () => ({
-                in: async () => ({ data: [{ id: 7, first_name: 'Ирина', last_name: 'Гордеева' }] }),
+                in: async () => (table === 'orders'
+                    ? { data: cityRows }
+                    : { data: [{ id: 7, first_name: 'Ирина', last_name: 'Гордеева' }] }),
             }),
         }),
     },
@@ -20,10 +23,10 @@ vi.mock('@/lib/own-crm/status-code', () => ({
     loadStatusNames: async () => new Map([['dubl-zayavki', 'Дубль заявки'], ['tender', 'Тендер']]),
 }));
 
-import { loadDuplicateCandidates, describeMatch, DUPLICATE_WINDOW_DAYS } from '@/lib/orders/duplicates';
+import { loadDuplicateCandidates, describeMatch, compareCities, DUPLICATE_WINDOW_DAYS } from '@/lib/orders/duplicates';
 
 describe('похожие заказы', () => {
-    beforeEach(() => rpc.mockReset());
+    beforeEach(() => { rpc.mockReset(); cityRows = []; });
 
     it('окно поиска — 30 дней, и оно уходит в базу', async () => {
         rpc.mockResolvedValue({ data: [], error: null });
@@ -71,5 +74,36 @@ describe('похожие заказы', () => {
     it('ошибка базы не прячется', async () => {
         rpc.mockResolvedValue({ data: null, error: { message: 'boom' } });
         await expect(loadDuplicateCandidates([1])).rejects.toThrow('Поиск дублей не сработал');
+    });
+
+    it('город доставки сравнивается по слову-названию, а не буква в букву', () => {
+        expect(compareCities('г. Тюмень,', 'Тюмень.СНТ')).toBe('same');
+        expect(compareCities('Санкт Петербург', 'Санкт Петербург, Кемерово')).toBe('same');
+        expect(compareCities('Барнаул', 'Екатеринбург')).toBe('different');
+        expect(compareCities('респ. Коми', 'Тюмень')).toBe('different');
+        expect(compareCities('', 'Тюмень')).toBe('unknown');
+        expect(compareCities(null, null)).toBe('unknown');
+    });
+
+    it('дубль на тендер: другой город — не дубль, пустой город — показываем с пометкой (владелец 14.12.2026)', async () => {
+        cityRows = [
+            { order_id: 1, city: 'Тюмень' },
+            { order_id: 2, city: 'г. Тюмень,' },
+            { order_id: 3, city: 'Барнаул' },
+            { order_id: 4, city: null },
+        ];
+        const base = { order_id: 1, dup_status: 'tender', dup_created_at: '2026-12-01T10:00:00Z', matched_by: ['items'], kind: 'tender', matched_items: 'Шкаф ШС-4 — 2 шт.' };
+        rpc.mockResolvedValue({
+            error: null,
+            data: [
+                { ...base, dup_order_id: 2, dup_number: '900903' },
+                { ...base, dup_order_id: 3, dup_number: '900654' },
+                { ...base, dup_order_id: 4, dup_number: '900700' },
+            ],
+        });
+        const found = (await loadDuplicateCandidates([1])).get(1)!;
+        expect(found.map((c) => c.orderNumber).sort()).toEqual(['900700', '900903']);
+        expect(found.find((c) => c.orderNumber === '900903')).toMatchObject({ cityMatch: 'same', deliveryCity: 'г. Тюмень,' });
+        expect(found.find((c) => c.orderNumber === '900700')).toMatchObject({ cityMatch: 'unknown' });
     });
 });

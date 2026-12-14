@@ -2,7 +2,8 @@
  * «Мой день → что делать сейчас».
  *
  * GET — день менеджера: прочитан ли план, текущий заказ, очередь.
- * POST — действие по карточке: план прочитан, недозвон, «не могу сейчас»,
+ * POST — действие по карточке: план прочитан, «Не дозвонились» (только после
+ * настоящего звонка клиенту — сверяется с Телфином), «не могу сейчас»,
  * «перезвонить позже» (время — сегодня), нужен документ; в режиме проверки ещё и имитация разговора, итога, шага.
  *
  * Менеджер видит только свой день. Руководитель открывает день любого
@@ -19,7 +20,7 @@ import { callLaterTimeError, moscowMinutes, parseClock } from '@/lib/sales-rop/n
 export const dynamic = 'force-dynamic';
 
 const LEADERS = ['admin', 'rop', 'okk'];
-const SIM_KINDS = ['sim_call', 'sim_note', 'sim_step', 'sim_email', 'no_answer'];
+const SIM_KINDS = ['sim_call', 'sim_note', 'sim_step', 'sim_email'];
 
 type Who = { managerId: number; preview: boolean; leader: boolean; actor: string; now: Date };
 
@@ -120,6 +121,29 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Имитация есть только в режиме проверки' }, { status: 400 });
         }
         if (b.kind === 'next' && !b.key) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
+        if (b.kind === 'no_answer') {
+            // Кнопка «Не дозвонились» (владелец 14.12.2026): только по карточке на
+            // экране и только если звонок клиенту без разговора на самом деле был.
+            // В режиме проверки звонок не нужен — это имитация.
+            const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, peek: true });
+            const card = day.current && (b.key ? day.current.key === b.key : day.current.orderId === b.orderId) ? day.current : null;
+            if (!card || card.kind !== 'call') return NextResponse.json({ error: 'Карточка на экране уже сменилась — обновите страницу' }, { status: 400 });
+            if (card.ready) return NextResponse.json({ ok: true });
+            if (!who.preview && !card.noAnswerGate?.allowed) {
+                return NextResponse.json({ error: card.noAnswerGate?.hint ?? 'Сначала позвоните клиенту' }, { status: 400 });
+            }
+            await addNowEvent({
+                managerId: who.managerId,
+                preview: who.preview,
+                kind: 'no_answer',
+                // Пропущенный звонок — своя задача по номеру: недозвоном заказа он не считается.
+                orderId: card.missed ? null : card.orderId,
+                payload: { key: card.key },
+                actor: who.actor,
+                now: who.now,
+            });
+            return NextResponse.json({ ok: true });
+        }
         if (b.kind !== 'plan_read' && b.kind !== 'next' && !b.orderId) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
         if (b.kind === 'cant_now' && !b.reason) return NextResponse.json({ error: 'Напишите причину' }, { status: 400 });
         if (b.kind === 'doc_needed' && !b.what) return NextResponse.json({ error: 'Какой документ?' }, { status: 400 });

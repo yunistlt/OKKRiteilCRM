@@ -10,7 +10,7 @@
  * Обновляется при открытии, после каждого действия и когда человек вернулся на
  * вкладку — без фонового опроса (ЗАКОН о нагрузке).
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import OrderDetailsModal from '@/components/OrderDetailsModal';
 import ClientCard from '@/app/components/ClientCard';
 import { setNowLock } from '@/lib/sales-rop/now-lock';
@@ -18,12 +18,13 @@ import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { Suspense } from 'react';
 import { formatRub } from '@/lib/format';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
-import { KIND_LABEL, type DuplicateCandidate } from '@/lib/orders/duplicates';
+import { DuplicatesBar, useDuplicates } from '@/components/orders/DuplicatesBar';
 import type { NowCard, NowDay } from '@/lib/sales-rop/now';
 import { publishNowDay } from '@/lib/sales-rop/now-day-store';
 import { doneChecklist } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
 import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
+import MyDayClient, { type DayTender } from '@/app/analytics/MyDayClient';
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
@@ -39,6 +40,12 @@ function NowScreen() {
     const [view, setView] = useState<View | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
+    /**
+     * Экран «Мой день» со статистикой поверх работы по карточкам: открывается
+     * названием раздела в шапке (владелец 14.12.2026 — «кнопка Мой день не
+     * активная»). Текущий заказ не отпускаем: вернуться — одной кнопкой.
+     */
+    const [overview, setOverview] = useState(false);
 
     const query = useCallback(() => {
         const q = new URLSearchParams();
@@ -150,11 +157,59 @@ function NowScreen() {
 
             {!day.planRead ? (
                 <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} />
+            ) : overview ? (
+                <DayOverview day={day} onResume={() => { setOverview(false); void load(); }} onSent={load} />
             ) : day.current ? (
-                <WorkArea card={day.current} date={day.date} busy={busy} act={act} onRefresh={load} preview={day.preview} />
+                <WorkArea card={day.current} date={day.date} busy={busy} act={act} onRefresh={load} onSection={() => setOverview(true)} preview={day.preview} />
             ) : (
                 <Waiting day={day} />
             )}
+        </div>
+    );
+}
+
+/**
+ * «Мой день» со статистикой — как до работы по карточкам.
+ *
+ * Владелец 14.12.2026: тендеры дня отрабатываются одним письмом сразу по
+ * нескольким заказам, а не по одному через «Дальше». Они — вкладка «Тендеры»
+ * в «Моих задачах», где собраны все задачи дня. В режиме проверки письмо не
+ * отправить: оно ушло бы настоящим клиентам.
+ */
+/** Тендеры дня без отработанных и без повторов: текущая карточка тоже может быть тендером. */
+function tendersOf(day: NowDay): DayTender[] {
+    const seen = new Set<string>();
+    const out: DayTender[] = [];
+    for (const c of [day.current, ...day.queue]) {
+        if (!c || c.block !== 'tender' || c.done || !c.orderNumber || seen.has(c.orderNumber)) continue;
+        seen.add(c.orderNumber);
+        out.push({ orderNumber: c.orderNumber, client: c.client, amount: c.amount, statusName: c.statusName });
+    }
+    return out;
+}
+
+function DayOverview({ day, onResume, onSent }: { day: NowDay; onResume: () => void; onSent: () => void }) {
+    const current = day.current;
+
+    // Перейти в другой заказ по-прежнему нельзя, пока текущий не отработан.
+    useEffect(() => {
+        setNowLock(current && !current.ready ? current.orderNumber : null);
+        return () => setNowLock(null);
+    }, [current]);
+
+    return (
+        <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-l-4 border-blue-700 bg-blue-50 px-3 py-2 text-sm text-gray-900">
+                <span>
+                    {current
+                        ? <>Сейчас в работе заказ <b>№{current.orderNumber}</b> — {current.client}</>
+                        : 'Сейчас брать нечего — остальные заказы дня ждут своего времени.'}
+                </span>
+                <button type="button" onClick={onResume} className="bg-blue-700 px-5 py-2 text-sm font-bold text-white hover:bg-blue-800">
+                    {current ? `Вернуться к заказу №${current.orderNumber}` : 'Вернуться к работе'}
+                </button>
+            </div>
+            <MyDayClient tenders={tendersOf(day)} tendersReadOnly={day.preview} onTenderSent={onSent} />
         </div>
     );
 }
@@ -269,6 +324,35 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
 }
 
 /**
+ * «Не дозвонились» (владелец 14.12.2026): активна, только когда ОКК видит в
+ * Телфине исходящий звонок клиенту без разговора после открытия карточки.
+ * Нажали — появляется «Дальше», карточка вернётся по кругу.
+ */
+function NoAnswer({ card, busy, act, preview }: { card: NowCard; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; preview: boolean }) {
+    const [note, setNote] = useState<string | null>(null);
+    const gate = card.noAnswerGate;
+    const allowed = preview || Boolean(gate?.allowed);
+    return (
+        <>
+            <button
+                type="button"
+                disabled={busy || !allowed}
+                onClick={() => { setNote(null); void act({ kind: 'no_answer', key: card.key, orderId: card.orderId || undefined }).then((err) => { if (err) setNote(err); }); }}
+                className={allowed
+                    ? 'border border-blue-700 bg-white px-2 py-0.5 text-sm font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-50'
+                    : 'border border-gray-300 bg-white px-2 py-0.5 text-sm font-bold text-gray-400'}
+            >
+                Не дозвонились
+            </button>
+            {!gate?.allowed && gate?.hint && (
+                <span className="order-last w-full text-xs text-gray-700">{preview ? `У менеджера кнопка пока серая: ${gate.hint}` : gate.hint}</span>
+            )}
+            {note && <span className="order-last w-full text-xs font-semibold text-red-700">{note}</span>}
+        </>
+    );
+}
+
+/**
  * «Перезвонить позже»: менеджер выбирает время по своим часам, заказ уходит
  * и встаёт первым в это время (владелец 11.12.2026: после КП клиенту нужно
  * перезвонить сегодня, а дата следующего контакта — только на будущее).
@@ -343,7 +427,7 @@ function CallLater({ card, date, busy, act }: { card: NowCard; date: string; bus
  * Чего не хватает до «Дальше»: те же условия, что считает ОКК. Без этого
  * менеджер не понимает, почему кнопки нет (Елена, заказ 53362, 11.12.2026).
  */
-function ToNext({ card }: { card: NowCard }) {
+function ToNext({ card, noAnswer }: { card: NowCard; noAnswer?: ReactNode }) {
     const list = doneChecklist(card);
     return (
         <div className="min-w-0 border-l-4 border-blue-700 bg-blue-50 px-3 py-1.5 text-sm text-gray-900 lg:max-w-[40%]">
@@ -356,11 +440,14 @@ function ToNext({ card }: { card: NowCard }) {
                 ))}
             </ul>
             {card.kind === 'call' && !card.byMail && (
-                <p className="text-xs text-gray-700">
-                    {card.missed
-                        ? 'Не дозвонились — следующая попытка встанет сама, «Дальше» появится.'
-                        : 'Не дозвонились — заказ отложится сам, «Дальше» появится.'}
-                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {noAnswer}
+                    <span className="text-xs text-gray-700">
+                        {card.missed
+                            ? 'следующая попытка встанет сама, появится «Дальше»'
+                            : 'заказ вернётся через 30 минут, появится «Дальше»'}
+                    </span>
+                </div>
             )}
         </div>
     );
@@ -384,11 +471,13 @@ function useFolded(): [boolean, (v: boolean) => void] {
     return [folded, set];
 }
 
-function FoldedHints({ card, duplicates, onOpen }: { card: NowCard; duplicates: number; onOpen: () => void }) {
+function FoldedHints({ card, duplicates, onOpen, noAnswer }: { card: NowCard; duplicates: number; onOpen: () => void; noAnswer?: ReactNode }) {
     const list = card.ready ? [] : doneChecklist(card);
     const left = list.filter((x) => !x.ok).length;
     return (
-        <button type="button" onClick={onOpen} className="flex flex-wrap items-center gap-x-3 border-l-4 border-blue-700 bg-blue-50 px-3 py-1 text-left text-sm text-gray-900 hover:bg-blue-100">
+        <div className="flex flex-wrap items-center gap-x-3 border-l-4 border-blue-700 bg-blue-50 px-3 py-1 text-sm text-gray-900">
+        {noAnswer}
+        <button type="button" onClick={onOpen} className="flex flex-wrap items-center gap-x-3 text-left hover:underline">
             {list.length > 0 && (
                 <span className={left ? 'text-red-700' : 'text-green-800'}>
                     До «Дальше»: {left ? `не сделано ${left} из ${list.length}` : 'всё сделано'}
@@ -397,6 +486,7 @@ function FoldedHints({ card, duplicates, onOpen }: { card: NowCard; duplicates: 
             {duplicates > 0 && <span className="font-semibold text-amber-800">Возможный дубль: {duplicates}</span>}
             <span className="text-blue-700 underline">Показать подсказки</span>
         </button>
+        </div>
     );
 }
 
@@ -405,7 +495,7 @@ function FoldedHints({ card, duplicates, onOpen }: { card: NowCard; duplicates: 
  * только когда ОКК увидел действия: разговор, итог, следующий шаг или недозвон
  * (решения владельца 10.12.2026). До этого — только «Перезвонить позже».
  */
-function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard; date: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; onRefresh: () => void; preview: boolean }) {
+function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { card: NowCard; date: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; onRefresh: () => void; onSection: () => void; preview: boolean }) {
     // «Письмо без ответа»: сначала письмо клиента и готовый ответ, заказ — по кнопке
     // (владелец 13.12.2026).
     const [showOrder, setShowOrder] = useState(false);
@@ -436,6 +526,10 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
     // 11.12.2026). Спрашиваем один раз на заказ, таймер выше их не трогает.
     const duplicates = useDuplicates(card.block === 'new' ? card.orderId : null);
     const [folded, setFolded] = useFolded();
+    // «Не дозвонились» — прямо в блоке подсказок, а не отдельной кнопкой справа (владелец 14.12.2026).
+    const noAnswer = !card.ready && card.kind === 'call' && !card.byMail
+        ? <NoAnswer card={card} busy={busy} act={act} preview={preview} />
+        : undefined;
     const hasHints = !card.ready || duplicates.length > 0;
 
     // Карточка заказа встаёт до низа окна.
@@ -455,10 +549,10 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
                 уходило пол экрана (Гордеева, заказ 900901, 11.12.2026). */}
             <div data-train="now-hints" className="mb-2 flex flex-wrap items-stretch gap-2 lg:flex-nowrap">
                 {folded && hasHints ? (
-                    <FoldedHints card={card} duplicates={duplicates.length} onOpen={() => setFolded(false)} />
+                    <FoldedHints card={card} duplicates={duplicates.length} onOpen={() => setFolded(false)} noAnswer={noAnswer} />
                 ) : (
                     <>
-                        {!card.ready && <ToNext card={card} />}
+                        {!card.ready && <ToNext card={card} noAnswer={noAnswer} />}
                         <DuplicatesBar list={duplicates} />
                     </>
                 )}
@@ -495,8 +589,13 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
                     (владелец 10.12.2026). */}
                 {card.block === 'development' && card.clientCardId ? (
                     <ClientCard key={card.clientCardId} clientId={String(card.clientCardId)} />
+                ) : card.missed && !card.orderId && card.clientCardId ? (
+                    // Пропущенный без живого заказа — карточка клиента, а не
+                    // отменённый заказ (владелец 14.12.2026). Новый номер —
+                    // пустая карточка с номером: клиент, а не спам, — впишите название.
+                    <ClientCard key={card.clientCardId} clientId={String(card.clientCardId)} />
                 ) : card.missed && !card.orderId ? (
-                    // Заявка по звонку не завелась — показываем, куда звонить.
+                    // Карточка не нашлась и не завелась — показываем, куда звонить.
                     <p className="p-6 text-sm text-gray-800">{card.reason}. Заказа по этому номеру нет — после разговора заведите заявку.</p>
                 ) : (
                 <OrderDetailsModal
@@ -505,6 +604,7 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
                     isOpen
                     frameSelector="[data-now-order-frame]"
                     onClose={onRefresh}
+                    onBackToSection={onSection}
                 />
                 )}
             </div>
@@ -627,61 +727,6 @@ function MailReplyPanel({ orderNumber, preview, onSent }: { orderNumber: string;
                     </>
                 )}
             </section>
-        </div>
-    );
-}
-
-function useDuplicates(orderId: number | null): DuplicateCandidate[] {
-    const [list, setList] = useState<DuplicateCandidate[]>([]);
-    useEffect(() => {
-        setList([]);
-        if (!orderId) return;
-        let alive = true;
-        fetch(`/api/orders/duplicates?orderId=${orderId}`, { cache: 'no-store' })
-            .then((r) => (r.ok ? r.json() : { candidates: [] }))
-            .then((d) => { if (alive) setList(Array.isArray(d?.candidates) ? d.candidates : []); })
-            .catch(() => {});
-        return () => { alive = false; };
-    }, [orderId]);
-    return list;
-}
-
-/**
- * «Возможный дубль»: похожие незакрытые заказы за 30 дней — номер (ссылка в
- * новой вкладке), что совпало, статус и менеджер. Решает человек.
- */
-function DuplicatesBar({ list }: { list: DuplicateCandidate[] }) {
-    if (!list.length) return null;
-    // Два вида дублей — отдельными блоками (владелец 11.12.2026): повтор заявки
-    // клиента и тендер, где разные организации просят одно и то же.
-    const groups = (['repeat', 'tender'] as const)
-        .map((kind) => ({ kind, items: list.filter((d) => d.kind === kind) }))
-        .filter((g) => g.items.length);
-    return (
-        <div className="min-w-0 flex-1 border-l-4 border-amber-500 bg-amber-50 px-3 py-1.5 text-sm text-amber-950">
-            <p className="font-bold">Возможный дубль — проверьте, прежде чем браться за заявку</p>
-            {groups.map((g) => {
-                const shown = g.items.slice(0, 5);
-                return (
-                    <div key={g.kind} className="mt-0.5">
-                        <p className="font-semibold">{KIND_LABEL[g.kind]}:</p>
-                        <ul>
-                            {shown.map((d) => {
-                                const text = `${g.kind === 'tender' && d.matchedItems ? d.matchedItems : d.matchedText} · ${d.statusName}${d.manager ? ` · ${d.manager}` : ''}${d.client ? ` · ${d.client}` : ''}`;
-                                return (
-                                    <li key={d.orderNumber} className="truncate" title={`№${d.orderNumber} — ${text}`}>
-                                        №<OrderNumberLink number={d.orderNumber} newTab className="font-semibold text-blue-700 hover:underline" />
-                                        {' '}— {text}
-                                    </li>
-                                );
-                            })}
-                        </ul>
-                        {g.items.length > shown.length && (
-                            <p className="text-xs">И ещё {g.items.length - shown.length} — спросите Семёна: «проверь на дубль».</p>
-                        )}
-                    </div>
-                );
-            })}
         </div>
     );
 }

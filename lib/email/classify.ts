@@ -128,8 +128,8 @@ export function documentAttachmentNames(attachments?: EmailAttachmentMeta[] | nu
  * сайта-магазина webasyst: блоки «Email:», «Телефон:», «ПОЛУЧАТЕЛЬ»). Нужно, когда From = адрес
  * робота (noreply@webasyst.biz), а настоящий клиент — в теле. Возвращает то, что нашлось.
  */
-export function extractLeadContact(body?: string | null): { email?: string; phone?: string; name?: string; company?: string } {
-    const out: { email?: string; phone?: string; name?: string; company?: string } = {};
+export function extractLeadContact(body?: string | null): { email?: string; phone?: string; phones?: string[]; name?: string; company?: string } {
+    const out: { email?: string; phone?: string; phones?: string[]; name?: string; company?: string } = {};
     if (!body) return out;
 
     // 1. Попробуем извлечь из пересылаемого сообщения (Fwd/Forwarded)
@@ -200,6 +200,41 @@ export function extractLeadContact(body?: string | null): { email?: string; phon
         if (nameM) out.name = nameM[1].trim();
     }
 
+    // 5. Все номера письма — второй уходит в «доп. телефон» заказа.
+    const phones = extractSignaturePhones(body);
+    if (phones.length) out.phones = phones;
+
+    return out;
+}
+
+/**
+ * Все российские номера из письма клиента, без повторов, в виде +7XXXXXXXXXX.
+ *
+ * Зачем: клиент подписывается двумя номерами, а заказ хранил один. Со второго
+ * он звонил — и пропущенный звонок считался «новым номером»: задача ушла
+ * другому менеджеру, хотя клиент уже был в работе (заказ 900918 при живом
+ * 900782, жалоба Матвеевой 14.12.2026).
+ *
+ * Номер берём только оформленный как номер: «+7…» или «8» с пробелом, скобкой
+ * или дефисом — так ИНН, ОГРН и счета не попадают. Цитату ответа отрезаем:
+ * там подпись нашего менеджера.
+ */
+export function extractSignaturePhones(body?: string | null): string[] {
+    if (!body) return [];
+    // Пересылку («От: …») не режем: в ней как раз письмо клиента.
+    const quoteAt = body.search(/^(?:>|-{2,}\s*(?:Original Message|Исходное сообщение)|.*(?:пишет|wrote)\s*:\s*$)/im);
+    const own = quoteAt > 0 ? body.slice(0, quoteAt) : body;
+    // Код — российский (3xx, 4xx, 8xx, 9xx): «8(017)…» — Беларусь. 8-800 не берём:
+    // с бесплатного номера клиент не звонит, звонок по нему заказ не найдёт.
+    const re = /(?<!\d)(\+7|8)([\s(\-]{0,3})([349]\d\d|8[1-9]\d)([\s)\-]{0,3})(\d{3})([\s\-]?)(\d{2})([\s\-]?)(\d{2})(?!\d)/g;
+    const out: string[] = [];
+    for (const m of Array.from(own.matchAll(re))) {
+        const separators = m[2] + m[4] + m[6] + m[8];
+        // «+7» сам выдаёт номер; «8» без разделителей — это может быть ИНН или счёт.
+        if (m[1] === '8' && !separators) continue;
+        const phone = `+7${m[3]}${m[5]}${m[7]}${m[9]}`;
+        if (!out.includes(phone)) out.push(phone);
+    }
     return out;
 }
 

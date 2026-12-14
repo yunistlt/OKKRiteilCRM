@@ -22,6 +22,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { normalizePhone } from './phone-utils';
+import { mergeClientOrders } from '@/lib/sales-rop/missed-calls-rules';
 
 export type OrdersByPhoneOptions = {
     /** Какие колонки нужны: читатель один, а экраны просят разное. */
@@ -85,4 +86,30 @@ export async function findOrdersByPhone(
     opts: OrdersByPhoneOptions,
 ): Promise<any[]> {
     return findOrdersByPhones([phone], opts);
+}
+
+/**
+ * Все заказы клиента, который звонит с этого номера: заказы, где номер записан,
+ * плюс остальные заказы тех же клиентов (живой заказ мог быть заведён с другим
+ * телефоном). Без повторов, свежими вперёд. В `columns` должны быть `id`,
+ * `created_at` и `customer_id`.
+ *
+ * Общий для пропущенных (`lib/sales-rop/missed-calls.ts`) и секретаря Телфина
+ * (`lib/secretary/core.ts`): оба решают, не про рекламацию ли или заказ в
+ * производстве звонок. Матвеева, 14.12.2026: номер был основным только у
+ * отменённого заказа, а звонили про заказ в производстве.
+ */
+export async function findClientOrdersByPhone(phone: string | null | undefined, columns: string): Promise<any[]> {
+    const byPhone = await findOrdersByPhone(phone, { columns, limit: 20 });
+    const customerIds = Array.from(new Set(byPhone.map((o: any) => o.customer_id).filter((v: unknown) => v != null)));
+    if (!customerIds.length) return byPhone;
+    const { data, error } = await supabase
+        .from('orders')
+        .select(columns)
+        .in('customer_id', customerIds)
+        .is('crm_deleted_at', null)
+        .order('created_at', { ascending: false })
+        .limit(50);
+    if (error) throw new Error(`заказы клиента не загрузились: ${error.message}`);
+    return mergeClientOrders(byPhone, (data ?? []) as any[]);
 }
