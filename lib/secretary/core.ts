@@ -4,7 +4,9 @@
 // (`assignManagerForNewOrder`), его вызывает `createSecretaryLead`.
 import { isClientDevManager } from '@/lib/client-dev-managers';
 import { supabase } from '@/utils/supabase';
-import { findOrdersByPhone } from '@/lib/orders-by-phone';
+import { findClientOrdersByPhone, findOrdersByPhone } from '@/lib/orders-by-phone';
+import { pickMissedOrder } from '@/lib/sales-rop/missed-calls-rules';
+import type { ServiceKind } from '@/lib/sales-rop/voicebot-rules';
 
 export interface FoundOrder {
     id: number;
@@ -134,4 +136,51 @@ export async function transferTargetById(id: number | null | undefined): Promise
     // по развитию клиентов их не переводим ни при какой галочке (13.12.2026).
     if (await isClientDevManager(id)) return null;
     return asTarget(await managerRow(id));
+}
+
+/** Звонок не про продажу: заказ клиента в рекламации или в производстве / доставке. */
+export interface ServiceRoute {
+    service: ServiceKind;
+    extension: string;
+    orderId: number;
+    orderNumber: string;
+}
+
+const codeList = (raw: unknown) => new Set(String(raw ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean));
+
+/**
+ * Живой входящий с известного номера, у клиента заказ в рекламации или в
+ * производстве / доставке — соединяем сразу со специалистом по рекламациям
+ * или с логистом (владелец 14.12.2026), а не с менеджером продаж.
+ * Статусы и добавочные — те же настройки, что у Василисы на пропущенных
+ * (Бот-РОП → настройки: voicebot_complaint_* / voicebot_shipping_*), порядок
+ * тот же (`pickMissedOrder`): рекламация важнее производства.
+ * Добавочный не задан — null, звонок идёт обычным путём (хозяину клиента).
+ */
+export async function findServiceRoute(phone: string): Promise<ServiceRoute | null> {
+    const { data: rows } = await supabase
+        .from('sales_rop_settings')
+        .select('key, value')
+        .in('key', ['voicebot_complaint_statuses', 'voicebot_shipping_statuses', 'voicebot_complaint_extension', 'voicebot_shipping_extension']);
+    const map = new Map(((rows ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '').trim()]));
+    const ext: Record<ServiceKind, string> = {
+        complaint: map.get('voicebot_complaint_extension') || '',
+        shipping: map.get('voicebot_shipping_extension') || '',
+    };
+    if (!ext.complaint && !ext.shipping) return null;
+
+    const orders = await findClientOrdersByPhone(phone, 'id, number, status, created_at, customer_id');
+    const picked = pickMissedOrder(orders, {
+        working: new Set<string>(),
+        complaint: ext.complaint ? codeList(map.get('voicebot_complaint_statuses')) : new Set<string>(),
+        shipping: ext.shipping ? codeList(map.get('voicebot_shipping_statuses')) : new Set<string>(),
+    });
+    if (!picked?.service) return null;
+    const order: any = picked.order;
+    return {
+        service: picked.service,
+        extension: ext[picked.service],
+        orderId: Number(order.id),
+        orderNumber: String(order.number ?? order.id),
+    };
 }

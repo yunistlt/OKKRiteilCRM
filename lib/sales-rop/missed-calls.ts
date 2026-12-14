@@ -33,7 +33,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { sendNotification } from '@/lib/notify/send';
-import { findOrdersByPhone } from '@/lib/orders-by-phone';
+import { findClientOrdersByPhone } from '@/lib/orders-by-phone';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { isClientDevManager } from '@/lib/client-dev-managers';
 import { clientCardIdForOrder } from '@/lib/own-crm/clients';
@@ -559,23 +559,9 @@ type Target = {
  */
 async function resolveTarget(params: { phone: string; call: RawCallLite; settings: MissedSettings }): Promise<Target> {
     const columns = 'id, number, manager_id, status, created_at, customer_id, legal_name:raw_payload->contragent->>legalName, nick_name:raw_payload->customer->>nickName, first_name:raw_payload->>firstName';
-    const byPhone = await findOrdersByPhone(params.phone, { columns, limit: 20 });
     // Номер мог быть основным только у старого заказа клиента, а живой заказ
     // заведён с другим телефоном — берём все заказы этих клиентов.
-    const customerIds = Array.from(new Set(byPhone.map((o: any) => o.customer_id).filter((v: unknown) => v != null)));
-    let byClient: any[] = [];
-    if (customerIds.length) {
-        const { data, error } = await supabase
-            .from('orders')
-            .select(columns)
-            .in('customer_id', customerIds)
-            .is('crm_deleted_at', null)
-            .order('created_at', { ascending: false })
-            .limit(50);
-        if (error) throw new Error(`заказы клиента не загрузились: ${error.message}`);
-        byClient = (data ?? []) as any[];
-    }
-    const orders = mergeClientOrders(byPhone, byClient);
+    const orders = await findClientOrdersByPhone(params.phone, columns);
 
     // Живого заказа продаж нет, а есть рекламация или заказ в производстве /
     // доставке — звонок не про продажу: Василиса перезвонит и соединит со
