@@ -170,7 +170,7 @@ export function PhonePanel() {
         data-ui-audit-zone="phone"
         // На «Моём дне» кнопки телефона нет: экран про одно следующее действие,
         // а звонок начинается из карточки заказа (требование владельца 01.10.2026).
-        className={`fixed right-16 top-3 z-[60] items-center gap-2 bg-gray-900 px-3 py-2 text-xs font-black uppercase tracking-widest text-white hover:bg-blue-600 ${
+        className={`fixed right-16 top-3 md:top-0.5 z-[60] items-center gap-2 bg-gray-900 px-3 py-2 md:py-1 text-xs font-black uppercase tracking-widest text-white hover:bg-blue-600 ${
             pathname.startsWith('/analytics') ? 'hidden' : 'flex'
         }`}
       >
