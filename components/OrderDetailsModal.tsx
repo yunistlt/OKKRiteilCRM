@@ -43,6 +43,7 @@ import ProductionFilesReminder from '@/components/orders/ProductionFilesReminder
 import OwnOrderPayments from '@/components/own-crm/OwnOrderPayments';
 import { decodeEntities } from '@/lib/sales-rop/letter-render';
 import { FormError } from '@/components/ui/FormError';
+import { DuplicatesBar, useDuplicates } from '@/components/orders/DuplicatesBar';
 
 interface OrderDetailsModalProps {
     orderId: number;
@@ -340,6 +341,9 @@ const toArray = (value: any) => {
 };
 
 export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, replySubject, initialPanel, frameSelector }: OrderDetailsModalProps) {
+    // Проверка на дубль (жалоба 14.12.2026: «пропала» — была в RetailCRM).
+    // В «Работе по Моему дню» (frameSelector) плашку показывает сам экран.
+    const duplicates = useDuplicates(isOpen && !frameSelector ? orderId : null);
 
     const statusName = useStatusNames();
     const names = useDictionaryNames();
@@ -3659,6 +3663,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                         </div>
                     )}
                 </header>
+                {duplicates.length > 0 && <div className="flex border-b px-4 py-1 md:px-6"><DuplicatesBar list={duplicates} /></div>}
 
                 {panel && (
                     <div className="border-b bg-gray-50 px-6 py-3">
