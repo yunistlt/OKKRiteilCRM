@@ -25,6 +25,13 @@ export type ClientCall = {
     orderNumber: string | null;
     missed: boolean;
     hasRecording: boolean;
+    /** Id звонка Телфина — по нему карточка берёт расшифровку. У архива нет. */
+    callId: string | null;
+    /** Номер клиента в этом разговоре (сторона, которая не мы). */
+    clientNumber: string | null;
+    /** Ссылка на запись — слушается через общий прокси `/api/proxy/audio`. */
+    recordingUrl: string | null;
+    hasTranscript: boolean;
 };
 
 export type ClientEmail = {
@@ -87,6 +94,11 @@ async function archiveCalls(customerId: string, limit: number): Promise<ClientCa
         orderNumber: row.order_number || null,
         missed: Boolean(row.is_missed),
         hasRecording: Boolean(row.record_uuid),
+        // Архив RetailCRM: самой записи и расшифровки у нас нет.
+        callId: null,
+        clientNumber: null,
+        recordingUrl: null,
+        hasTranscript: false,
     }));
 }
 
@@ -115,6 +127,10 @@ export async function clientCalls(customerId: string, limit = 30): Promise<Clien
         // (`public.call_answered`).
         missed: !row.answered,
         hasRecording: Boolean(row.has_recording),
+        callId: row.telphin_call_id || null,
+        clientNumber: row.client_number || null,
+        recordingUrl: row.recording_url || null,
+        hasTranscript: Boolean(row.has_transcript),
     }));
 
     if (own.length >= limit) return own;
