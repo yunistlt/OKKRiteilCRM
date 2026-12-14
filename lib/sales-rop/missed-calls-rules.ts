@@ -342,20 +342,47 @@ export function missedReason(t: {
 }
 
 /**
- * К какому заказу клиента привязать пропущенный (владелец 14.12.2026).
- * Живой (рабочий статус на доске) — к нему; рекламация или производство /
- * доставка — к нему, звонит Василиса. Остальное (отмена, выполнен) — не
- * привязываем: задача «перезвонить» без заказа, иначе отменённый заказ
- * вставал первым в «Мой день».
+ * К какому заказу встаёт пропущенный звонок известного клиента и кто звонит
+ * первым:
+ *   1) рекламация — Василиса, перевод на специалиста по рекламациям;
+ *   2) производство / доставка — Василиса, перевод на логиста;
+ *   3) живая сделка (рабочий статус) — менеджеру, без Василисы;
+ *   4) иначе — последний заказ, менеджеру.
+ * Рекламация и производство выше живой сделки (владелец 14.12.2026: «надо
+ * сразу переводить на Катю»): Василиса сначала спрашивает, о чём звонок, и
+ * вопрос про покупку всё равно соединяет с продажами. Обратный порядок
+ * отдавал звонок про просрочку менеджеру по забытому тендеру.
+ *
+ * `orders` — ВСЕ заказы клиента, свежими вперёд, а не только те, где номер
+ * записан основным телефоном. Матвеева, 14.12.2026: клиент звонил про
+ * просроченный заказ 54791 (в производстве), но номер основной только у
+ * отменённого 47608 — задача встала на отмену и держала «Мой день», а
+ * логисту звонок не ушёл.
  */
-export function missedOrderKind(status: string | null | undefined, s: {
-    workingStatuses: Set<string>;
-    complaintStatuses: Set<string>;
-    shippingStatuses: Set<string>;
-}): 'live' | 'complaint' | 'shipping' | null {
-    const st = String(status ?? '');
-    if (s.workingStatuses.has(st)) return 'live';
-    if (s.complaintStatuses.has(st)) return 'complaint';
-    if (s.shippingStatuses.has(st)) return 'shipping';
-    return null;
+export function pickMissedOrder<T extends { status?: unknown }>(
+    orders: T[],
+    s: { working: Set<string>; complaint: Set<string>; shipping: Set<string> },
+): { order: T; service: 'complaint' | 'shipping' | null } | null {
+    if (!orders.length) return null;
+    const has = (set: Set<string>) => orders.find((o) => set.has(String(o.status ?? '')));
+    const complaint = has(s.complaint);
+    if (complaint) return { order: complaint, service: 'complaint' };
+    const shipping = has(s.shipping);
+    if (shipping) return { order: shipping, service: 'shipping' };
+    const live = has(s.working);
+    if (live) return { order: live, service: null };
+    return { order: orders[0], service: null };
+}
+
+/** Заказы по номеру + остальные заказы тех же клиентов, без повторов, свежими вперёд. */
+export function mergeClientOrders<T extends { id?: unknown; created_at?: unknown }>(byPhone: T[], byClient: T[]): T[] {
+    const seen = new Set<string>();
+    const out: T[] = [];
+    for (const o of [...byPhone, ...byClient]) {
+        const k = String(o.id);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(o);
+    }
+    return out.sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
 }

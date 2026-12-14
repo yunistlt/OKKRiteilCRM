@@ -7,7 +7,6 @@ import {
     isMissedIncoming,
     isNeighbour,
     isWorkTime,
-    missedOrderKind,
     missedReason,
     nextAttemptAt,
     nextWorkStart,
@@ -178,21 +177,7 @@ describe('причина в плане дня', () => {
     });
 });
 
-describe('к какому заказу привязать пропущенный', () => {
-    const kinds = {
-        workingStatuses: new Set(['v-proscete']),
-        complaintStatuses: new Set(['reklamaciya']),
-        shippingStatuses: new Set(['v-proizvodstve']),
-    };
-    it('живой — к нему, рекламация и производство — к ним', () => {
-        expect(missedOrderKind('v-proscete', kinds)).toBe('live');
-        expect(missedOrderKind('reklamaciya', kinds)).toBe('complaint');
-        expect(missedOrderKind('v-proizvodstve', kinds)).toBe('shipping');
-    });
-    it('отменённый — без заказа (заказ 53351, 14.12.2026)', () => {
-        expect(missedOrderKind('soglasovanie-otmeny', kinds)).toBeNull();
-        expect(missedOrderKind(null, kinds)).toBeNull();
-    });
+describe('известный клиент без живого заказа', () => {
     it('известный клиент без живого заказа — причина говорит об этом', () => {
         expect(missedReason({
             phone: '89510713174', firstMissedAt: iso('10', '12:00'), lastMissedAt: iso('10', '12:00'),
