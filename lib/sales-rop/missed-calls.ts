@@ -172,6 +172,13 @@ const EV_CARD = 'missed_card';
 /** Голосовой бот взял задачу и звонит / вернул итог (ops/voicebot, lib/sales-rop/voicebot.ts). */
 export const EV_BOT_CALL = 'missed_bot_call';
 export const EV_BOT_RESULT = 'missed_bot_result';
+/**
+ * Пометка «номер — спам» (владелец 14.12.2026): ставит Василиса, когда
+ * выяснила, что звонили с рекламой, или менеджер, переведя заявку по
+ * пропущенному в «Спам-заявку». С помеченного номера задачи больше нет.
+ */
+const EV_SPAM_MARK = 'phone_spam_mark';
+const SPAM_STATUS = 'spam-zayavka';
 /** Задачи старше — в разборе не участвуют: дозвон столько не живёт. */
 const TASK_LOOKBACK_DAYS = 30;
 /** manager_id события, у которого нет менеджера (журнал требует число). */
@@ -208,6 +215,34 @@ async function isSeen(callId: string): Promise<boolean> {
 async function markSeen(callId: string, key: string | null, startedAt: string, decision: Exclude<Decision, 'seen'>, reason: string, taskId?: number, managerId?: number | null) {
     await addEvent(EV_SEEN, managerId ?? null, startedAt, null, {
         call_id: callId, phone_key: key, started_at: iso(startedAt), decision, reason, ...(taskId ? { task_id: taskId } : {}),
+    });
+}
+
+export type SpamMark = { source: 'voicebot' | 'manager'; reason: string; markedAt: string };
+
+/** Пометка номера, если есть. */
+export async function spamMarkOf(key: string): Promise<SpamMark | null> {
+    const { data } = await supabase
+        .from('sales_rop_now_event')
+        .select('payload, created_at')
+        .eq('kind', EV_SPAM_MARK)
+        .eq('payload->>phone_key', key)
+        .order('created_at', { ascending: false })
+        .limit(1);
+    const row = ((data ?? []) as any[])[0];
+    if (!row) return null;
+    return { source: row.payload?.source === 'voicebot' ? 'voicebot' : 'manager', reason: String(row.payload?.reason ?? ''), markedAt: String(row.created_at) };
+}
+
+/** Пометить номер спамом. Повторная пометка ничего не добавляет. */
+export async function markPhoneSpam(p: { key: string; phone: string; source: SpamMark['source']; reason: string; orderId?: number | null; taskId?: number | null }): Promise<void> {
+    if (!p.key || (await spamMarkOf(p.key))) return;
+    await addEvent(EV_SPAM_MARK, null, new Date().toISOString(), p.orderId ?? null, {
+        phone_key: p.key,
+        phone: p.phone,
+        source: p.source,
+        reason: p.reason,
+        ...(p.taskId ? { task_id: p.taskId } : {}),
     });
 }
 
@@ -407,6 +442,13 @@ export async function registerMissedCall(
     const skip = skipReason({ phone, ignoreKeys: settings.ignoreKeys, notClientKeys: notClient });
     if (skip || !key) {
         await markSeen(callId, key, startedAt, 'skip', skip ?? 'Номер не определился');
+        return 'skip';
+    }
+
+    // — Номер помечен спамом (Василиса или менеджер) — задачи нет —
+    const mark = await spamMarkOf(key);
+    if (mark) {
+        await markSeen(callId, key, startedAt, 'skip', `Номер помечен спамом: ${mark.reason}`);
         return 'skip';
     }
 
@@ -693,8 +735,8 @@ export async function loadBotCalls(taskIds: number[]): Promise<Map<number, BotCa
  * id заказа → название статуса. Один запрос по id и только если такие
  * открытые задачи есть.
  */
-async function closedCreatedOrders(list: StoredTask[], s: MissedSettings): Promise<Map<number, { statusName: string; at: string }>> {
-    const out = new Map<number, { statusName: string; at: string }>();
+async function closedCreatedOrders(list: StoredTask[], s: MissedSettings): Promise<Map<number, { statusName: string; at: string; spam: boolean }>> {
+    const out = new Map<number, { statusName: string; at: string; spam: boolean }>();
     const ids = Array.from(new Set(list.filter((t) => t.state === 'open' && t.orderCreated && t.orderId).map((t) => Number(t.orderId))));
     if (!ids.length) return out;
     const { data, error } = await supabase.from('orders').select('id, status').in('id', ids);
@@ -705,7 +747,7 @@ async function closedCreatedOrders(list: StoredTask[], s: MissedSettings): Promi
     const { data: names } = await supabase.from('crm_statuses').select('code, external_code, name');
     const nameOf = byStatusCode((names ?? []) as any[], (r) => String(r.name ?? ''));
     const at = new Date().toISOString();
-    for (const o of closed) out.set(Number(o.id), { statusName: `«${nameOf.get(String(o.status)) || 'закрыт'}»`, at });
+    for (const o of closed) out.set(Number(o.id), { statusName: `«${nameOf.get(String(o.status)) || 'закрыт'}»`, at, spam: String(o.status) === SPAM_STATUS });
     return out;
 }
 
@@ -740,6 +782,9 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
             closeReason = `Заявка закрыта: ${closedOrder.statusName}`;
             if (write) {
                 await closeTask(t, 'skipped', closeReason, closedAt);
+                if (closedOrder.spam) {
+                    await markPhoneSpam({ key: t.phoneKey, phone: t.phone, source: 'manager', reason: `менеджер перевёл заявку №${t.orderNumber ?? t.orderId} в «Спам-заявку»`, orderId: t.orderId, taskId: t.id });
+                }
                 closed += 1;
             }
         } else if (state === 'open' && ev.state !== 'open') {
