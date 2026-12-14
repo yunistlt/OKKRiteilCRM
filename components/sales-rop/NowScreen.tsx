@@ -534,8 +534,13 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
                     (владелец 10.12.2026). */}
                 {card.block === 'development' && card.clientCardId ? (
                     <ClientCard key={card.clientCardId} clientId={String(card.clientCardId)} />
+                ) : card.missed && !card.orderId && card.clientCardId ? (
+                    // Пропущенный без живого заказа — карточка клиента, а не
+                    // отменённый заказ (владелец 14.12.2026). Новый номер —
+                    // пустая карточка с номером: клиент, а не спам, — впишите название.
+                    <ClientCard key={card.clientCardId} clientId={String(card.clientCardId)} />
                 ) : card.missed && !card.orderId ? (
-                    // Заявка по звонку не завелась — показываем, куда звонить.
+                    // Карточка не нашлась и не завелась — показываем, куда звонить.
                     <p className="p-6 text-sm text-gray-800">{card.reason}. Заказа по этому номеру нет — после разговора заведите заявку.</p>
                 ) : (
                 <OrderDetailsModal

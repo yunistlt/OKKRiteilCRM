@@ -726,8 +726,8 @@ export async function loadNow(params: {
             },
             orderId: m.orderId ?? 0,
             orderNumber: m.orderNumber ?? '—',
-            client: o ? clientOf(o) : formatPhone(m.phone),
-            clientCardId: null,
+            client: o ? clientOf(o) : m.client || formatPhone(m.phone),
+            clientCardId: m.clientCardId,
             statusName: o ? statusName.get(o.status) || '' : '',
             reason: missedReason({
                 phone: m.phone,
@@ -737,6 +737,7 @@ export async function loadNow(params: {
                 attempts: m.attempts,
                 orderCreated: m.orderCreated,
                 clientKnown: m.clientKnown,
+                hasOrder: Boolean(m.orderId),
             }, date),
             // Что узнал голосовой помощник, если он звонил первым.
             advice: (() => {

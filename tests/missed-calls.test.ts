@@ -7,6 +7,7 @@ import {
     isMissedIncoming,
     isNeighbour,
     isWorkTime,
+    missedOrderKind,
     missedReason,
     nextAttemptAt,
     nextWorkStart,
@@ -174,6 +175,29 @@ describe('причина в плане дня', () => {
             phone: '89810277305', firstMissedAt: iso('10', '12:00'), lastMissedAt: iso('10', '12:30'),
             missedCount: 2, attempts: 1, orderCreated: true, clientKnown: false,
         }, '2026-12-10')).toBe('Пропущенный звонок 2 раза, последний в 12:30 с +7 981 027-73-05 — новый номер, заявка заведена по звонку. Уже набирали: 1. Перезвонить');
+    });
+});
+
+describe('к какому заказу привязать пропущенный', () => {
+    const kinds = {
+        workingStatuses: new Set(['v-proscete']),
+        complaintStatuses: new Set(['reklamaciya']),
+        shippingStatuses: new Set(['v-proizvodstve']),
+    };
+    it('живой — к нему, рекламация и производство — к ним', () => {
+        expect(missedOrderKind('v-proscete', kinds)).toBe('live');
+        expect(missedOrderKind('reklamaciya', kinds)).toBe('complaint');
+        expect(missedOrderKind('v-proizvodstve', kinds)).toBe('shipping');
+    });
+    it('отменённый — без заказа (заказ 53351, 14.12.2026)', () => {
+        expect(missedOrderKind('soglasovanie-otmeny', kinds)).toBeNull();
+        expect(missedOrderKind(null, kinds)).toBeNull();
+    });
+    it('известный клиент без живого заказа — причина говорит об этом', () => {
+        expect(missedReason({
+            phone: '89510713174', firstMissedAt: iso('10', '12:00'), lastMissedAt: iso('10', '12:00'),
+            missedCount: 1, attempts: 0, orderCreated: false, clientKnown: true, hasOrder: false,
+        }, '2026-12-10')).toBe('Пропущенный звонок в 12:00 с +7 951 071-31-74 — звонил клиент, живого заказа нет — если это заявка, заведите заказ после разговора. Перезвонить');
     });
 });
 

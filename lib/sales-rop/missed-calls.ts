@@ -36,6 +36,8 @@ import { sendNotification } from '@/lib/notify/send';
 import { findOrdersByPhone } from '@/lib/orders-by-phone';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { isClientDevManager } from '@/lib/client-dev-managers';
+import { clientCardIdForOrder } from '@/lib/own-crm/clients';
+import { findOrCreateOwnClient } from '@/lib/own-crm/own-client';
 import { plural } from '@/lib/sales-rop/rules';
 import {
     calledExtensions,
@@ -46,6 +48,7 @@ import {
     isNeighbour,
     isTalk,
     isWorkTime,
+    missedOrderKind,
     moscowClock,
     parsePhoneList,
     parseRetrySteps,
@@ -161,6 +164,8 @@ type Decision = 'task' | 'bump' | 'skip' | 'seen';
 const EV_SEEN = 'missed_seen';
 const EV_TASK = 'missed_task';
 const EV_CLOSE = 'missed_close';
+/** Карточка клиента, которую открывает задача без заказа (владелец 14.12.2026). */
+const EV_CARD = 'missed_card';
 /** Голосовой бот взял задачу и звонит / вернул итог (ops/voicebot, lib/sales-rop/voicebot.ts). */
 export const EV_BOT_CALL = 'missed_bot_call';
 export const EV_BOT_RESULT = 'missed_bot_result';
@@ -215,6 +220,12 @@ export type StoredTask = {
     orderNumber: string | null;
     orderCreated: boolean;
     clientKnown: boolean;
+    /** Название клиента, если номер известен. */
+    client: string | null;
+    /** Последний заказ клиента, даже не живой: по нему ищем карточку клиента. */
+    lastOrderId: number | null;
+    /** Карточка клиента задачи без заказа — её открывает «Мой день». */
+    clientCardId: number | null;
     /** Рекламация / производство: звонит Василиса и соединяет со специалистом. */
     service: ServiceKind | null;
     state: MissedState;
@@ -240,12 +251,16 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
 
     const { data: closes } = await supabase
         .from('sales_rop_now_event')
-        .select('payload, created_at')
-        .eq('kind', EV_CLOSE)
+        .select('kind, payload, created_at')
+        .in('kind', [EV_CLOSE, EV_CARD])
         .gte('created_at', since)
         .in('payload->>task_id', list.map((t) => String(t.id)));
     const closeBy = new Map<number, any>();
-    for (const c of (closes ?? []) as any[]) closeBy.set(Number(c.payload?.task_id), c.payload);
+    const cardBy = new Map<number, number>();
+    for (const c of (closes ?? []) as any[]) {
+        if (c.kind === EV_CARD) cardBy.set(Number(c.payload?.task_id), Number(c.payload?.client_card_id));
+        else closeBy.set(Number(c.payload?.task_id), c.payload);
+    }
 
     const stored = list.map((t) => {
         const p = t.payload ?? {};
@@ -261,6 +276,9 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
             orderNumber: p.order_number ?? null,
             orderCreated: Boolean(p.order_created),
             clientKnown: Boolean(p.client_known),
+            client: p.client ? String(p.client) : null,
+            lastOrderId: Number(p.last_order_id ?? t.order_id) || null,
+            clientCardId: cardBy.get(Number(t.id)) || null,
             service: p.service === 'complaint' || p.service === 'shipping' ? p.service : null,
             state: (c?.state ?? 'open') as MissedState,
             closeReason: c?.reason ?? null,
@@ -271,9 +289,11 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
 }
 
 /**
- * Рекламация / производство — по статусу заказа СЕЙЧАС, а не на момент звонка
- * (владелец 13.12.2026: такие звонки менеджерам не идут). Иначе задача,
- * заведённая до правила или до смены статуса, так и висела бы у менеджера.
+ * Заказ задачи — по статусу СЕЙЧАС, а не на момент звонка. Рекламация /
+ * производство — звонит Василиса (владелец 13.12.2026: такие звонки
+ * менеджерам не идут). Заказ не живой (отменён, выполнен) — задача остаётся
+ * «перезвонить», но без заказа (владелец 14.12.2026). Иначе задача, заведённая
+ * до правила или до смены статуса, так и висела бы с этим заказом.
  * Закрытые не трогаем — это история.
  */
 async function withCurrentService(list: StoredTask[]): Promise<StoredTask[]> {
@@ -286,9 +306,13 @@ async function withCurrentService(list: StoredTask[]): Promise<StoredTask[]> {
     const statusOf = new Map(((orders ?? []) as any[]).map((o) => [Number(o.id), String(o.status ?? '')]));
     return list.map((t) => {
         if (t.state !== 'open' || !t.clientKnown || !t.orderId || !statusOf.has(Number(t.orderId))) return t;
-        const st = statusOf.get(Number(t.orderId))!;
-        const service: ServiceKind | null = s.bot.complaintStatuses.has(st) ? 'complaint' : s.bot.shippingStatuses.has(st) ? 'shipping' : null;
-        return { ...t, service };
+        const kind = missedOrderKind(statusOf.get(Number(t.orderId)), {
+            workingStatuses: s.workingStatuses,
+            complaintStatuses: s.bot.complaintStatuses,
+            shippingStatuses: s.bot.shippingStatuses,
+        });
+        if (!kind) return { ...t, service: null, orderId: null, orderNumber: null };
+        return { ...t, service: kind === 'live' ? null : kind };
     });
 }
 
@@ -410,6 +434,7 @@ export async function registerMissedCall(
         eval_from: iso(evalFrom),
         reason: target.reason,
         order_number: target.orderNumber,
+        ...(target.lastOrderId ? { last_order_id: target.lastOrderId } : {}),
         order_created: target.orderCreated,
         client_known: target.clientKnown,
         client: target.client,
@@ -480,6 +505,8 @@ type Target = {
     reason: string;
     orderId: number | null;
     orderNumber: string | null;
+    /** Последний заказ клиента, когда живого нет: по нему найдётся карточка клиента. */
+    lastOrderId?: number | null;
     orderCreated: boolean;
     clientKnown: boolean;
     client: string | null;
@@ -489,8 +516,10 @@ type Target = {
  * Кому и к какому заказу.
  *
  *   • Номер известен — менеджеру его последнего живого заказа (живой — в
- *     статусе, который идёт в «Мой день»); живых нет — последнего заказа.
- *     Менеджер уволен или выключен — общее правило распределения.
+ *     статусе, который идёт в «Мой день»). Живых нет: рекламация или
+ *     производство — к ним (звонит Василиса); иначе — менеджеру последнего
+ *     заказа, но без заказа (владелец 14.12.2026: отменённый заказ в день не
+ *     ставим). Менеджер уволен или выключен — общее правило распределения.
  *   • Номер новый — только задача «перезвонить», заказа нет (владелец
  *     13.12.2026): менеджер — тот, кому шёл звонок (один добавочный
  *     менеджера в ногах звонка), иначе общая линия — общее правило.
@@ -502,28 +531,37 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
     });
 
     if (orders.length) {
-        const live = orders.find((o: any) => params.settings.workingStatuses.has(String(o.status)));
+        const kinds = {
+            workingStatuses: params.settings.workingStatuses,
+            complaintStatuses: params.settings.bot.complaintStatuses,
+            shippingStatuses: params.settings.bot.shippingStatuses,
+        };
+        const kindOf = (o: any) => missedOrderKind(o.status, kinds);
+        const live = orders.find((o: any) => kindOf(o) === 'live');
         // Живого заказа продаж нет, а есть рекламация или заказ в производстве /
         // доставке — звонок не про продажу: Василиса перезвонит и соединит со
         // специалистом (владелец 13.12.2026). Задача остаётся за менеджером заказа —
         // он увидит её, если Василиса не дозвонится.
-        const complaint = live ? null : orders.find((o: any) => params.settings.bot.complaintStatuses.has(String(o.status)));
-        const shipping = live || complaint ? null : orders.find((o: any) => params.settings.bot.shippingStatuses.has(String(o.status)));
+        const complaint = live ? null : orders.find((o: any) => kindOf(o) === 'complaint');
+        const shipping = live || complaint ? null : orders.find((o: any) => kindOf(o) === 'shipping');
         const service: ServiceKind | null = complaint ? 'complaint' : shipping ? 'shipping' : null;
-        const order = live ?? complaint ?? shipping ?? orders[0];
+        const linked = live ?? complaint ?? shipping ?? null;
+        const order = linked ?? orders[0];
         // Клиент, закреплённый за менеджером развития, — его клиент: перезванивает
         // он сам (ТЗ «Менеджер по развитию клиентов», 13.12.2026). Новые номера
         // ему не идут — это держит запрет в assignManagerForNewOrder.
         const allowClientDev = order.manager_id != null && (await isClientDevManager(Number(order.manager_id)));
         const assignment = await assignManagerForNewOrder({ managerId: order.manager_id ?? null, phone: params.phone, allowClientDev });
         const sameManager = Number(order.manager_id) === Number(assignment.managerId);
+        const noLive = linked ? '' : ` (живых заказов нет, последний №${order.number} — задача без заказа)`;
         const serviceNote = service === 'complaint' ? ` (рекламация по заказу №${order.number} — сначала Василиса)` : service === 'shipping' ? ` (заказ №${order.number} в производстве / доставке — сначала Василиса)` : '';
         return {
             service,
             managerId: assignment.managerId,
-            reason: (sameManager ? `Менеджер заказа №${order.number}` : `Менеджер заказа №${order.number} не работает — ${assignment.reason}`) + serviceNote,
-            orderId: Number(order.id),
-            orderNumber: String(order.number ?? order.id),
+            reason: (sameManager ? `Менеджер заказа №${order.number}` : `Менеджер заказа №${order.number} не работает — ${assignment.reason}`) + serviceNote + noLive,
+            orderId: linked ? Number(linked.id) : null,
+            orderNumber: linked ? String(linked.number ?? linked.id) : null,
+            lastOrderId: linked ? null : Number(order.id),
             orderCreated: false,
             clientKnown: true,
             client: order.legal_name || order.nick_name || order.first_name || null,
@@ -659,6 +697,8 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
             orderNumber: t.orderNumber,
             orderCreated: t.orderCreated,
             clientKnown: t.clientKnown,
+            client: t.client,
+            clientCardId: t.clientCardId,
             service: t.service,
             state,
             closeReason,
@@ -698,6 +738,9 @@ export type MissedTask = {
     orderNumber: string | null;
     orderCreated: boolean;
     clientKnown: boolean;
+    client: string | null;
+    /** Карточка клиента задачи без заказа. */
+    clientCardId: number | null;
     service: ServiceKind | null;
     state: MissedState;
     closeReason: string | null;
@@ -733,6 +776,8 @@ export async function loadMissedForManager(params: {
     // иначе встала бы в «Новые» по дате контакта раньше звонка Василисы.
     const botOpts = { enabled: settings.bot.enabled };
     const awaiting = tasks.filter((t) => awaitingBot(t, now, botOpts));
+    const visible = tasks.filter((t) => !t.service && !awaiting.includes(t));
+    if (params.refresh) await attachClientCards(visible, relevant);
     return {
         tasks: tasks
             // Рекламация и производство — не продажи: этими заказами занимаются
@@ -855,4 +900,58 @@ export async function backfillMissed(params: { from: string; to: string; dryRun:
     }
     // Попытки и срок — от «сейчас»: задача встаёт в план немедленно (eval_from в событии задачи).
     return out;
+}
+
+/**
+ * Задача без заказа открывает карточку клиента (владелец 14.12.2026):
+ * известный клиент — его карточка (по последнему заказу, иначе по номеру),
+ * новый номер — пустая карточка с одним номером: окажется клиентом, а не
+ * спамом — менеджер впишет название. Карточку заводим, только когда задача
+ * дошла до менеджера: пока звонит Василиса, спам отсеивается без карточек.
+ * Найденную карточку запоминаем на задаче — «Мой день» обновляется каждые
+ * 20 с, искать её каждый раз незачем.
+ */
+async function attachClientCards(tasks: MissedTask[], stored: StoredTask[]): Promise<void> {
+    const storedBy = new Map(stored.map((t) => [t.id, t]));
+    for (const t of tasks) {
+        if (t.state !== 'open' || t.orderId || t.clientCardId) continue;
+        const st = storedBy.get(t.id);
+        try {
+            const cardId = await clientCardForTask(t, st?.lastOrderId ?? null);
+            if (!cardId) continue;
+            await addEvent(EV_CARD, t.managerId, new Date().toISOString(), null, { task_id: t.id, client_card_id: cardId });
+            t.clientCardId = cardId;
+        } catch (e) {
+            // Без карточки задача всё равно видна — с номером, куда звонить.
+            console.warn('[missed-calls] карточка клиента не нашлась:', (e as Error).message);
+        }
+    }
+}
+
+async function clientCardForTask(t: MissedTask, lastOrderId: number | null): Promise<number | null> {
+    if (lastOrderId) {
+        const { data: order } = await supabase
+            .from('orders')
+            .select('customer_id:raw_payload->customer->>id, own_customer_id:customer->>id')
+            .eq('id', lastOrderId)
+            .maybeSingle();
+        const customerId = (order as any)?.customer_id ?? (order as any)?.own_customer_id ?? null;
+        const byOrder = await clientCardIdForOrder(customerId);
+        if (byOrder) return byOrder;
+    }
+    // Карточка с этим номером — даже без названия: пустая, заведённая по
+    // прошлому пропущенному, тоже его карточка, вторую не заводим.
+    const key = phoneKey(t.phone);
+    if (!key) return null;
+    const { data: same } = await supabase
+        .from('clients')
+        .select('id')
+        .overlaps('phones', [key, `7${key}`, `8${key}`, `+7${key}`])
+        .order('orders_count', { ascending: false, nullsFirst: false })
+        .limit(1);
+    const found = ((same ?? []) as any[])[0];
+    if (found) return Number(found.id);
+    // Номер пишем так же, как в карточках из RetailCRM: +79510713174.
+    const created = await findOrCreateOwnClient({ phone: `+7${key}`, managerId: t.managerId });
+    return created?.id ?? null;
 }

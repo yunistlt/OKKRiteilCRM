@@ -326,6 +326,8 @@ export function missedReason(t: {
     attempts: number;
     orderCreated: boolean;
     clientKnown: boolean;
+    /** Задача привязана к заказу (у известного клиента — только к живому). */
+    hasOrder?: boolean;
 }, today: string): string {
     const times = t.missedCount > 1
         ? `${t.missedCount} раза, последний в ${moscowWhen(t.lastMissedAt, today)}`
@@ -333,8 +335,27 @@ export function missedReason(t: {
     const who = t.orderCreated
         ? 'новый номер, заявка заведена по звонку'
         : t.clientKnown
-            ? 'звонил клиент по заказу'
+            ? (t.hasOrder === false ? 'звонил клиент, живого заказа нет — если это заявка, заведите заказ после разговора' : 'звонил клиент по заказу')
             : 'новый номер, заказа нет — если это заявка, заведите заказ после разговора';
     const tries = t.attempts ? `. Уже набирали: ${t.attempts}` : '';
     return `Пропущенный звонок ${times} с ${formatPhone(t.phone)}${who ? ` — ${who}` : ''}${tries}. Перезвонить`;
+}
+
+/**
+ * К какому заказу клиента привязать пропущенный (владелец 14.12.2026).
+ * Живой (рабочий статус на доске) — к нему; рекламация или производство /
+ * доставка — к нему, звонит Василиса. Остальное (отмена, выполнен) — не
+ * привязываем: задача «перезвонить» без заказа, иначе отменённый заказ
+ * вставал первым в «Мой день».
+ */
+export function missedOrderKind(status: string | null | undefined, s: {
+    workingStatuses: Set<string>;
+    complaintStatuses: Set<string>;
+    shippingStatuses: Set<string>;
+}): 'live' | 'complaint' | 'shipping' | null {
+    const st = String(status ?? '');
+    if (s.workingStatuses.has(st)) return 'live';
+    if (s.complaintStatuses.has(st)) return 'complaint';
+    if (s.shippingStatuses.has(st)) return 'shipping';
+    return null;
 }
