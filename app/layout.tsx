@@ -43,6 +43,7 @@ import RingingCallAlert from "@/components/calls/RingingCallAlert";
 import QaOverlay from "@/components/qa/QaOverlay";
 import UiEventsTracker from "@/components/UiEventsTracker";
 import Trainer from "@/components/training/Trainer";
+import WhatsNewModal from "@/components/WhatsNewModal";
 
 export default async function RootLayout({
     children,
@@ -110,6 +111,8 @@ export default async function RootLayout({
                     {session ? <UiEventsTracker /> : null}
                     {/* Тренажёр по ролям: уроки на настоящих экранах (владелец 13.12.2026). */}
                     {session ? <Trainer /> : null}
+                    {/* Что нового в сборке — после выкатки, при перезагрузке (владелец 14.12.2026). */}
+                    {session ? <WhatsNewModal /> : null}
                 </AuthProvider>
             </body>
         </html>
