@@ -136,6 +136,9 @@ describe('отработка', () => {
         expect(isDone(item({ key: 'x', parts: { action: true, note: true, step: false } }), S)).toBe(false);
         expect(isDone(item({ key: 'x', parts: { action: true, note: true, step: true } }), S)).toBe(true);
     });
+    it('передача заказа коллеге закрывает без разговора и даты (владелец 14.12.2026)', () => {
+        expect(isDone(item({ key: 'x', parts: { action: false, note: true, step: false, handedOver: true } }), S)).toBe(true);
+    });
     it('перенос даты без разговора не закрывает', () => {
         expect(isDone(item({ key: 'x', parts: { action: false, note: false, step: true } }), S)).toBe(false);
     });

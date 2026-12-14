@@ -347,7 +347,7 @@ export async function loadNow(params: {
         allIds.length
             ? supabase
                 .from('order_history_log')
-                .select('retailcrm_order_id, field')
+                .select('retailcrm_order_id, field, new_value, occurred_at')
                 .in('retailcrm_order_id', allIds)
                 .gte('occurred_at', from)
                 .lte('occurred_at', to)
@@ -470,6 +470,27 @@ export async function loadNow(params: {
         if (field.includes('manager_comment')) noted.add(id);
         if (field === 'status') stepped.add(id);
     }
+    /**
+     * Передан коллеге: последняя за сегодня смена менеджера — на другого
+     * (владелец 14.12.2026). Назначение заказа на самого менеджера — не итог.
+     */
+    const handedOver = new Set<number>();
+    const lastManager = new Map<number, { at: string; to: number | null }>();
+    for (const h of ((history ?? []) as any[])) {
+        if (String(h.field ?? '') !== 'manager') continue;
+        const id = Number(h.retailcrm_order_id);
+        const at = String(h.occurred_at ?? '');
+        let to: number | null = null;
+        try {
+            const v = typeof h.new_value === 'string' ? JSON.parse(h.new_value) : h.new_value;
+            to = v?.id != null ? Number(v.id) : null;
+        } catch { /* значение не JSON — менеджер не известен */ }
+        const prev = lastManager.get(id);
+        if (!prev || at >= prev.at) lastManager.set(id, { at, to });
+    }
+    for (const [id, m] of Array.from(lastManager.entries())) {
+        if (m.to !== null && m.to !== params.managerId) handedOver.add(id);
+    }
     const emailed = new Map<number, string[]>();
     for (const e of ((emails ?? []) as any[])) {
         const id = Number(e.order_id);
@@ -542,6 +563,7 @@ export async function loadNow(params: {
                 || evBy('sim_call', p.orderId).length > 0,
             note: noted.has(p.orderId) || evBy('sim_note', p.orderId).length > 0,
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
+            handedOver: handedOver.has(p.orderId),
         };
         // Недозвон: звонок без ответа; в режиме проверки — имитация.
         // Развитие — по клиенту, а не по одному заказу (см. devDone выше).
@@ -609,7 +631,9 @@ export async function loadNow(params: {
         };
         card.done = isDone(card, s);
         card.doneBy = card.done
-            ? (card.noAnswers >= s.noAnswerLimit ? `недозвон ×${card.noAnswers}` : 'разговор, итог и следующий шаг')
+            ? (card.noAnswers >= s.noAnswerLimit
+                ? `недозвон ×${card.noAnswers}`
+                : parts.handedOver ? 'передан другому менеджеру' : 'разговор, итог и следующий шаг')
             : null;
         cards.push(card);
     };

@@ -212,6 +212,12 @@ export type DoneParts = {
     note: boolean;
     /** Следующий шаг: дата в будущем, смена статуса или отказ. */
     step: boolean;
+    /**
+     * Заказ сегодня передан другому менеджеру — это итог: работать по нему
+     * дальше будет коллега (владелец 14.12.2026, Матвеева передала заказ
+     * постоянного клиента Лене и не могла уйти с него).
+     */
+    handedOver?: boolean;
 };
 
 export type ItemKind = 'call' | 'doc';
@@ -316,6 +322,7 @@ export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers' | 'm
     if (item.missed) return item.missed.state !== 'open';
     if (item.kind === 'doc') return item.parts.action;
     if (item.noAnswers >= s.noAnswerLimit) return true;
+    if (item.parts.handedOver) return true;
     return item.parts.action && item.parts.note && item.parts.step;
 }
 
@@ -489,7 +496,7 @@ export function whyHere(item: QueueItem, now: Date, s: NowSettings): string | nu
 export const NOW_DONE_RULE =
     'Заказ отработан, когда есть разговор с клиентом, итог записан в заказ и стоит следующий шаг: '
     + 'дата следующего контакта, смена статуса или отказ с причиной. '
-    + 'Три недозвона за день тоже закрывают заказ.';
+    + 'Три недозвона за день или передача заказа другому менеджеру тоже закрывают заказ.';
 
 /**
  * Счётчик дня в полосе над экраном (просьба ОП 11.12.2026: «сколько на
