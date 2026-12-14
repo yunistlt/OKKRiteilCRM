@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    closedByOrderStatus,
     calledExtensions,
     collapseAttempts,
     evaluateTask,
@@ -248,5 +249,22 @@ describe('пропущенный в «Моём дне»', () => {
     });
     it('подсказка до «Дальше» — куда звонить', () => {
         expect(doneChecklist(missed('m', iso('10', '12:00')))[0].label).toContain('+7 981 027-73-05');
+    });
+});
+
+describe('заявка задачи закрыта менеджером', () => {
+    const working = new Set(['novyi-1', 'v-proscete']);
+    const service = new Set(['reklamaciya']);
+    it('заявка задачи ушла в спам — задача закрывается (№900915)', () => {
+        expect(closedByOrderStatus({ orderCreated: true, status: 'spam-zayavka', working, service })).toBe(true);
+    });
+    it('заявка задачи в работе — задача остаётся', () => {
+        expect(closedByOrderStatus({ orderCreated: true, status: 'novyi-1', working, service })).toBe(false);
+    });
+    it('заказ известного клиента отменён — задача остаётся', () => {
+        expect(closedByOrderStatus({ orderCreated: false, status: 'spam-zayavka', working, service })).toBe(false);
+    });
+    it('рекламация — не закрытие', () => {
+        expect(closedByOrderStatus({ orderCreated: true, status: 'reklamaciya', working, service })).toBe(false);
     });
 });

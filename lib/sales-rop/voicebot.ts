@@ -24,6 +24,7 @@ import {
     loadBotCalls,
     loadMissedSettings,
     loadStoredTasks,
+    markPhoneSpam,
 } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isWorkTime } from '@/lib/sales-rop/missed-calls-rules';
 import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
@@ -284,6 +285,15 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         }
     }
     // Новый номер без заказа, а это реклама — задачу закрывает сама, менеджеру не пишем.
+    // Реклама — номер помечается спамом: следующий пропущенный с него задачу
+    // не ставит и Василиса не звонит снова (владелец 14.12.2026).
+    if (kind === 'spam' && newNumber) {
+        try {
+            await markPhoneSpam({ key: task.phoneKey, phone: task.phone, source: 'voicebot', reason: `Василиса: ${input.facts?.summary || 'реклама, не клиент'}`, orderId: task.orderId, taskId: task.id });
+        } catch (e: any) {
+            console.warn('[voicebot] номер не помечен:', e?.message);
+        }
+    }
     if (noOrder && kind === 'spam') {
         await closeTask(task, 'talked', 'Василиса: реклама — не клиент', endedAt);
         return { ok: true };
