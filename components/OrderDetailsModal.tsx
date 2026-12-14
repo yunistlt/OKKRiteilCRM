@@ -44,7 +44,7 @@ import OwnOrderPayments from '@/components/own-crm/OwnOrderPayments';
 import { decodeEntities } from '@/lib/sales-rop/letter-render';
 import { FormError } from '@/components/ui/FormError';
 import { DuplicateSearchResult, useDuplicateSearch } from '@/components/orders/DuplicatesBar';
-import { DUPLICATE_SEARCH_STATUSES } from '@/lib/orders/duplicates';
+import { DUPLICATE_SEARCH_GROUPS, canSearchDuplicates } from '@/lib/orders/duplicates';
 
 interface OrderDetailsModalProps {
     orderId: number;
@@ -3575,14 +3575,15 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                 Счёт на оплату
                             </a>
                             {/* Поиск дубля: та же заявка клиента или тот же тендер — тот же
-                                товар, количество и город доставки. Только у новой заявки. */}
+                                товар, количество и город доставки. Пока заявка не решена:
+                                группы статусов «Новый», «Согласование», «Тендер». */}
                             <button
                                 type="button"
-                                disabled={!DUPLICATE_SEARCH_STATUSES.includes(String(statusCode ?? '')) || duplicateSearch.state === 'loading'}
+                                disabled={!canSearchDuplicates(data?.statusGroup) || duplicateSearch.state === 'loading'}
                                 onClick={duplicateSearch.run}
-                                title={DUPLICATE_SEARCH_STATUSES.includes(String(statusCode ?? ''))
+                                title={canSearchDuplicates(data?.statusGroup)
                                     ? 'Найти заказы-дубли: тот же клиент или тот же товар, количество и город доставки'
-                                    : `Поиск дубля — только в статусах ${DUPLICATE_SEARCH_STATUSES.map((c) => `«${statusName(c)}»`).join(' и ')}`}
+                                    : `Поиск дубля — только в статусах групп ${DUPLICATE_SEARCH_GROUPS.map((g) => `«${g}»`).join(', ')}`}
                                 className="shrink-0 whitespace-nowrap border border-amber-400 text-amber-900 hover:bg-amber-50 disabled:cursor-not-allowed disabled:border-gray-200 disabled:text-gray-400 disabled:hover:bg-transparent"
                             >
                                 Поиск дубля

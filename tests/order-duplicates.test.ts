@@ -107,3 +107,19 @@ describe('похожие заказы', () => {
         expect(found.find((c) => c.orderNumber === '900700')).toMatchObject({ cityMatch: 'unknown' });
     });
 });
+
+describe('кнопка «Поиск дубля» — по группе статуса', () => {
+    it('открыта, пока заявка не решена', async () => {
+        const { canSearchDuplicates } = await import('@/lib/orders/duplicates');
+        expect(canSearchDuplicates('Новый')).toBe(true);
+        expect(canSearchDuplicates('Согласование')).toBe(true);
+        expect(canSearchDuplicates('Тендер')).toBe(true);
+    });
+    it('закрыта с оплаты и дальше и без группы', async () => {
+        const { canSearchDuplicates } = await import('@/lib/orders/duplicates');
+        expect(canSearchDuplicates('На оплате')).toBe(false);
+        expect(canSearchDuplicates('Производство')).toBe(false);
+        expect(canSearchDuplicates('Отменен')).toBe(false);
+        expect(canSearchDuplicates(null)).toBe(false);
+    });
+});
