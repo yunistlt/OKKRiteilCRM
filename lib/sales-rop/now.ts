@@ -14,6 +14,7 @@ import { supabase } from '@/utils/supabase';
 import { byStatusCode } from '@/lib/own-crm/status-code';
 import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
+import { catchUpFreshCalls } from '@/lib/calls/fresh-calls';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/sales-rop/missed-calls-rules';
 import { botSummary } from '@/lib/sales-rop/voicebot-rules';
@@ -210,6 +211,10 @@ export async function loadNow(params: {
     if (!params.peek && !params.preview && isWorkingDay(date, await loadWorkCalendar())) {
         await ensureCarryOver(params.managerId, date);
     }
+    // Только что закончил разговор — забрать его из Телфина и привязать сейчас,
+    // а не ждать опроса: иначе «Дальше» появлялась через 1,5–3 минуты
+    // (Матвеева, 14.12.2026). Подробно — lib/calls/fresh-calls.ts.
+    if (!params.peek) await catchUpFreshCalls(params.managerId, now);
 
     /**
      * Состав дня (владелец 10.12.2026): три источника, больше ничего.
