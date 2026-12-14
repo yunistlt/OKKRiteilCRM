@@ -1,5 +1,8 @@
 import { supabase } from '@/utils/supabase';
 import { TASK_DONE_RULE } from '@/lib/sales-rop/touch-rules';
+import { loadNow, moscowDate } from '@/lib/sales-rop/now';
+import { planFromNowDay } from '@/lib/sales-rop/now-plan';
+import { normalizeWorkMode } from '@/lib/sales-rop/work-mode';
 import { classifyCall } from '@/lib/sales-rop/call-review';
 
 // «Почему у меня двадцать, а не тридцать пять?»
@@ -131,26 +134,68 @@ export async function executeMyDayTool(name: string, args: any, managerId: numbe
         }
 
         if (name === 'my_tasks') {
+            /**
+             * «Работа по Моему дню» — план и отметки берём с экрана «Мой день»,
+             * а не из утреннего плана ИИ-РОПа. Там отметки ставит только вечерний
+             * прогон (19:00 МСК), и днём у всех стоял ноль: 14.12.2026 Семён
+             * сказал Гордеевой, что она не отработала ни одной задачи, хотя
+             * «Мой день» засчитал ей шесть (жалоба в чате ОП).
+             */
+            const { data: m } = await supabase.from('managers').select('work_mode').eq('id', managerId).maybeSingle();
+            if (normalizeWorkMode((m as any)?.work_mode) === 'my_day') {
+                const today = moscowDate(new Date());
+                const day = await loadNow({
+                    managerId,
+                    preview: false,
+                    peek: true,
+                    now: date < today ? new Date(`${date}T23:00:00+03:00`) : undefined,
+                });
+                const plan = planFromNowDay(day);
+                return {
+                    дата: day.date,
+                    откуда: 'экран «Мой день» — те же цифры, что в шапке «План дня»',
+                    всего_задач: plan.total,
+                    отработано: plan.done,
+                    правило: day.rule,
+                    задачи: plan.tasks.map((t) => ({
+                        заказ: t.orderNumber,
+                        клиент: t.client,
+                        сумма: `${Math.round(Number(t.amount)).toLocaleString('ru-RU')} ₽`,
+                        почему_в_плане: t.reason,
+                        отработана: t.done,
+                        чем_засчитано: t.doneBy,
+                        сейчас_на_экране: t.current,
+                        примечание: t.note,
+                    })),
+                };
+            }
+
             const { data, error } = await supabase
                 .from('sales_rop_task')
-                .select('order_number, client, amount, reason_text, status_name, touched, touch_kind')
+                .select('order_number, client, amount, reason_text, status_name, touched, touch_kind, checked_at')
                 .eq('plan_date', date)
                 .eq('manager_id', managerId)
                 .order('weight', { ascending: false });
             if (error) throw new Error(error.message);
 
             const rows = (data ?? []) as any[];
+            // Не проверено ≠ не сделано: касания сверяет вечерний прогон.
+            const unchecked = rows.filter((r) => !r.checked_at).length;
             return {
                 дата: date,
                 всего_задач: rows.length,
                 отработано: rows.filter((r) => r.touched).length,
+                не_проверено: unchecked,
+                примечание: unchecked
+                    ? `Касания по ${unchecked} задачам ещё не сверены — сверка вечером в 19:00 МСК. Это не значит «не сделано».`
+                    : null,
                 правило: TASK_DONE_RULE,
                 задачи: rows.map((r) => ({
                     заказ: r.order_number,
                     клиент: r.client,
                     сумма: `${Math.round(Number(r.amount)).toLocaleString('ru-RU')} ₽`,
                     почему_в_плане: r.reason_text,
-                    отработана: r.touched === true,
+                    отработана: r.checked_at ? r.touched === true : 'ещё не проверено',
                     касание: r.touch_kind ?? null,
                 })),
             };

@@ -35,6 +35,7 @@ import {
     formatClock,
     dayProgressOf,
     heldOrderId,
+    takenTodayOrderIds,
     carriesOver,
     isDone,
     missingParts,
@@ -335,12 +336,25 @@ export async function loadNow(params: {
         ...((taskedOrders ?? []) as any[]).map((o) => Number(o.order_id)),
     ]);
     const heldId = heldOrderId(ev, dayIds);
-    const { data: heldRows } = heldId
-        ? await supabase.from('orders').select(ORDER_COLUMNS).eq('order_id', heldId).is('crm_deleted_at', null).limit(1)
+    // Взятые сегодня заказы, выпавшие из выборки (дату перенесли вперёд), —
+    // в дне остаются и считаются по итогу (Гордеева 14.12.2026, «5 из 50»).
+    // Отработанный и переданный коллеге — уже не в его дне; тот, что сейчас
+    // на экране, держим, чей бы он ни был (как и раньше).
+    const takenGone = new Set(takenTodayOrderIds(ev, dayIds).filter((id) => id !== heldId));
+    const pulledIds = Array.from(new Set([...(heldId ? [heldId] : []), ...Array.from(takenGone)]));
+    const { data: heldRows } = pulledIds.length
+        ? await supabase
+            .from('orders')
+            .select(ORDER_COLUMNS)
+            .in('order_id', pulledIds)
+            .is('crm_deleted_at', null)
+            .limit(pulledIds.length)
         : { data: [] as any[] };
     // Заказ ушёл в статус не для менеджера (отказ, производство) — это и есть
     // шаг: держать его незачем.
-    const held = ((heldRows ?? []) as any[]).filter((o) => blockFor({ statusCode: o.status, map: blocks }) !== 'off');
+    const held = ((heldRows ?? []) as any[])
+        .filter((o) => Number(o.order_id) === heldId || Number(o.manager_id) === params.managerId)
+        .filter((o) => blockFor({ statusCode: o.status, map: blocks }) !== 'off');
 
     // Все заказы дня одной выборкой: живой статус, телефон, регион, дата контакта.
     const taskRows = ((tasks ?? []) as any[]);
@@ -922,7 +936,14 @@ export async function loadNow(params: {
         cards.push(card);
     }
 
-    const dayCards = fitDay(cards, s, date, takenKey);
+    /**
+     * Взятый сегодня и выпавший из выборки заказ возвращается в день, только
+     * если он отработан (в сделанное) или «Дальше» нажато недоделанным (на
+     * доработку). Остальные — дата перенесена на завтра и позже, звонок сегодня
+     * не нужен (Гордеева 14.12.2026, заказ 48884), — в день не возвращаем.
+     */
+    const kept = cards.filter((c) => !takenGone.has(c.orderId) || c.done || Boolean(c.rework));
+    const dayCards = fitDay(kept, s, date, takenKey);
     const ordered = orderQueue(dayCards, now, s);
 
     for (const c of ordered) c.why = whyHere(c, now, s);
