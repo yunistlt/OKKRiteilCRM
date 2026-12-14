@@ -153,6 +153,7 @@ type OrderRow = {
     order_id: number;
     number: string;
     status: string;
+    manager_id: number | null;
     totalsumm: number | null;
     phone: string | null;
     region: string | null;
@@ -170,7 +171,7 @@ type OrderRow = {
 };
 
 const ORDER_COLUMNS = [
-    'order_id', 'number', 'status', 'totalsumm', 'phone', 'created_at',
+    'order_id', 'number', 'status', 'manager_id', 'totalsumm', 'phone', 'created_at',
     'region:raw_payload->delivery->address->>region',
     'contact_date:raw_payload->customFields->>data_kontakta',
     'legal_name:raw_payload->contragent->>legalName',
@@ -538,6 +539,19 @@ export async function loadNow(params: {
             note: noted.has(p.orderId) || evBy('sim_note', p.orderId).length > 0,
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
         };
+        /**
+         * Заказ передан другому менеджеру — это и есть шаг: у прежнего он
+         * отработан и уходит по «Дальше» (Матвеева, заказ 900911, 14.12.2026:
+         * перевела постоянного клиента на Елену, а заказ держал её день).
+         * Развитие ведётся по клиенту, а не по владельцу заказа, — не трогаем.
+         */
+        const handedOver = block !== 'development' && p.o?.manager_id != null
+            && Number(p.o.manager_id) !== params.managerId;
+        if (handedOver) {
+            parts.action = true;
+            parts.note = true;
+            parts.step = true;
+        }
         // Недозвон: звонок без ответа; в режиме проверки — имитация.
         // Развитие — по клиенту, а не по одному заказу (см. devDone выше).
         if (block === 'development' && p.clientCardId) {
@@ -603,9 +617,11 @@ export async function loadNow(params: {
             doneBy: null,
         };
         card.done = isDone(card, s);
-        card.doneBy = card.done
-            ? (card.noAnswers >= s.noAnswerLimit ? `недозвон ×${card.noAnswers}` : 'разговор, итог и следующий шаг')
-            : null;
+        card.doneBy = handedOver
+            ? 'передан другому менеджеру'
+            : card.done
+                ? (card.noAnswers >= s.noAnswerLimit ? `недозвон ×${card.noAnswers}` : 'разговор, итог и следующий шаг')
+                : null;
         cards.push(card);
     };
 
