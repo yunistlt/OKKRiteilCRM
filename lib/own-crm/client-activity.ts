@@ -24,6 +24,8 @@ export type ClientCall = {
     managerName: string | null;
     orderNumber: string | null;
     missed: boolean;
+    /** Звонили мы. Исходящий без ответа — «неудачный», а не «пропущен». */
+    outgoing: boolean;
     hasRecording: boolean;
     /** Id звонка Телфина — по нему карточка берёт расшифровку. У архива нет. */
     callId: string | null;
@@ -93,6 +95,7 @@ async function archiveCalls(customerId: string, limit: number): Promise<ClientCa
         managerName: row.manager_name || null,
         orderNumber: row.order_number || null,
         missed: Boolean(row.is_missed),
+        outgoing: row.call_type === 'out',
         hasRecording: Boolean(row.record_uuid),
         // Архив RetailCRM: самой записи и расшифровки у нас нет.
         callId: null,
@@ -126,6 +129,8 @@ export async function clientCalls(customerId: string, limit = 30): Promise<Clien
         // «Без ответа» — дозвониться не удалось: правило одно на систему
         // (`public.call_answered`).
         missed: !row.answered,
+        // `own_client_calls` отдаёт направление уже подписью: 'outgoing' → «исходящий».
+        outgoing: row.direction === 'исходящий',
         hasRecording: Boolean(row.has_recording),
         callId: row.telphin_call_id || null,
         clientNumber: row.client_number || null,
