@@ -50,6 +50,12 @@ interface OrderDetailsModalProps {
     orderId: number;
     isOpen: boolean;
     onClose: () => void;
+    /**
+     * Куда ведёт название раздела в шапке («Мой день / Заказ #…»). Не задано —
+     * туда же, куда «Закрыть». «Мой день» открывает по нему свой экран со
+     * статистикой, а «Закрыть» там лишь перечитывает карточку (владелец 14.12.2026).
+     */
+    onBackToSection?: () => void;
     /** Переход из списка писем: ответить этому адресату на это письмо. */
     replyTo?: string | null;
     replySubject?: string | null;
@@ -341,7 +347,7 @@ const toArray = (value: any) => {
     return [];
 };
 
-export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, replySubject, initialPanel, frameSelector }: OrderDetailsModalProps) {
+export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSection, replyTo, replySubject, initialPanel, frameSelector }: OrderDetailsModalProps) {
     // «Поиск дубля» — по кнопке, только у новой заявки (владелец 14.12.2026).
     const duplicateSearch = useDuplicateSearch(isOpen ? orderId : null);
 
@@ -800,9 +806,9 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
 
     useEffect(() => {
         if (!isOpen) return;
-        setCrumbs([{ label: `Заказ #${humanOrderNumber ?? orderId}`, back: onClose }]);
+        setCrumbs([{ label: `Заказ #${humanOrderNumber ?? orderId}`, back: onBackToSection ?? onClose }]);
         return () => setCrumbs([]);
-    }, [isOpen, humanOrderNumber, orderId, onClose, setCrumbs]);
+    }, [isOpen, humanOrderNumber, orderId, onClose, onBackToSection, setCrumbs]);
 
     // Ссылки на карточки товаров сайта — по id товара на сайте, запасным
     // ключом по артикулу.

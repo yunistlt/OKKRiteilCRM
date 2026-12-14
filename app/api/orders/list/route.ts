@@ -18,9 +18,6 @@ export const dynamic = 'force-dynamic';
  */
 const ITEM_QTY_LIMIT = 500;
 
-/** Больше стольких заказов одним «отметить все по фильтру» не отмечаем. */
-const BULK_NUMBERS_LIMIT = 500;
-
 /**
  * Список заказов для раздела «Заказы» — перенос экрана RetailCRM.
  *
@@ -188,28 +185,6 @@ export async function GET(req: Request) {
         q = applyOrdersFilter(q, filter);
         return filter.overdueOnly ? applyOverdueFilter(q, norms) : q;
     };
-
-    /**
-     * Только номера заказов по фильтру — для массового письма.
-     *
-     * Просьба владельца 14.12.2026: письмо разом по всем заказам в тендерных
-     * статусах. В «Тендере» и «Дубле на тендер» их по две сотни, а отметить
-     * можно было только страницу. Номера берём тем же фильтром, что и список,
-     * чтобы отмечено было ровно то, что человек видит в счётчике. Потолок —
-     * чтобы случайный клик по «Все» не поставил в рассылку весь архив.
-     */
-    if (searchParams.get('numbersOnly') === '1') {
-        const { data, count, error } = await base()
-            .select('number', { count: 'exact' })
-            .order('order_id', { ascending: false })
-            .range(0, BULK_NUMBERS_LIMIT - 1);
-        if (error) {
-            console.error('[orders/list] номера по фильтру не прочитались:', error);
-            return NextResponse.json({ error: 'Не удалось отметить заказы' }, { status: 500 });
-        }
-        const numbers = ((data || []) as any[]).map((row) => String(row.number ?? '')).filter(Boolean);
-        return NextResponse.json({ ok: true, numbers, total: count ?? numbers.length, limit: BULK_NUMBERS_LIMIT });
-    }
 
     const from = (page - 1) * pageSize;
 

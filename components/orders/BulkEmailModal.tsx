@@ -57,7 +57,7 @@ export default function BulkEmailModal({
     /** Показывать письма перед отправкой или слать сразу — выбор человека. */
     const [withPreview, setWithPreview] = useState(true);
     const [letters, setLetters] = useState<Array<{ number: string; to: string | null; client: string | null; subject: string; text: string; reason?: string }> | null>(null);
-    const [result, setResult] = useState<{ sent: number; moved: number; failed: Array<{ number: string; reason?: string }> } | null>(null);
+    const [result, setResult] = useState<{ sent: number; moved: number; failed: Array<{ number: string; reason?: string }>; notMoved: Array<{ number: string; reason: string }> } | null>(null);
     const [error, setError] = useState<string | null>(null);
     /** Сколько заказов уже обработано при отправке порциями. */
     const [progress, setProgress] = useState<number | null>(null);
@@ -99,7 +99,12 @@ export default function BulkEmailModal({
         setSending(true);
         setError(null);
         setProgress(0);
-        const total = { sent: 0, moved: 0, failed: [] as Array<{ number: string; reason?: string }> };
+        const total = {
+            sent: 0,
+            moved: 0,
+            failed: [] as Array<{ number: string; reason?: string }>,
+            notMoved: [] as Array<{ number: string; reason: string }>,
+        };
         let done = 0;
         try {
             for (const part of chunks(numbers, CHUNK)) {
@@ -120,6 +125,7 @@ export default function BulkEmailModal({
                     total.sent += payload.sent ?? 0;
                     total.moved += payload.moved ?? 0;
                     total.failed.push(...(payload.failed ?? []));
+                    total.notMoved.push(...(payload.notMoved ?? []));
                 } catch (e: any) {
                     // Порция не ушла — остальные всё равно шлём, а эти
                     // заказы называем в итоге поимённо.
@@ -203,6 +209,16 @@ export default function BulkEmailModal({
                     <div className="space-y-2 text-sm">
                         <p className="text-gray-900">Отправлено писем: <b>{result.sent.toLocaleString('ru-RU')}</b> из {numbers.length.toLocaleString('ru-RU')}.</p>
                         {result.moved > 0 && <p className="text-gray-700">Дата следующего контакта перенесена у {result.moved} заказов.</p>}
+                        {result.notMoved.length > 0 && (
+                            <div>
+                                <p className="text-gray-700">Письмо ушло, но дата контакта не перенесена:</p>
+                                <ul className="mt-1 max-h-40 space-y-0.5 overflow-auto text-xs text-gray-600">
+                                    {result.notMoved.map((f) => (
+                                        <li key={f.number}>№{f.number} — {f.reason}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
                         {result.failed.length > 0 && (
                             <div>
                                 <p className="text-gray-700">Не ушли:</p>

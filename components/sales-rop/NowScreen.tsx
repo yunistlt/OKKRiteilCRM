@@ -24,6 +24,8 @@ import { publishNowDay } from '@/lib/sales-rop/now-day-store';
 import { doneChecklist } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
 import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
+import MyDayClient from '@/app/analytics/MyDayClient';
+import BulkEmailModal from '@/components/orders/BulkEmailModal';
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
@@ -39,6 +41,12 @@ function NowScreen() {
     const [view, setView] = useState<View | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
+    /**
+     * Экран «Мой день» со статистикой поверх работы по карточкам: открывается
+     * названием раздела в шапке (владелец 14.12.2026 — «кнопка Мой день не
+     * активная»). Текущий заказ не отпускаем: вернуться — одной кнопкой.
+     */
+    const [overview, setOverview] = useState(false);
 
     const query = useCallback(() => {
         const q = new URLSearchParams();
@@ -150,12 +158,115 @@ function NowScreen() {
 
             {!day.planRead ? (
                 <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} />
+            ) : overview ? (
+                <DayOverview day={day} onResume={() => { setOverview(false); void load(); }} onSent={load} />
             ) : day.current ? (
-                <WorkArea card={day.current} date={day.date} busy={busy} act={act} onRefresh={load} preview={day.preview} />
+                <WorkArea card={day.current} date={day.date} busy={busy} act={act} onRefresh={load} onSection={() => setOverview(true)} preview={day.preview} />
             ) : (
                 <Waiting day={day} />
             )}
         </div>
+    );
+}
+
+/**
+ * «Мой день» со статистикой — как до работы по карточкам — и письмо тендерам.
+ *
+ * Владелец 14.12.2026: тендеры дня отрабатываются одним письмом сразу по
+ * нескольким заказам, а не по одному через «Дальше». Отмеченные уходят тем же
+ * окном, что и письмо из списка заказов: свой текст или шаблон, дата контакта.
+ * Отправленный тендер «Мой день» считает отработанным письмом.
+ */
+function DayOverview({ day, onResume, onSent }: { day: NowDay; onResume: () => void; onSent: () => void }) {
+    const current = day.current;
+
+    // Перейти в другой заказ по-прежнему нельзя, пока текущий не отработан.
+    useEffect(() => {
+        setNowLock(current && !current.ready ? current.orderNumber : null);
+        return () => setNowLock(null);
+    }, [current]);
+
+    return (
+        <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-l-4 border-blue-700 bg-blue-50 px-3 py-2 text-sm text-gray-900">
+                <span>
+                    {current
+                        ? <>Сейчас в работе заказ <b>№{current.orderNumber}</b> — {current.client}</>
+                        : 'Сейчас брать нечего — остальные заказы дня ждут своего времени.'}
+                </span>
+                <button type="button" onClick={onResume} className="bg-blue-700 px-5 py-2 text-sm font-bold text-white hover:bg-blue-800">
+                    {current ? `Вернуться к заказу №${current.orderNumber}` : 'Вернуться к работе'}
+                </button>
+            </div>
+            <TenderLetter day={day} onSent={onSent} />
+            <MyDayClient />
+        </div>
+    );
+}
+
+/** Тендеры дня: отметить и отправить одно письмо всем отмеченным. */
+function TenderLetter({ day, onSent }: { day: NowDay; onSent: () => void }) {
+    const seen = new Set<string>();
+    const tenders = [day.current, ...day.queue]
+        .filter((c): c is NowCard => Boolean(c) && c!.block === 'tender' && !c!.done && Boolean(c!.orderNumber))
+        .filter((c) => (seen.has(c.orderNumber) ? false : (seen.add(c.orderNumber), true)));
+    const [picked, setPicked] = useState<Set<string>>(new Set());
+    const [open, setOpen] = useState(false);
+
+    if (!tenders.length) return null;
+    const all = tenders.every((c) => picked.has(c.orderNumber));
+
+    return (
+        <section data-train="now-tenders" className="border border-gray-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-3 py-2">
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-black uppercase tracking-widest text-gray-900">
+                    <input
+                        type="checkbox"
+                        checked={all}
+                        onChange={(e) => setPicked(e.target.checked ? new Set(tenders.map((c) => c.orderNumber)) : new Set())}
+                        className="h-4 w-4"
+                    />
+                    Тендеры дня · {tenders.length}
+                </label>
+                <button
+                    type="button"
+                    disabled={!picked.size || day.preview}
+                    title={day.preview ? 'В режиме проверки письма не отправляются' : undefined}
+                    onClick={() => setOpen(true)}
+                    className="bg-blue-700 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-800 disabled:bg-gray-300"
+                >
+                    Одно письмо выбранным{picked.size ? ` (${picked.size})` : ''}
+                </button>
+            </div>
+            <ul className="divide-y divide-gray-100">
+                {tenders.map((c) => (
+                    <li key={c.key} className="flex items-baseline gap-3 px-3 py-2 text-sm">
+                        <input
+                            type="checkbox"
+                            checked={picked.has(c.orderNumber)}
+                            onChange={(e) => setPicked((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(c.orderNumber); else next.delete(c.orderNumber);
+                                return next;
+                            })}
+                            className="h-4 w-4 self-center"
+                        />
+                        <span className="min-w-0 flex-1">
+                            <b>№{c.orderNumber}</b> — {c.client}
+                            <span className="text-gray-600"> · {c.statusName}</span>
+                        </span>
+                        <span className="shrink-0 tabular-nums text-gray-800">{formatRub(c.amount)}</span>
+                    </li>
+                ))}
+            </ul>
+            {open && (
+                <BulkEmailModal
+                    numbers={Array.from(picked)}
+                    onClose={() => setOpen(false)}
+                    onDone={() => { setPicked(new Set()); onSent(); }}
+                />
+            )}
+        </section>
     );
 }
 
@@ -440,7 +551,7 @@ function FoldedHints({ card, duplicates, onOpen, noAnswer }: { card: NowCard; du
  * только когда ОКК увидел действия: разговор, итог, следующий шаг или недозвон
  * (решения владельца 10.12.2026). До этого — только «Перезвонить позже».
  */
-function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard; date: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; onRefresh: () => void; preview: boolean }) {
+function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { card: NowCard; date: string; busy: boolean; act: (b: Record<string, unknown>) => Promise<string | null>; onRefresh: () => void; onSection: () => void; preview: boolean }) {
     // «Письмо без ответа»: сначала письмо клиента и готовый ответ, заказ — по кнопке
     // (владелец 13.12.2026).
     const [showOrder, setShowOrder] = useState(false);
@@ -549,6 +660,7 @@ function WorkArea({ card, date, busy, act, onRefresh, preview }: { card: NowCard
                     isOpen
                     frameSelector="[data-now-order-frame]"
                     onClose={onRefresh}
+                    onBackToSection={onSection}
                 />
                 )}
             </div>

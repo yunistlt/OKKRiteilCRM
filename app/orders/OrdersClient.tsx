@@ -182,9 +182,6 @@ export default function OrdersClient() {
      */
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [bulkOpen, setBulkOpen] = useState(false);
-    const [selectingAll, setSelectingAll] = useState(false);
-    /** Отметили не всё: фильтр шире потолка — говорим об этом вслух. */
-    const [selectAllNote, setSelectAllNote] = useState<string | null>(null);
 
     const [registry, setRegistry] = useState<typeof ORDER_COLUMNS>(ORDER_COLUMNS);
     const registryRef = useRef<typeof ORDER_COLUMNS>(ORDER_COLUMNS);
@@ -358,31 +355,6 @@ export default function OrdersClient() {
     }, [filter, page, sort]);
 
     useEffect(() => { load(); }, [load]);
-
-    /** Отметить все заказы текущего фильтра — номера отдаёт сервер тем же фильтром. */
-    const selectAllByFilter = async () => {
-        setSelectingAll(true);
-        setSelectAllNote(null);
-        try {
-            const params = filterToSearchParams(filter);
-            params.set('numbersOnly', '1');
-            const res = await fetch(`/api/orders/list?${params.toString()}`);
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Не удалось отметить заказы');
-            const numbers: string[] = data.numbers ?? [];
-            setSelected(new Set(numbers));
-            if (Number(data.total) > numbers.length) {
-                setSelectAllNote(`отмечены первые ${numbers.length.toLocaleString('ru-RU')} из ${Number(data.total).toLocaleString('ru-RU')} — сузьте фильтр`);
-            }
-        } catch (e: any) {
-            setSelectAllNote(e.message || 'Не удалось отметить заказы');
-        } finally {
-            setSelectingAll(false);
-        }
-    };
-
-    // Сменился фильтр — прежняя отметка «все по фильтру» к нему уже не относится.
-    useEffect(() => { setSelectAllNote(null); }, [filter]);
 
     // Адрес и открытая карточка не должны расходиться: раньше в строке
     // оставался прежний «?order=28348», а на экране был уже другой заказ —
@@ -735,21 +707,6 @@ export default function OrdersClient() {
                 {selected.size > 0 && (
                     <div className="flex flex-wrap items-center gap-3">
                         <span className="font-semibold text-gray-900">Выбрано: {selected.size}</span>
-                        {/* Все заказы фильтра, а не только страницы: письмо по
-                            всем тендерным статусам разом (владелец 14.12.2026). */}
-                        {selected.size < pagination.totalCount && (
-                            <button
-                                type="button"
-                                onClick={() => void selectAllByFilter()}
-                                disabled={selectingAll}
-                                className="text-xs font-semibold text-blue-700 hover:underline disabled:text-gray-400"
-                            >
-                                {selectingAll
-                                    ? 'отмечаем…'
-                                    : `отметить все по фильтру (${pagination.totalCount.toLocaleString('ru-RU')})`}
-                            </button>
-                        )}
-                        {selectAllNote && <span className="text-xs text-amber-800">{selectAllNote}</span>}
                         <button
                             type="button"
                             onClick={() => setBulkOpen(true)}
@@ -759,7 +716,7 @@ export default function OrdersClient() {
                         </button>
                         <button
                             type="button"
-                            onClick={() => { setSelected(new Set()); setSelectAllNote(null); }}
+                            onClick={() => setSelected(new Set())}
                             className="text-xs font-semibold text-blue-700 hover:underline"
                         >
                             снять выделение

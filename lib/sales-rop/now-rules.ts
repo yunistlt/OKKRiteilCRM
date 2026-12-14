@@ -332,7 +332,10 @@ export function doneChecklist(
         return [{ label: `Перезвонить на ${item.missed.phone} — задача закроется сама после разговора`, ok: item.parts.action }];
     }
     if (item.kind === 'doc') return [{ label: 'Документ отправлен клиенту', ok: item.parts.action }];
-    const action = { label: item.byMail ? 'Письмо клиенту' : 'Разговор с клиентом', ok: item.parts.action };
+    const action = {
+        label: item.byMail ? 'Письмо клиенту' : item.block === 'tender' ? 'Разговор или письмо клиенту' : 'Разговор с клиентом',
+        ok: item.parts.action,
+    };
     if (item.block === 'development') {
         return [action, { label: 'Итог: задача с датой, новый заказ или дата следующего контакта', ok: item.parts.step }];
     }

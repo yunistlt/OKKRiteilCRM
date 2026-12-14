@@ -543,12 +543,20 @@ export async function loadNow(params: {
             return;
         }
         const contactDate = p.o?.contact_date ? String(p.o.contact_date).slice(0, 10) : null;
+        /**
+         * Тендеры отрабатываются одним письмом сразу по нескольким заказам из
+         * «Моего дня» (владелец 14.12.2026). Письмо и есть действие, и оно же
+         * лежит в переписке заказа — отдельный комментарий не нужен. Следующий
+         * шаг — по-прежнему дата контакта: её ставит то же окно письма.
+         */
+        const tenderMailed = block === 'tender' && emailed.has(p.orderId);
         const parts: DoneParts = {
             // Задача «клиент написал, ответа нет» делается письмом, а не звонком.
             action: talked.has(p.orderId)
                 || (p.reasonCode === 'mail_unanswered' && emailed.has(p.orderId))
+                || tenderMailed
                 || evBy('sim_call', p.orderId).length > 0,
-            note: noted.has(p.orderId) || evBy('sim_note', p.orderId).length > 0,
+            note: noted.has(p.orderId) || tenderMailed || evBy('sim_note', p.orderId).length > 0,
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
         };
         /**
