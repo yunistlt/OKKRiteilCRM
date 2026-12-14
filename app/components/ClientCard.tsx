@@ -1086,7 +1086,8 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                                     {call.direction}
                                     {call.missed && <span className="ml-2 text-red-600">пропущен</span>}
                                 </span>
-                                <span className="text-gray-500">{formatDuration(call.durationSec)}</span>
+                                {/* У пропущенного длительность — ожидание в очереди и автоответчик, не разговор. */}
+                                <span className="text-gray-500">{call.missed ? 'без разговора' : formatDuration(call.durationSec)}</span>
                             </div>
                             <div className="text-[11px] text-gray-500">
                                 {new Date(call.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
