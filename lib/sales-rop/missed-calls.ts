@@ -40,6 +40,8 @@ import { clientCardIdForOrder } from '@/lib/own-crm/clients';
 import { findOrCreateOwnClient } from '@/lib/own-crm/own-client';
 import { plural } from '@/lib/sales-rop/rules';
 import { byStatusCode } from '@/lib/own-crm/status-code';
+import { phoneReputation } from '@/lib/sales-rop/phone-reputation';
+import { spamSkipReason } from '@/lib/sales-rop/phone-reputation-rules';
 import {
     calledExtensions,
     clientNumberOf,
@@ -71,6 +73,8 @@ export type MissedSettings = {
     autodialPrefix: number;
     autodialWindowMinutes: number;
     ignoreKeys: Set<string>;
+    /** Новый номер пробивать в поиске Яндекса на спам до задачи (владелец 14.12.2026). */
+    spamCheck: boolean;
     hours: WorkHours;
     /**
      * Рабочие статусы продаж — галочка «Рабочий» на доске статусов
@@ -119,6 +123,7 @@ export async function loadMissedSettings(): Promise<MissedSettings> {
         autodialPrefix: num('missed_call_autodial_prefix', 8),
         autodialWindowMinutes: num('missed_call_autodial_window_minutes', 240),
         ignoreKeys: parsePhoneList(map.get('missed_call_ignore_phones')),
+        spamCheck: String(map.get('missed_call_spam_check_enabled') ?? 'true') === 'true',
         // Рабочее время — то же окно, что у автодозвона (lib/callback-hours.ts).
         hours: {
             startHour: parseInt(process.env.TELPHIN_CALLBACK_START_HOUR || '9', 10),
@@ -455,6 +460,16 @@ export async function registerMissedCall(
 
     // — Кому и к какому заказу —
     const target = await resolveTarget({ phone, call, settings });
+
+    // — Новый номер: пробиваем в поиске, как менеджеры руками. Спам —
+    //   задачи нет, в отчёте причина и где нашли (владелец 14.12.2026) —
+    if (!target.clientKnown && settings.spamCheck) {
+        const rep = await phoneReputation(key, now);
+        if (rep?.verdict === 'spam') {
+            await markSeen(callId, key, startedAt, 'skip', spamSkipReason(rep));
+            return 'skip';
+        }
+    }
 
     // Проверка назад ставит задачу «на сейчас»: попытки и срок — от момента разбора.
     const evalFrom = opts.backfill ? now.toISOString() : startedAt;
