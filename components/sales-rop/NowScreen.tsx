@@ -19,7 +19,7 @@ import { Suspense } from 'react';
 import { formatRub } from '@/lib/format';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import { DuplicatesBar, useDuplicates } from '@/components/orders/DuplicatesBar';
-import type { NowCard, NowDay } from '@/lib/sales-rop/now';
+import type { NowCard, NowDay, NowTask } from '@/lib/sales-rop/now';
 import { publishNowDay } from '@/lib/sales-rop/now-day-store';
 import { doneChecklist } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
@@ -577,6 +577,9 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
                     )}
                 </div>
             </div>
+            {card.kind === 'task' && (
+                <TaskPanel key={card.key} card={card} date={date} preview={preview} onChanged={onRefresh} />
+            )}
             {card.byMail && !card.ready && (
                 <div className="mb-2 flex justify-end">
                     <button type="button" onClick={() => setShowOrder((v) => !v)} className="border border-blue-700 bg-white px-4 py-1.5 text-sm font-bold text-blue-800 hover:bg-blue-50">
@@ -615,6 +618,111 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
             </div>
             )}
         </div>
+    );
+}
+
+/**
+ * Окно задачи (владелец 14.12.2026, заказ 53399): заказ встал в день из-за
+ * задачи в его карточке — менеджер работает с задачей прямо тут: выполнил,
+ * перенёс на другой срок или поправил текст. Любое действие открывает
+ * «Дальше»; звонок и письмо для этого не нужны. Та же правка во вкладке
+ * «Задачи» заказа тоже засчитывается.
+ */
+function TaskPanel({ card, date, preview, onChanged }: { card: NowCard; date: string; preview: boolean; onChanged: () => void }) {
+    const tasks = card.tasks ?? [];
+    const [editId, setEditId] = useState<string | null>(null);
+    const [mode, setMode] = useState<'move' | 'edit' | null>(null);
+    const [dueDate, setDueDate] = useState('');
+    const [dueTime, setDueTime] = useState('');
+    const [title, setTitle] = useState('');
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const patch = async (body: Record<string, unknown>) => {
+        setSaving(true);
+        setError(null);
+        try {
+            const res = await fetch(`/api/orders/${encodeURIComponent(card.orderNumber)}/tasks`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            const out = await res.json().catch(() => null);
+            if (!res.ok || !out?.ok) throw new Error('Задача не сохранилась — попробуйте ещё раз');
+            setEditId(null);
+            setMode(null);
+            onChanged();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Задача не сохранилась');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const open = (t: NowTask, m: 'move' | 'edit') => {
+        setEditId(t.id);
+        setMode(m);
+        setDueDate(t.dueDate && t.dueDate >= date ? t.dueDate : '');
+        setDueTime(t.dueTime ?? '');
+        setTitle(t.title);
+        setError(null);
+    };
+
+    const due = (t: NowTask) => {
+        if (!t.dueDate) return 'без срока';
+        const d = t.dueDate.split('-').reverse().join('.');
+        const late = t.dueDate < date && !t.done ? ' — просрочена' : '';
+        return `срок ${d}${t.dueTime ? ` ${t.dueTime}` : ''}${late}`;
+    };
+
+    return (
+        <section data-train="now-task" className="mb-2 border border-amber-500 bg-amber-50 px-3 py-2 text-sm text-gray-900">
+            <p className="font-bold">Задача в карточке заказа — отработайте её: выполнена, перенесена или изменена</p>
+            {preview && <p className="text-xs text-gray-700">Режим проверки — задачи меняет сам менеджер.</p>}
+            {tasks.length === 0 && <p className="text-gray-700">Задач нет — откройте вкладку «Задачи» в заказе.</p>}
+            <ul className="mt-1 space-y-1">
+                {tasks.map((t) => (
+                    <li key={t.id} className="flex flex-wrap items-center gap-2">
+                        <span className={t.done ? 'text-green-800 line-through' : 'font-semibold'}>{t.title}</span>
+                        <span className={t.dueDate && t.dueDate < date && !t.done ? 'text-red-700' : 'text-gray-700'}>· {t.done ? 'выполнена' : due(t)}</span>
+                        {!t.done && editId !== t.id && (
+                            <span className="ml-auto flex gap-2">
+                                <button type="button" disabled={saving || preview} onClick={() => { void patch({ id: t.id, done: true }); }} className="bg-green-700 px-3 py-1 text-sm font-bold text-white hover:bg-green-800 disabled:opacity-50">
+                                    Выполнена
+                                </button>
+                                <button type="button" disabled={saving || preview} onClick={() => open(t, 'move')} className="border border-blue-700 bg-white px-3 py-1 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
+                                    Перенести
+                                </button>
+                                <button type="button" disabled={saving || preview} onClick={() => open(t, 'edit')} className="border border-gray-400 bg-white px-3 py-1 text-sm font-bold text-gray-800 hover:bg-gray-50 disabled:opacity-50">
+                                    Изменить
+                                </button>
+                            </span>
+                        )}
+                        {editId === t.id && mode === 'move' && (
+                            <span className="ml-auto flex flex-wrap items-center gap-2">
+                                <span>Новый срок</span>
+                                <input type="date" min={date} value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="border border-gray-300 px-2 py-1" />
+                                <input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} className="border border-gray-300 px-2 py-1" />
+                                <button type="button" disabled={saving || !dueDate || dueDate < date} onClick={() => { void patch({ id: t.id, dueDate, dueTime: dueTime || null }); }} className="bg-blue-700 px-3 py-1 font-bold text-white hover:bg-blue-800 disabled:opacity-50">
+                                    Перенести
+                                </button>
+                                <button type="button" onClick={() => { setEditId(null); setMode(null); }} className="px-2 py-1 text-gray-700 hover:underline">Отмена</button>
+                            </span>
+                        )}
+                        {editId === t.id && mode === 'edit' && (
+                            <span className="ml-auto flex flex-wrap items-center gap-2">
+                                <input value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} className="w-72 border border-gray-300 px-2 py-1" />
+                                <button type="button" disabled={saving || !title.trim() || title.trim() === t.title} onClick={() => { void patch({ id: t.id, title: title.trim() }); }} className="bg-blue-700 px-3 py-1 font-bold text-white hover:bg-blue-800 disabled:opacity-50">
+                                    Сохранить
+                                </button>
+                                <button type="button" onClick={() => { setEditId(null); setMode(null); }} className="px-2 py-1 text-gray-700 hover:underline">Отмена</button>
+                            </span>
+                        )}
+                    </li>
+                ))}
+            </ul>
+            {error && <FormError>{error}</FormError>}
+        </section>
     );
 }
 

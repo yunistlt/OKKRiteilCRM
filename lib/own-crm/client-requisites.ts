@@ -18,6 +18,7 @@
 import { supabase } from '@/utils/supabase';
 import { writeClientHistory } from '@/lib/own-crm/client-history';
 import { sameCompany } from '@/lib/own-crm/same-company';
+import { hasValidInn } from '@/lib/own-crm/inn-gate';
 
 export type Requisites = {
     contragentType: string | null;
@@ -518,7 +519,7 @@ export async function adoptRequisitesFromOrder(
 
     const fromOrder = fromOrderContragent(last.contragent);
     const inn = innDigits(fromOrder.inn);
-    if (!inn || (inn.length !== 10 && inn.length !== 12)) return { inn: null, problem: null };
+    if (!inn || !hasValidInn(inn)) return { inn: null, problem: null };
 
     // ИНН наших юрлиц (`legal_entities`) — не клиент: в заказах 2016–2021
     // «ООО ЗМК» стоит контрагентом внутренних передач ЗМК → ПОБТ (карточка

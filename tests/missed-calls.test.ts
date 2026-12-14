@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    closedByOrderStatus,
     calledExtensions,
     collapseAttempts,
     evaluateTask,
@@ -14,6 +15,7 @@ import {
     parseRetrySteps,
     phoneKey,
     skipReason,
+    talkingAt,
     totalAttempts,
     type RawCallLite,
 } from '@/lib/sales-rop/missed-calls-rules';
@@ -248,5 +250,37 @@ describe('пропущенный в «Моём дне»', () => {
     });
     it('подсказка до «Дальше» — куда звонить', () => {
         expect(doneChecklist(missed('m', iso('10', '12:00')))[0].label).toContain('+7 981 027-73-05');
+    });
+});
+
+describe('заявка задачи закрыта менеджером', () => {
+    const working = new Set(['novyi-1', 'v-proscete']);
+    const service = new Set(['reklamaciya']);
+    it('заявка задачи ушла в спам — задача закрывается (№900915)', () => {
+        expect(closedByOrderStatus({ orderCreated: true, status: 'spam-zayavka', working, service })).toBe(true);
+    });
+    it('заявка задачи в работе — задача остаётся', () => {
+        expect(closedByOrderStatus({ orderCreated: true, status: 'novyi-1', working, service })).toBe(false);
+    });
+    it('заказ известного клиента отменён — задача остаётся', () => {
+        expect(closedByOrderStatus({ orderCreated: false, status: 'spam-zayavka', working, service })).toBe(false);
+    });
+    it('рекламация — не закрытие', () => {
+        expect(closedByOrderStatus({ orderCreated: true, status: 'reklamaciya', working, service })).toBe(false);
+    });
+});
+
+describe('пропущенный во время разговора', () => {
+    // Случай 14.12.2026, АО НПП Радиосвязь: исходящий 09:47:17 на 153 с, входящий с того же номера в 09:48:19.
+    const talk = call({ direction: 'outgoing', started_at: '2026-12-07T09:47:17Z', duration_sec: 153, raw_payload: talkLegs, recording_url: 'https://x' });
+    it('пришёл, пока шёл разговор, — не задача', () => {
+        expect(talkingAt('2026-12-07T09:48:19Z', [talk])).toBe(true);
+    });
+    it('пришёл после конца разговора — задача', () => {
+        expect(talkingAt('2026-12-07T09:50:30Z', [talk])).toBe(false);
+    });
+    it('звонок без разговора не в счёт', () => {
+        const dial = call({ direction: 'outgoing', started_at: '2026-12-07T09:47:17Z', duration_sec: 153 });
+        expect(talkingAt('2026-12-07T09:48:19Z', [dial])).toBe(false);
     });
 });

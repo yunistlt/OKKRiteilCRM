@@ -40,6 +40,7 @@ import {
     missingParts,
     partialNext,
     PART_LABELS,
+    taskTouchedToday,
     moscowMinutes,
     orderQueue,
     parseClock,
@@ -93,7 +94,14 @@ export type NowCard = QueueItem & {
     /** «Не дозвонились»: активна, только если был исходящий звонок клиенту без разговора. Только у текущей карточки. */
     noAnswerGate?: { allowed: boolean; hint: string | null };
     readyText?: string | null;
+    /**
+     * Задачи из карточки заказа, с которыми работает менеджер (только у
+     * карточки вида «задача»): несделанные со сроком по сегодня и тронутые сегодня.
+     */
+    tasks?: NowTask[];
 };
+
+export type NowTask = { id: string; title: string; dueDate: string | null; dueTime: string | null; done: boolean };
 
 export type NowDay = {
     date: string;
@@ -269,7 +277,7 @@ export async function loadNow(params: {
             supabase.from('crm_statuses').select('code, external_code, name'),
             supabase
                 .from('order_tasks')
-                .select('order_number, title, due_date, due_time')
+                .select('id, order_number, title, due_date, due_time, done, created_at, updated_at')
                 // Несделанная задача из карточки не сгорает: просроченная
                 // остаётся в плане, пока её не отметят (владелец 11.12.2026).
                 .lte('due_date', date)
@@ -318,6 +326,9 @@ export async function loadNow(params: {
      * переносе оставался. Теперь взятый заказ подтягиваем отдельно.
      */
     const { takenKey, takenAt, nextPressed } = takenState(ev);
+    // Чем был взятый заказ: задача из карточки после действия с ней уходит из
+    // выборки, но на экране должна остаться задачей, а не стать звонком.
+    const takenKind = String([...ev].reverse().find((e) => e.kind === 'take')?.payload?.kind ?? '');
     const dayIds = new Set<number>([
         ...((tasks ?? []) as any[]).map((t) => Number(t.order_id)),
         ...datedRows.map((o) => Number(o.order_id)),
@@ -681,7 +692,38 @@ export async function loadNow(params: {
         });
     }
 
-    for (const o of [...datedRows, ...((taskedOrders ?? []) as any[]), ...held] as OrderRow[]) {
+    /**
+     * Заказ встал в день только из-за задачи в карточке (нет ни даты контакта
+     * сегодня, ни просрочки, ни задачи ИИ-РОПа) — это дело с задачей, а не
+     * звонок (владелец 14.12.2026, заказ 53399: дата контакта 17.02, а задача
+     * «набрать» от 24.11 не отмечена). Менеджер видит задачу и сам решает:
+     * выполнил, перенёс или поправил. Любое действие с ней открывает «Дальше».
+     */
+    const restRows = ([...datedRows, ...((taskedOrders ?? []) as any[]), ...held] as OrderRow[])
+        .filter((o) => !seen.has(Number(o.order_id)));
+    const isTaskOnly = (o: OrderRow) => {
+        const contact = String(o.contact_date ?? '').slice(0, 10);
+        if (contact && contact <= date) return false;
+        if (dueByNumber.has(String(o.number))) return true;
+        return heldId === Number(o.order_id) && takenKind === 'task';
+    };
+    const taskOnlyNumbers = Array.from(new Set(restRows.filter(isTaskOnly).map((o) => String(o.number))));
+    const { data: orderTaskRows } = taskOnlyNumbers.length
+        ? await supabase
+            .from('order_tasks')
+            .select('id, order_number, title, due_date, due_time, done, created_at, updated_at')
+            .in('order_number', taskOnlyNumbers)
+            .or(`and(done.eq.false,due_date.lte.${date}),updated_at.gte."${from}"`)
+            .order('due_date', { ascending: true, nullsFirst: false })
+            .limit(500)
+        : { data: [] as any[] };
+    const tasksByNumber = new Map<string, any[]>();
+    for (const t of (orderTaskRows ?? []) as any[]) {
+        const n = String(t.order_number);
+        tasksByNumber.set(n, [...(tasksByNumber.get(n) ?? []), t]);
+    }
+
+    for (const o of restRows) {
         const orderId = Number(o.order_id);
         if (seen.has(orderId)) continue;
         seen.add(orderId);
@@ -689,6 +731,58 @@ export async function loadNow(params: {
         const contact = String(o.contact_date ?? '').slice(0, 10);
         const isDated = contact === date;
         const overdue = Boolean(contact) && contact < date;
+        if (isTaskOnly(o)) {
+            const rows = tasksByNumber.get(String(o.number)) ?? [];
+            const touched = rows.some((t) => taskTouchedToday(t, from)) || evBy('sim_step', orderId).length > 0;
+            const block = blockFor({ statusCode: o.status, map: blocks });
+            // Заказ не для менеджера (производство, отгружен, отмена) — в день
+            // не идёт, как и раньше.
+            if (block === 'off') {
+                excluded.push({ orderNumber: String(o.number ?? orderId), client: clientOf(o), statusName: statusName.get(o.status) || 'статус не известен' });
+                continue;
+            }
+            const cardKey = `order:${orderId}`;
+            const card: NowCard = {
+                key: cardKey,
+                kind: 'task',
+                block,
+                blockTitle: BLOCK_TITLES[block],
+                amount: Number(o.totalsumm ?? 0),
+                parts: { action: touched, note: true, step: true },
+                noAnswers: 0,
+                lastNoAnswerAt: null,
+                deferred: false,
+                deferReason: null,
+                callBackAt: null,
+                createdDate: o.created_at ? String(o.created_at).slice(0, 10) : null,
+                clock: clockFor(o),
+                orderId,
+                orderNumber: String(o.number ?? orderId),
+                client: clientOf(o),
+                clientCardId: null,
+                statusName: statusName.get(o.status) || '',
+                reason: due.length ? `Задача в карточке: ${due.join('; ')}` : 'Задача в карточке',
+                advice: null,
+                phone: o.phone ? String(o.phone) : null,
+                contactDate: contact || null,
+                why: null,
+                docWhat: null,
+                byMail: false,
+                done: false,
+                doneBy: null,
+                tasks: rows.map((t) => ({
+                    id: String(t.id),
+                    title: String(t.title ?? 'задача'),
+                    dueDate: t.due_date ? String(t.due_date).slice(0, 10) : null,
+                    dueTime: t.due_time ? String(t.due_time).slice(0, 5) : null,
+                    done: Boolean(t.done),
+                })),
+            };
+            card.done = isDone(card, s);
+            card.doneBy = card.done ? 'действие с задачей' : null;
+            cards.push(card);
+            continue;
+        }
         callCard({
             orderId,
             o,
@@ -779,7 +873,7 @@ export async function loadNow(params: {
             doneBy: null,
         };
         card.done = isDone(card, s);
-        card.doneBy = m.state === 'talked' ? 'разговор с клиентом' : m.state === 'gave_up' ? (m.closeReason ?? 'не дозвонились').toLowerCase() : null;
+        card.doneBy = m.state === 'talked' ? 'разговор с клиентом' : m.state === 'gave_up' ? (m.closeReason ?? 'не дозвонились').toLowerCase() : m.state === 'skipped' ? (m.closeReason ?? 'задача снята').toLowerCase() : null;
         cards.push(card);
     }
 
@@ -860,7 +954,7 @@ export async function loadNow(params: {
                 readyText: partial
                     ? `Сделано 2 из 3, не хватает: ${missingParts(taken.parts).map((k) => PART_LABELS[k]).join(', ')}. После «Дальше» заказ вернётся в конец дня на доработку.`
                     : taken.done
-                    ? (taken.missed ? `Задача закрыта: ${taken.doneBy}.` : `Заказ отработан: ${taken.doneBy}.`)
+                    ? (taken.missed ? `Задача закрыта: ${taken.doneBy}.` : taken.kind === 'task' ? 'С задачей поработали — можно дальше.' : `Заказ отработан: ${taken.doneBy}.`)
                     : missedTried
                         ? `Не дозвонились. Следующая попытка в ${moscowClock(taken.callBackAt)} по Москве — задача вернётся сама.`
                         : `Недозвон. Заказ вернётся в ${formatClock(moscowMinutes(new Date(new Date(taken.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3)))}.`,
@@ -907,7 +1001,7 @@ export async function loadNow(params: {
             plan_date: date,
             order_id: current.orderId,
             kind: 'take',
-            payload: { key: current.key },
+            payload: { key: current.key, kind: current.kind },
             preview: params.preview,
             created_by: params.actor ?? null,
         });

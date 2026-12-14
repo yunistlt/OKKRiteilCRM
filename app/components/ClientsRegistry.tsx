@@ -112,7 +112,7 @@ export default function ClientsRegistry() {
                         <div className="space-y-2">
                             {([
                                 ['companyName', 'Название клиента', 'ООО «Ромашка»'],
-                                ['inn', 'ИНН', '10 или 12 цифр'],
+                                ['inn', 'ИНН', '10 или 12 цифр; УНП Беларуси — 9'],
                                 ['contactName', 'Контактное лицо', 'Иванов Иван'],
                                 ['phone', 'Телефон', '+7 999 123-45-67'],
                                 ['email', 'Почта', 'client@mail.ru'],

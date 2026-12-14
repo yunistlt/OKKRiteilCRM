@@ -10,7 +10,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { orderDocumentData } from '@/lib/own-crm/documents';
-import { orderInn } from '@/lib/own-crm/inn-gate';
+import { hasValidInn, orderInn } from '@/lib/own-crm/inn-gate';
 import { productionComment } from '@/lib/own-crm/tseh-production-notes';
 
 export type OutboxResult =
@@ -32,15 +32,14 @@ function itemsWithoutCode(items: ProductionItem[]): string[] {
 }
 
 /**
- * ИНН заказчика — 10 цифр у организации, 12 у предпринимателя.
+ * ИНН заказчика — 10 цифр у организации, 12 у предпринимателя, 9 — УНП Беларуси.
  *
  * ЦехУспех ищет заказчика только по ИНН: завод работает с юрлицами, и дубли по
  * ИНН там запрещены. Без ИНН заказ туда не заведётся, поэтому говорим об этом
  * менеджеру сразу, а не после отказа (согласовано 04.10.2026).
  */
 function innProblem(raw: unknown): string | null {
-    const digits = String(raw ?? '').replace(/\D/g, '');
-    if (digits.length === 10 || digits.length === 12) return null;
+    if (hasValidInn(raw)) return null;
     return 'У заказчика нет корректного ИНН. ЗМК работает только с юрлицами — '
         + 'заполните ИНН в карточке клиента и передайте заказ заново.';
 }
