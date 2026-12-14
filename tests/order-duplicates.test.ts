@@ -123,3 +123,13 @@ describe('кнопка «Поиск дубля» — по группе стат�
         expect(canSearchDuplicates(null)).toBe(false);
     });
 });
+
+describe('заготовка свободного поиска дубля', () => {
+    it('позиция без скобок и город', async () => {
+        const { suggestDuplicateQuery } = await import('@/lib/orders/duplicates');
+        expect(suggestDuplicateQuery('Камерная электропечь с выкатным подом (1100 °C, садка 1000 кг)', 'Омск'))
+            .toBe('Камерная электропечь с выкатным подом омск');
+        expect(suggestDuplicateQuery('Печь СНОЛЭКС-900/1250', 'г. Тюмень,')).toBe('Печь СНОЛЭКС-900/1250 тюмень');
+        expect(suggestDuplicateQuery(null, null)).toBe('');
+    });
+});

@@ -207,3 +207,89 @@ export async function loadDuplicateCandidates(orderIds: number[]): Promise<Map<n
 
     return result;
 }
+
+/**
+ * Свободный поиск дубля — своими словами.
+ *
+ * Просьба Евгении Матвеевой и Ирины Гордеевой 14.12.2026 (заказ 900938, печь
+ * 900/1100 на Омск): автопоиск ищет только тот же товар, количество и город, а
+ * похожие запросы на печи у девочек лежали под другими названиями и городами —
+ * нашли их через почту. Нужна «ячейка, в которую можно вписать наименование,
+ * город, заказчика — любую информацию», как поиск в списке заказов.
+ *
+ * Ищет тем же поиском, что и список заказов (`orders_search_ranked`): товар,
+ * покупатель, ИНН, почта, телефон, город доставки. Без окна в 30 дней и с
+ * закрытыми заказами — решает человек, статус и дата видны в строке.
+ */
+export type FreeSearchHit = {
+    orderNumber: string;
+    client: string | null;
+    statusName: string;
+    manager: string | null;
+    createdAt: string;
+    deliveryCity: string | null;
+    items: string | null;
+};
+
+/** Сколько строк показываем: человеку нужны верхние, а не весь перебор. */
+export const FREE_SEARCH_LIMIT = 30;
+
+export async function searchDuplicatesByText(query: string, excludeOrderId: number | null): Promise<FreeSearchHit[]> {
+    const q = String(query ?? '').trim().slice(0, 200);
+    if (!q) return [];
+
+    const { data: ranked, error } = await supabase.rpc('orders_search_ranked', { q, max_rows: FREE_SEARCH_LIMIT + 1 });
+    if (error) throw new Error(`Поиск не сработал: ${error.message}`);
+
+    const ids = ((ranked ?? []) as Array<{ order_id: number }>)
+        .map((r) => Number(r.order_id))
+        .filter((id) => id && id !== excludeOrderId)
+        .slice(0, FREE_SEARCH_LIMIT);
+    if (!ids.length) return [];
+
+    const { data: rows, error: rowsError } = await supabase
+        .from('orders')
+        .select(`order_id, number, status, created_at, manager_id, customer_name, contragent_name, items_text, city:raw_payload->customFields->>${CITY_FIELD}`)
+        .in('order_id', ids);
+    if (rowsError) throw new Error(`Поиск не сработал: ${rowsError.message}`);
+
+    const list = (rows ?? []) as any[];
+    const managerIds = Array.from(new Set(list.map((r) => Number(r.manager_id)).filter(Boolean)));
+    const [statusNames, managers] = await Promise.all([
+        loadStatusNames(),
+        managerIds.length
+            ? supabase.from('managers').select('id, first_name, last_name').in('id', managerIds)
+            : Promise.resolve({ data: [] as any[] }),
+    ]);
+    const managerById = new Map<number, string>(
+        ((managers.data ?? []) as any[]).map((m) => [Number(m.id), [m.first_name, m.last_name].filter(Boolean).join(' ')]),
+    );
+    const byId = new Map(list.map((r) => [Number(r.order_id), r]));
+
+    // Порядок — как отдал поиск: сверху самые полные совпадения.
+    return ids.flatMap((id) => {
+        const r = byId.get(id);
+        if (!r) return [];
+        return [{
+            orderNumber: String(r.number ?? r.order_id),
+            client: r.contragent_name || r.customer_name || null,
+            statusName: statusNames.get(String(r.status ?? '')) ?? 'Статус не указан',
+            manager: managerById.get(Number(r.manager_id)) ?? null,
+            createdAt: String(r.created_at ?? '').slice(0, 10),
+            deliveryCity: r.city ? String(r.city).trim() || null : null,
+            items: r.items_text ? String(r.items_text) : null,
+        }];
+    });
+}
+
+/**
+ * С чего начать свободный поиск: первая позиция заказа без уточнений в скобках
+ * и город доставки. «Камерная электропечь с выкатным подом (1100 °C, садка
+ * 1000 кг)» + «Омск» → «Камерная электропечь с выкатным подом Омск».
+ * Человек правит строку сам — это только заготовка.
+ */
+export function suggestDuplicateQuery(firstItemName: string | null | undefined, city: string | null | undefined): string {
+    const item = String(firstItemName ?? '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    const place = Array.from(cityWords(city)).join(' ');
+    return [item, place].filter(Boolean).join(' ').trim();
+}
