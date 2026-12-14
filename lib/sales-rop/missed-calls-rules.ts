@@ -241,6 +241,29 @@ export function nextAttemptAt(params: {
 export type MissedState = 'open' | 'talked' | 'gave_up' | 'skipped';
 
 /**
+ * Заявку, которую завела сама задача, менеджер закрыл (спам, отмена) —
+ * перезванивать больше некому, задача закрывается. Иначе она возвращалась
+ * в «Мой день» по шагам дозвона уже после того, как заказ ушёл в спам
+ * (Матвеева, 14.12.2026, №900915 — три раза за день).
+ *
+ * Только для заявки, заведённой по этому пропущенному: у известного клиента
+ * отменённый старый заказ задачу не закрывает — звонок мог быть о новом
+ * (владелец 14.12.2026). Рекламация и производство — не закрытие, там звонит
+ * Василиса.
+ */
+export function closedByOrderStatus(params: {
+    orderCreated: boolean;
+    status: string | null | undefined;
+    working: Set<string>;
+    service: Set<string>;
+}): boolean {
+    if (!params.orderCreated) return false;
+    const status = String(params.status ?? '');
+    if (!status) return false;
+    return !params.working.has(status) && !params.service.has(status);
+}
+
+/**
  * Состояние задачи по звонкам с этим номером после пропущенного: разговор
  * закрывает её, исходящие без ответа — попытки, кончились попытки — «не
  * дозвонились». Чистая функция: база только подаёт звонки.

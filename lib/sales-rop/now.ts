@@ -779,7 +779,7 @@ export async function loadNow(params: {
             doneBy: null,
         };
         card.done = isDone(card, s);
-        card.doneBy = m.state === 'talked' ? 'разговор с клиентом' : m.state === 'gave_up' ? (m.closeReason ?? 'не дозвонились').toLowerCase() : null;
+        card.doneBy = m.state === 'talked' ? 'разговор с клиентом' : m.state === 'gave_up' ? (m.closeReason ?? 'не дозвонились').toLowerCase() : m.state === 'skipped' ? (m.closeReason ?? 'задача снята').toLowerCase() : null;
         cards.push(card);
     }
 

@@ -39,9 +39,11 @@ import { isClientDevManager } from '@/lib/client-dev-managers';
 import { clientCardIdForOrder } from '@/lib/own-crm/clients';
 import { findOrCreateOwnClient } from '@/lib/own-crm/own-client';
 import { plural } from '@/lib/sales-rop/rules';
+import { byStatusCode } from '@/lib/own-crm/status-code';
 import {
     calledExtensions,
     clientNumberOf,
+    closedByOrderStatus,
     evaluateTask,
     formatPhone,
     isMissedIncoming,
@@ -686,11 +688,33 @@ export async function loadBotCalls(taskIds: number[]): Promise<Map<number, BotCa
     return out;
 }
 
+/**
+ * Заявки, заведённые задачами, которые менеджер уже закрыл (спам, отмена):
+ * id заказа → название статуса. Один запрос по id и только если такие
+ * открытые задачи есть.
+ */
+async function closedCreatedOrders(list: StoredTask[], s: MissedSettings): Promise<Map<number, { statusName: string; at: string }>> {
+    const out = new Map<number, { statusName: string; at: string }>();
+    const ids = Array.from(new Set(list.filter((t) => t.state === 'open' && t.orderCreated && t.orderId).map((t) => Number(t.orderId))));
+    if (!ids.length) return out;
+    const { data, error } = await supabase.from('orders').select('id, status').in('id', ids);
+    if (error) throw new Error(`заказы задач не загрузились: ${error.message}`);
+    const service = new Set([...Array.from(s.bot.complaintStatuses), ...Array.from(s.bot.shippingStatuses)]);
+    const closed = ((data ?? []) as any[]).filter((o) => closedByOrderStatus({ orderCreated: true, status: o.status, working: s.workingStatuses, service }));
+    if (!closed.length) return out;
+    const { data: names } = await supabase.from('crm_statuses').select('code, external_code, name');
+    const nameOf = byStatusCode((names ?? []) as any[], (r) => String(r.name ?? ''));
+    const at = new Date().toISOString();
+    for (const o of closed) out.set(Number(o.id), { statusName: `«${nameOf.get(String(o.status)) || 'закрыт'}»`, at });
+    return out;
+}
+
 /** Состояние задач по звонкам: попытки, срок, закрытие. Закрытые пишутся событием. */
 export async function evaluateStored(list: StoredTask[], s: MissedSettings, now: Date, write: boolean): Promise<{ tasks: MissedTask[]; closed: number }> {
     if (!list.length) return { tasks: [], closed: 0 };
     const calls = await callsByKey(Array.from(new Set(list.map((t) => t.phoneKey))), list.map((t) => t.firstMissedAt).sort()[0]);
     const bots = await loadBotCalls(list.map((t) => t.id));
+    const closedOrders = await closedCreatedOrders(list, s);
     let closed = 0;
     const tasks: MissedTask[] = [];
     for (const t of list) {
@@ -709,7 +733,16 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
             steps: s.steps,
             hours: s.hours,
         });
-        if (state === 'open' && ev.state !== 'open') {
+        const closedOrder = state === 'open' && t.orderId ? closedOrders.get(Number(t.orderId)) : undefined;
+        if (closedOrder) {
+            state = 'skipped';
+            closedAt = closedOrder.at;
+            closeReason = `Заявка закрыта: ${closedOrder.statusName}`;
+            if (write) {
+                await closeTask(t, 'skipped', closeReason, closedAt);
+                closed += 1;
+            }
+        } else if (state === 'open' && ev.state !== 'open') {
             state = ev.state;
             closedAt = iso(ev.talkCall?.started_at ?? now.toISOString());
             closeReason = ev.state === 'talked' ? 'Поговорили' : `Не дозвонились: ${ev.attempts} ${plural(ev.attempts, 'попытка', 'попытки', 'попыток')}`;
