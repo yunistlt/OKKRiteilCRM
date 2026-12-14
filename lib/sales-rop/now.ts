@@ -12,7 +12,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { byStatusCode } from '@/lib/own-crm/status-code';
-import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, missedReason, moscowClock } from '@/lib/sales-rop/missed-calls-rules';
@@ -157,6 +157,7 @@ type OrderRow = {
     totalsumm: number | null;
     phone: string | null;
     region: string | null;
+    legal_address: string | null;
     contact_date: string | null;
     legal_name: string | null;
     nick_name: string | null;
@@ -173,6 +174,8 @@ type OrderRow = {
 const ORDER_COLUMNS = [
     'order_id', 'number', 'status', 'manager_id', 'totalsumm', 'phone', 'created_at',
     'region:raw_payload->delivery->address->>region',
+    // Юридический адрес из реквизитов — пояс клиента с мобильным номером.
+    'legal_address:raw_payload->contragent->>legalAddress',
     'contact_date:raw_payload->customFields->>data_kontakta',
     'legal_name:raw_payload->contragent->>legalName',
     'nick_name:raw_payload->customer->>nickName',
@@ -490,7 +493,7 @@ export async function loadNow(params: {
     const nowMsk = moscowMinutes(now);
 
     const clockFor = (o: OrderRow | undefined): ClientClock => {
-        const shift = o ? (moscowShift(String(o.phone ?? '')) ?? moscowShiftByRegion(o.region)) : null;
+        const shift = o ? (moscowShift(String(o.phone ?? '')) ?? moscowShiftByRegion(o.region) ?? moscowShiftByAddress(o.legal_address)) : null;
         return clientClock(shift, nowMsk, s);
     };
 

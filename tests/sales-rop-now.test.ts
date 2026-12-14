@@ -15,7 +15,7 @@ import {
     pickCurrent,
     type QueueItem,
 } from '@/lib/sales-rop/now-rules';
-import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 
 const at = (hhmm: string) => new Date(`2026-12-10T${hhmm}:00+03:00`);
 const open = clientClock(0, 11 * 60, S);
@@ -336,5 +336,26 @@ describe('«Перезвонить позже» — только в рабоче
     });
     it('у клиента день кончился — подсказка про дату следующего контакта', () => {
         expect(callLaterTimeError(m('15:00'), m('14:30'), callLaterWindow(4, S))).toContain('дату следующего контакта');
+    });
+});
+
+describe('пояс по юридическому адресу', () => {
+    it('по индексу', () => {
+        expect(moscowShiftByAddress('350010, г. Краснодар, ул. Им. Петра Метальникова, дом 1')).toBe(0);
+        expect(moscowShiftByAddress('620014, г. Екатеринбург, ул. Ленина, 1')).toBe(2);
+        expect(moscowShiftByAddress('630099, Новосибирская обл, г Новосибирск')).toBe(4);
+        expect(moscowShiftByAddress('443001, г. Самара')).toBe(1);
+        expect(moscowShiftByAddress('690091, г. Владивосток')).toBe(7);
+        expect(moscowShiftByAddress('236000, г. Калининград')).toBe(-1);
+        expect(moscowShiftByAddress('603016, Нижегородская обл, г Нижний Новгород')).toBe(0);
+    });
+    it('без индекса — по названию', () => {
+        expect(moscowShiftByAddress('г Омск, ул Ленина')).toBe(3);
+        expect(moscowShiftByAddress('Московская область, г Химки')).toBe(0);
+    });
+    it('не узнали — null', () => {
+        expect(moscowShiftByAddress('г. Краснодар, ул. Красная')).toBeNull();
+        expect(moscowShiftByAddress('100000, Казахстан, г. Караганда')).toBeNull();
+        expect(moscowShiftByAddress(null)).toBeNull();
     });
 });
