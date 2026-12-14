@@ -112,6 +112,11 @@ export type NowSettings = {
     developmentEnabled: boolean;
     /** Сколько заказов всего в дне; сверх — отрезаются тендеры. */
     dayMax: number;
+    /**
+     * Временно (владелец 14.12.2026): со скольких пунктов отработки из трёх
+     * открывается «Дальше». 3 — правило выключено, нужны все три.
+     */
+    partialNextMin: number;
 };
 
 export const DEFAULT_NOW_SETTINGS: NowSettings = {
@@ -124,6 +129,7 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
     dayEnd: '18:00',
     developmentEnabled: false,
     dayMax: 50,
+    partialNextMin: 2,
 };
 
 /**
@@ -241,6 +247,12 @@ export type QueueItem = {
     callBackAt?: string | null;
     /** Дата создания заказа (ГГГГ-ММ-ДД): внутри блока свежие первыми. */
     createdDate?: string | null;
+    /**
+     * Сегодня уже нажали «Дальше», не сделав всех трёх пунктов: заказ вернулся
+     * в конец дня на доработку и второй раз «Дальше» не откроет, пока не
+     * сделано всё (владелец 14.12.2026).
+     */
+    rework?: boolean;
     /**
      * Задача «перезвонить» по пропущенному звонку (владелец 13.12.2026). Своя
      * отработка: закрывается сама разговором с номером или исчерпанием попыток
@@ -369,6 +381,38 @@ export function doneChecklist(
     ];
 }
 
+/** Часть отработки звонка, человеческими словами (для экрана и разбора). */
+export const PART_LABELS: Record<keyof DoneParts, string> = {
+    action: 'разговор или письмо клиенту',
+    note: 'комментарий в заказе',
+    step: 'следующий шаг',
+};
+
+/** Каких пунктов отработки не хватает. */
+export function missingParts(parts: DoneParts): Array<keyof DoneParts> {
+    return (['action', 'note', 'step'] as const).filter((k) => !parts[k]);
+}
+
+/**
+ * Временное правило (владелец 14.12.2026): «Дальше» открывается, когда
+ * сделано 2 пункта из 3, — менеджер не застревает на заказе. Заказ при этом
+ * не отработан: он возвращается в конец дня на доработку, и второй раз
+ * неполным «Дальше» уже не пройти. Какого пункта не хватило, пишется в
+ * событие «Дальше» — по нему видно, где сбой.
+ *
+ * Только для обычного звонка по заказу: пропущенные, документы и развитие
+ * закрываются своими правилами.
+ */
+export function partialNext(
+    item: Pick<QueueItem, 'kind' | 'block' | 'parts' | 'noAnswers' | 'missed' | 'rework'>,
+    s: Pick<NowSettings, 'partialNextMin' | 'noAnswerLimit'>,
+): boolean {
+    if (item.missed || item.kind !== 'call' || item.block === 'development' || item.rework) return false;
+    if (s.partialNextMin >= 3) return false;
+    if (isDone({ ...item, missed: undefined }, s as NowSettings)) return false;
+    return 3 - missingParts(item.parts).length >= s.partialNextMin;
+}
+
 /** Ушёл ли заказ «подождать» после недозвона. */
 export function waitingAfterNoAnswer(
     item: Pick<QueueItem, 'noAnswers' | 'lastNoAnswerAt'>,
@@ -414,6 +458,8 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
         if (waitingAfterNoAnswer(x, now, s) || waitingCallBack(x, now)) return 5;
         if (callBackDue(x, now)) return -1;
         if (x.deferred) return 4;
+        // Возврат на доработку — после всей работы дня.
+        if (x.rework) return 4.5;
         if (x.kind === 'doc') {
             if (x.urgentDoc) return 0;
             return afterLunch ? 1 : 2;

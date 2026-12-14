@@ -431,7 +431,10 @@ function ToNext({ card, noAnswer }: { card: NowCard; noAnswer?: ReactNode }) {
     const list = doneChecklist(card);
     return (
         <div className="min-w-0 border-l-4 border-blue-700 bg-blue-50 px-3 py-1.5 text-sm text-gray-900 lg:max-w-[40%]">
-            <p className="font-bold">До кнопки «Дальше»:</p>
+            <p className="font-bold">{card.partial ? 'Можно «Дальше», но заказ вернётся в конец дня:' : 'До кнопки «Дальше»:'}</p>
+            {card.rework && !card.ready && (
+                <p className="text-amber-800">Заказ вернулся на доработку: теперь нужны все три пункта.</p>
+            )}
             <ul>
                 {list.map((x) => (
                     <li key={x.label} className={x.ok ? 'text-green-800' : 'text-red-700'}>
@@ -439,7 +442,7 @@ function ToNext({ card, noAnswer }: { card: NowCard; noAnswer?: ReactNode }) {
                     </li>
                 ))}
             </ul>
-            {card.kind === 'call' && !card.byMail && (
+            {card.kind === 'call' && !card.byMail && !card.ready && (
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                     {noAnswer}
                     <span className="text-xs text-gray-700">
@@ -472,7 +475,7 @@ function useFolded(): [boolean, (v: boolean) => void] {
 }
 
 function FoldedHints({ card, duplicates, onOpen, noAnswer }: { card: NowCard; duplicates: number; onOpen: () => void; noAnswer?: ReactNode }) {
-    const list = card.ready ? [] : doneChecklist(card);
+    const list = card.ready && !card.partial ? [] : doneChecklist(card);
     const left = list.filter((x) => !x.ok).length;
     return (
         <div className="flex flex-wrap items-center gap-x-3 border-l-4 border-blue-700 bg-blue-50 px-3 py-1 text-sm text-gray-900">
@@ -517,10 +520,12 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
     // вкладка открыта и заказ ещё не отработан (ЗАКОН о нагрузке: 3 человека ×
     // 3 запроса в минуту).
     useEffect(() => {
-        if (card.ready) return;
+        // Неполное «Дальше» (2 из 3) — тоже пересчитываем: доделал третий пункт —
+        // подсказка про возврат на доработку пропадает.
+        if (card.ready && !card.partial) return;
         const timer = setInterval(() => { if (!document.hidden) onRefresh(); }, 20_000);
         return () => clearInterval(timer);
-    }, [card.ready, onRefresh]);
+    }, [card.ready, card.partial, onRefresh]);
 
     // Похожие заказы у новой заявки — проверить на дубль до работы (владелец
     // 11.12.2026). Спрашиваем один раз на заказ, таймер выше их не трогает.
@@ -530,7 +535,7 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
     const noAnswer = !card.ready && card.kind === 'call' && !card.byMail
         ? <NoAnswer card={card} busy={busy} act={act} preview={preview} />
         : undefined;
-    const hasHints = !card.ready || duplicates.length > 0;
+    const hasHints = !card.ready || Boolean(card.partial) || duplicates.length > 0;
 
     // Карточка заказа встаёт до низа окна.
     useLayoutEffect(() => {
@@ -552,7 +557,7 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
                     <FoldedHints card={card} duplicates={duplicates.length} onOpen={() => setFolded(false)} noAnswer={noAnswer} />
                 ) : (
                     <>
-                        {!card.ready && <ToNext card={card} noAnswer={noAnswer} />}
+                        {(!card.ready || card.partial) && <ToNext card={card} noAnswer={noAnswer} />}
                         <DuplicatesBar list={duplicates} />
                     </>
                 )}

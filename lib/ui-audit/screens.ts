@@ -67,6 +67,7 @@ export const UI_AUDIT_SCREENS: UiAuditScreen[] = [
     { key: 'public-docs', title: 'Документы компании (для клиента)', section: 'Публичное', path: '/docs/zmk', route: '/docs/[slug]' },
     { key: 'read-gate', title: 'Обязательное прочтение', section: 'Управление', path: '/read-gate', route: '/read-gate' },
     { key: 'read-gate-report', title: 'Чтение разборов', section: 'Управление', path: '/sales-rop/read-gate', route: '/sales-rop/read-gate' },
+    { key: 'partial-next-report', title: 'Неполная отработка', section: 'Управление', path: '/sales-rop/partial-next', route: '/sales-rop/partial-next' },
     { key: 'okk', title: 'Контроль качества', section: 'Управление', path: '/okk', route: '/okk' },
     { key: 'okk-audit', title: 'Контроль качества → аудит', section: 'Управление', path: '/okk/audit', route: '/okk/audit' },
     { key: 'okk-criteria', title: 'Контроль качества → критерии', section: 'Управление', path: '/okk/criteria', route: '/okk/criteria' },

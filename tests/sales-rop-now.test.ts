@@ -15,6 +15,8 @@ import {
     callLaterTimeError,
     pickCurrent,
     noAnswerGate,
+    partialNext,
+    missingParts,
     type QueueItem,
 } from '@/lib/sales-rop/now-rules';
 import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
@@ -407,5 +409,39 @@ describe('кнопка «Не дозвонились» — только посл
     });
     it('любой из номеров клиента', () => {
         expect(noAnswerGate({ phones: ['+7 495 000-00-00', '8 (978) 508-15-47'], calls: [call('10:05')], since }).allowed).toBe(true);
+    });
+});
+
+describe('«Дальше» при 2 из 3 — временно (владелец 14.12.2026)', () => {
+    const two = { action: true, note: false, step: true };
+    it('2 из 3 открывают «Дальше», 1 из 3 — нет', () => {
+        expect(partialNext(item({ key: 'a', parts: two }), S)).toBe(true);
+        expect(partialNext(item({ key: 'a', parts: { action: true, note: false, step: false } }), S)).toBe(false);
+    });
+    it('всё сделано — это не неполное «Дальше»', () => {
+        expect(partialNext(item({ key: 'a', parts: { action: true, note: true, step: true } }), S)).toBe(false);
+    });
+    it('вернувшийся на доработку — второй раз неполным не пройти', () => {
+        expect(partialNext(item({ key: 'a', parts: two, rework: true }), S)).toBe(false);
+    });
+    it('настройка 3 выключает правило', () => {
+        expect(partialNext(item({ key: 'a', parts: two }), { ...S, partialNextMin: 3 })).toBe(false);
+    });
+    it('не для пропущенных, документов и развития', () => {
+        expect(partialNext(item({ key: 'a', parts: two, kind: 'doc' }), S)).toBe(false);
+        expect(partialNext(item({ key: 'a', parts: two, block: 'development' }), S)).toBe(false);
+        expect(partialNext(item({ key: 'a', parts: two, missed: { state: 'open', missedAt: '', phone: '1', attempts: 0, lastAttemptAt: null } }), S)).toBe(false);
+    });
+    it('пишем, какого пункта не хватило', () => {
+        expect(missingParts(two)).toEqual(['note']);
+    });
+    it('доработка встаёт в конец очереди, но раньше ждущих недозвона', () => {
+        const q = orderQueue([
+            item({ key: 'rework', parts: two, rework: true, amount: 999 }),
+            item({ key: 'fresh', amount: 1 }),
+            item({ key: 'cant', deferred: true }),
+            item({ key: 'wait', noAnswers: 1, lastNoAnswerAt: at('10:50').toISOString() }),
+        ], at('11:00'), S);
+        expect(q.map((x) => x.key)).toEqual(['fresh', 'cant', 'rework', 'wait']);
     });
 });

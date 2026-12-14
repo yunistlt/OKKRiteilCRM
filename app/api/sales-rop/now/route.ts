@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { addNowEvent, isEventKind, loadNow, moscowDate, resetPreview } from '@/lib/sales-rop/now';
-import { callLaterTimeError, moscowMinutes, parseClock } from '@/lib/sales-rop/now-rules';
+import { callLaterTimeError, missingParts, moscowMinutes, parseClock } from '@/lib/sales-rop/now-rules';
 
 export const dynamic = 'force-dynamic';
 
@@ -121,6 +121,27 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Имитация есть только в режиме проверки' }, { status: 400 });
         }
         if (b.kind === 'next' && !b.key) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
+        if (b.kind === 'next') {
+            /**
+             * Неполное «Дальше» (2 из 3, владелец 14.12.2026): помечаем событие и
+             * пишем, какого пункта не хватило, — заказ по этой метке вернётся в
+             * конец дня, а разбор «Неполная отработка» покажет, где сбой.
+             */
+            const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, peek: true });
+            const card = day.current && day.current.key === b.key ? day.current : null;
+            await addNowEvent({
+                managerId: who.managerId,
+                preview: who.preview,
+                kind: 'next',
+                orderId: b.orderId ?? null,
+                payload: card?.partial
+                    ? { key: b.key, partial: true, missing: missingParts(card.parts), block: card.block, orderNumber: card.orderNumber }
+                    : { key: b.key },
+                actor: who.actor,
+                now: who.now,
+            });
+            return NextResponse.json({ ok: true });
+        }
         if (b.kind === 'no_answer') {
             // Кнопка «Не дозвонились» (владелец 14.12.2026): только по карточке на
             // экране и только если звонок клиенту без разговора на самом деле был.

@@ -37,6 +37,9 @@ import {
     heldOrderId,
     carriesOver,
     isDone,
+    missingParts,
+    partialNext,
+    PART_LABELS,
     moscowMinutes,
     orderQueue,
     parseClock,
@@ -76,6 +79,8 @@ export type NowCard = QueueItem & {
     doneBy: string | null;
     /** Действия совершены — можно нажать «Дальше». */
     ready?: boolean;
+    /** «Дальше» открыто неполной отработкой (2 из 3) — заказ вернётся в конец дня. */
+    partial?: boolean;
     /** «Перезвонить позже»: можно ли нажать и какие номера уже набраны сегодня. */
     callLater?: {
         allowed: boolean;
@@ -152,6 +157,7 @@ async function loadNowSettings(): Promise<{ s: NowSettings; blocks: Record<strin
                 ? map.get('now_development_enabled') === 'true'
                 : DEFAULT_NOW_SETTINGS.developmentEnabled,
             dayMax: num('now_day_max', DEFAULT_NOW_SETTINGS.dayMax),
+            partialNextMin: num('now_partial_next_min', DEFAULT_NOW_SETTINGS.partialNextMin),
         },
     };
 }
@@ -594,8 +600,10 @@ export async function loadNow(params: {
         // «Перезвонить позже»: действует последнее назначенное время.
         const later = evBy('call_later', p.orderId);
         const callBackAt = later.length ? String(later[later.length - 1].payload?.at ?? '') || null : null;
+        const cardKey = `order:${p.orderId}`;
         const card: NowCard = {
-            key: `order:${p.orderId}`,
+            key: cardKey,
+            rework: ev.some((e) => e.kind === 'next' && e.payload?.partial === true && String(e.payload?.key ?? '') === cardKey),
             kind: 'call',
             block: block as Exclude<NowBlock, 'off'>,
             blockTitle: BLOCK_TITLES[block],
@@ -843,11 +851,15 @@ export async function loadNow(params: {
         // Пропущенный: набрали — не ответили, задача ждёт следующей попытки.
         const missedTried = Boolean(taken?.missed?.lastAttemptAt && waitingCallBack(taken, now)
             && (!takenAt || new Date(String(taken.missed.lastAttemptAt)).getTime() >= new Date(takenAt).getTime()));
-        if (taken && !nextPressed && (taken.done || freshNoAnswer || missedTried)) {
+        const partial = Boolean(taken && !taken.done && !freshNoAnswer && !missedTried && partialNext(taken, s));
+        if (taken && !nextPressed && (taken.done || freshNoAnswer || missedTried || partial)) {
             current = {
                 ...taken,
                 ready: true,
-                readyText: taken.done
+                partial,
+                readyText: partial
+                    ? `Сделано 2 из 3, не хватает: ${missingParts(taken.parts).map((k) => PART_LABELS[k]).join(', ')}. После «Дальше» заказ вернётся в конец дня на доработку.`
+                    : taken.done
                     ? (taken.missed ? `Задача закрыта: ${taken.doneBy}.` : `Заказ отработан: ${taken.doneBy}.`)
                     : missedTried
                         ? `Не дозвонились. Следующая попытка в ${moscowClock(taken.callBackAt)} по Москве — задача вернётся сама.`
