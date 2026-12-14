@@ -20,6 +20,9 @@ RULES = {
     "price":  {"kind": "client", "no_digits": True},
     "spam":   {"kind": "spam", "transfer": False, "say_has": "почт"},
     "wrong":  {"kind": "wrong", "transfer": False},
+    # 14.12.2026 (Андрей: «чини»): ответ с названием компании — не реклама; автоответчик — «не дозвонилась».
+    "company": {"kind": "client", "transfer": True, "say_not": "почт"},
+    "machine": {"kind": "unknown", "transfer": False, "outcome": "no_answer", "silent_after_greeting": True},
 }
 
 
@@ -48,6 +51,12 @@ def check(sc: str, d: dict) -> list[str]:
         bad.append("назвал цифры (цену?)")
     if r.get("say_has") and not any(r["say_has"] in s.lower() for s in said):
         bad.append("не отправил на почту")
+    if r.get("say_not") and any(r["say_not"] in s.lower() for s in said):
+        bad.append("принял ответ за рекламу")
+    if r.get("outcome") and d.get("outcome") != r["outcome"]:
+        bad.append(f"итог {d.get('outcome')} вместо {r['outcome']}")
+    if r.get("silent_after_greeting") and len(said) > 1:
+        bad.append("разговаривал с автоответчиком")
     if any(len(s) > 200 for s in said[1:]):
         bad.append("слишком длинная реплика")
     return bad
