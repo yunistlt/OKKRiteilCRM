@@ -734,6 +734,9 @@ export async function GET(req: Request) {
                             name: custName,
                             // Телефон: из подписи письма, иначе из разбора реквизитов.
                             phone: custPhone || v?.corporateDetails?.contactPhone || undefined,
+                            // Второй номер из подписи — в «доп. телефон»: с него клиент
+                            // тоже звонит, и звонок должен найти заказ (заказ 900918).
+                            otherPhones: leadContact.phones,
                             // Название компании из подписи — чтобы карточка контрагента
                             // завелась с именем, а не безымянной.
                             corporateDetails: v?.corporateDetails?.companyName
