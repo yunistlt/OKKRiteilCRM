@@ -37,6 +37,8 @@ export type RawCallLite = {
     recording_url?: string | null;
     raw_payload?: unknown;
     transcription_status?: string | null;
+    /** Длительность звонка, секунды. */
+    duration_sec?: number | null;
 };
 
 function legsOf(rawPayload: unknown): any[] {
@@ -62,6 +64,22 @@ export function isMissedIncoming(call: RawCallLite): boolean {
 /** С клиентом поговорили: при соединении с живым человеком запись есть всегда. */
 export function isTalk(call: RawCallLite): boolean {
     return call.transcription_status === 'completed' || hasRecording(call.raw_payload, call.recording_url);
+}
+
+/**
+ * Пропущенный пришёл, пока с этим же номером шёл разговор (клиент набрал с
+ * общей линии, пока говорил с менеджером): это не недозвон, перезванивать
+ * некому. Случай 14.12.2026: задача «перезвонить» по звонку 07.12, который
+ * пришёл на второй минуте разговора, неделю спустя держала «Мой день».
+ */
+export function talkingAt(missedAt: string, calls: RawCallLite[]): boolean {
+    const at = new Date(missedAt).getTime();
+    if (!Number.isFinite(at)) return false;
+    return calls.some((c) => {
+        const start = new Date(String(c.started_at)).getTime();
+        const dur = Number(c.duration_sec ?? 0);
+        return isTalk(c) && Number.isFinite(start) && dur > 0 && start <= at && start + dur * 1000 >= at;
+    });
 }
 
 /** Номер клиента в звонке: у входящего — кто звонил, у исходящего — кому. */
