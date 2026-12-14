@@ -224,7 +224,9 @@ export function extractSignaturePhones(body?: string | null): string[] {
     // Пересылку («От: …») не режем: в ней как раз письмо клиента.
     const quoteAt = body.search(/^(?:>|-{2,}\s*(?:Original Message|Исходное сообщение)|.*(?:пишет|wrote)\s*:\s*$)/im);
     const own = quoteAt > 0 ? body.slice(0, quoteAt) : body;
-    const re = /(?<!\d)(\+7|8)([\s(\-]{0,3})(\d{3})([\s)\-]{0,3})(\d{3})([\s\-]?)(\d{2})([\s\-]?)(\d{2})(?!\d)/g;
+    // Код — российский (3xx, 4xx, 8xx, 9xx): «8(017)…» — Беларусь. 8-800 не берём:
+    // с бесплатного номера клиент не звонит, звонок по нему заказ не найдёт.
+    const re = /(?<!\d)(\+7|8)([\s(\-]{0,3})([349]\d\d|8[1-9]\d)([\s)\-]{0,3})(\d{3})([\s\-]?)(\d{2})([\s\-]?)(\d{2})(?!\d)/g;
     const out: string[] = [];
     for (const m of Array.from(own.matchAll(re))) {
         const separators = m[2] + m[4] + m[6] + m[8];
