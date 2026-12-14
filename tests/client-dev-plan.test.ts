@@ -37,6 +37,12 @@ describe('задача развития: что брал, что предлож�
         expect(text).toContain('Группа из 2 юрлиц: ООО «Ромашка», АО «Ромашка-Юг»');
     });
 
+    it('причина Анны идёт первой строкой задачи', () => {
+        const text = clientDevReason(row({ anna_reason: 'Брал трижды, лаборатория — шкафы нужны регулярно.' }) as any);
+        expect(text.startsWith('Анна: Брал трижды')).toBe(true);
+        expect(text).toContain('что ещё вам изготовить');
+    });
+
     it('без истории категорий — отсылает к прошлым заказам, вопрос остаётся', () => {
         const text = clientDevReason(row({ own_categories: [], suggest_categories: [] }) as any);
         expect(text).toContain('посмотрите прошлые заказы');

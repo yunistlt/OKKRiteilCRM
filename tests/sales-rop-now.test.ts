@@ -13,9 +13,10 @@ import {
     callLaterWindow,
     callLaterTimeError,
     pickCurrent,
+    noAnswerGate,
     type QueueItem,
 } from '@/lib/sales-rop/now-rules';
-import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 
 const at = (hhmm: string) => new Date(`2026-12-10T${hhmm}:00+03:00`);
 const open = clientClock(0, 11 * 60, S);
@@ -114,19 +115,19 @@ describe('порядок очереди', () => {
         expect(q.map((x) => x.key)).toEqual(['near', 'far']);
     });
 
-    it('недозвон уводит заказ на два часа, «не могу сейчас» — в конец', () => {
-        const now = at('11:00');
+    it('недозвон уводит заказ на 30 минут, «не могу сейчас» — в конец', () => {
+        const now = at('10:50');
         const q = orderQueue([
             item({ key: 'na', block: 'hot', noAnswers: 1, lastNoAnswerAt: at('10:30').toISOString() }),
             item({ key: 'cant', block: 'hot', deferred: true }),
             item({ key: 'ok', block: 'postponed' }),
         ], now, S);
         expect(q.map((x) => x.key)).toEqual(['ok', 'cant', 'na']);
-        // Через два часа после недозвона заказ вернулся на своё место.
+        // Через 30 минут после недозвона заказ вернулся на своё место (владелец 14.12.2026).
         const later = orderQueue([
             item({ key: 'na', block: 'hot', noAnswers: 1, lastNoAnswerAt: at('10:30').toISOString() }),
             item({ key: 'ok', block: 'postponed' }),
-        ], at('12:31'), S);
+        ], at('11:01'), S);
         expect(later[0].key).toBe('na');
     });
 });
@@ -165,15 +166,15 @@ describe('текущий заказ не прыгает', () => {
     });
     it('остались только отложенные — по кругу, с ближайшего по времени (владелец 11.12.2026)', () => {
         const q = orderQueue([
-            item({ key: 'late', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }), // вернётся 11:50
-            item({ key: 'soon', callBackAt: at('10:30').toISOString() }), // перезвон в 10:30
-            item({ key: 'mid', noAnswers: 1, lastNoAnswerAt: at('09:00').toISOString() }), // вернётся 11:00
+            item({ key: 'late', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }), // вернётся 10:20
+            item({ key: 'soon', callBackAt: at('10:10').toISOString() }), // перезвон в 10:10
+            item({ key: 'mid', noAnswers: 1, lastNoAnswerAt: at('09:45').toISOString() }), // вернётся 10:15
         ], at('10:00'), S);
         expect(pickCurrent(q, null, at('10:00'), S)?.key).toBe('soon');
     });
     it('взятый из круга остаётся на экране, пока не нажали «Дальше»', () => {
         const q = orderQueue([
-            item({ key: 'a', noAnswers: 1, lastNoAnswerAt: at('09:00').toISOString() }),
+            item({ key: 'a', noAnswers: 1, lastNoAnswerAt: at('09:40').toISOString() }),
             item({ key: 'b', noAnswers: 1, lastNoAnswerAt: at('09:50').toISOString() }),
         ], at('10:00'), S);
         expect(pickCurrent(q, 'b', at('10:00'), S)?.key).toBe('b');
@@ -205,10 +206,11 @@ describe('недозвон по звонкам без ответа', () => {
         expect(r.count).toBe(1);
     });
     it('второй — только после возврата заказа', () => {
-        expect(countNoAnswers([at('10:00').toISOString(), at('12:05').toISOString()], S).count).toBe(2);
+        expect(countNoAnswers([at('10:00').toISOString(), at('10:20').toISOString()], S).count).toBe(1);
+        expect(countNoAnswers([at('10:00').toISOString(), at('10:35').toISOString()], S).count).toBe(2);
     });
     it('заказ выдан раньше времени (по кругу) — звонок после этого новая попытка', () => {
-        const r = countNoAnswers([at('10:00').toISOString(), at('10:31').toISOString()], S, [at('10:30').toISOString()]);
+        const r = countNoAnswers([at('10:00').toISOString(), at('10:15').toISOString()], S, [at('10:10').toISOString()]);
         expect(r.count).toBe(2);
         expect(countNoAnswers([at('10:00').toISOString(), at('10:01').toISOString()], S, [at('09:59').toISOString()]).count).toBe(1);
     });
@@ -350,5 +352,51 @@ describe('carriesOver — перенос несделанной задачи', (
         expect(carriesOver(null, '2026-12-14')).toBe(true);
         expect(carriesOver('', '2026-12-14')).toBe(true);
         expect(carriesOver('2026-12-11', '2026-12-14')).toBe(true);
+    });
+});
+
+describe('пояс по юридическому адресу', () => {
+    it('по индексу', () => {
+        expect(moscowShiftByAddress('350010, г. Краснодар, ул. Им. Петра Метальникова, дом 1')).toBe(0);
+        expect(moscowShiftByAddress('620014, г. Екатеринбург, ул. Ленина, 1')).toBe(2);
+        expect(moscowShiftByAddress('630099, Новосибирская обл, г Новосибирск')).toBe(4);
+        expect(moscowShiftByAddress('443001, г. Самара')).toBe(1);
+        expect(moscowShiftByAddress('690091, г. Владивосток')).toBe(7);
+        expect(moscowShiftByAddress('236000, г. Калининград')).toBe(-1);
+        expect(moscowShiftByAddress('603016, Нижегородская обл, г Нижний Новгород')).toBe(0);
+    });
+    it('без индекса — по названию', () => {
+        expect(moscowShiftByAddress('г Омск, ул Ленина')).toBe(3);
+        expect(moscowShiftByAddress('Московская область, г Химки')).toBe(0);
+    });
+    it('не узнали — null', () => {
+        expect(moscowShiftByAddress('г. Краснодар, ул. Красная')).toBeNull();
+        expect(moscowShiftByAddress('100000, Казахстан, г. Караганда')).toBeNull();
+        expect(moscowShiftByAddress(null)).toBeNull();
+    });
+});
+
+describe('кнопка «Не дозвонились» — только после настоящего звонка (владелец 14.12.2026)', () => {
+    const since = at('10:00').toISOString();
+    const call = (hhmm: string, talk = false, key = '9785081547') => ({ key, startedAt: at(hhmm).toISOString(), talk });
+    it('звонка не было — кнопка неактивна', () => {
+        expect(noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [], since }).allowed).toBe(false);
+    });
+    it('звонок до открытия карточки не считается', () => {
+        expect(noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [call('09:55')], since }).allowed).toBe(false);
+    });
+    it('звонок на другой номер не считается', () => {
+        expect(noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [call('10:05', false, '9001112233')], since }).allowed).toBe(false);
+    });
+    it('звонок клиенту без разговора — активна', () => {
+        expect(noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [call('10:05')], since })).toEqual({ allowed: true, hint: null });
+    });
+    it('был разговор — неактивна, надо записать итог', () => {
+        const g = noAnswerGate({ phones: ['+7 978 508-15-47'], calls: [call('10:05'), call('10:07', true)], since });
+        expect(g.allowed).toBe(false);
+        expect(g.hint).toMatch(/разговор/);
+    });
+    it('любой из номеров клиента', () => {
+        expect(noAnswerGate({ phones: ['+7 495 000-00-00', '8 (978) 508-15-47'], calls: [call('10:05')], since }).allowed).toBe(true);
     });
 });

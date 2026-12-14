@@ -12,8 +12,8 @@
  *      сразу.
  *   5. Менеджер только продаёт: рекламации, производство, доставку не видит.
  *
- * Отработка = действие + итог записан + следующий шаг. Недозвон — заказ уходит
- * на 2 часа, второй недозвон закрывает его.
+ * Отработка = действие + итог записан + следующий шаг. Недозвон — «Дальше»,
+ * заказ уходит на 30 минут и возвращается по кругу; третий недозвон закрывает его.
  *
  * Здесь только чистые функции: их проверяют тесты, а база и экран берут
  * решения отсюда.
@@ -118,7 +118,8 @@ export const DEFAULT_NOW_SETTINGS: NowSettings = {
     callsUntil: '13:00',
     clientFrom: 9,
     clientTo: 18,
-    noAnswerReturnMinutes: 120,
+    /** Владелец 14.12.2026: недозвон — «Дальше», заказ возвращается через 30 минут. */
+    noAnswerReturnMinutes: 30,
     noAnswerLimit: 3,
     dayEnd: '18:00',
     developmentEnabled: false,
@@ -341,7 +342,10 @@ export function doneChecklist(
         return [{ label: `Перезвонить на ${item.missed.phone} — задача закроется сама после разговора`, ok: item.parts.action }];
     }
     if (item.kind === 'doc') return [{ label: 'Документ отправлен клиенту', ok: item.parts.action }];
-    const action = { label: item.byMail ? 'Письмо клиенту' : 'Разговор с клиентом', ok: item.parts.action };
+    const action = {
+        label: item.byMail ? 'Письмо клиенту' : item.block === 'tender' ? 'Разговор или письмо клиенту' : 'Разговор с клиентом',
+        ok: item.parts.action,
+    };
     if (item.block === 'development') {
         return [action, { label: 'Итог: задача с датой, новый заказ или дата следующего контакта', ok: item.parts.step }];
     }
@@ -570,4 +574,24 @@ export function callLaterTimeError(atMsk: number, nowMsk: number, w: { from: num
         return `Это нерабочее время. Звонить можно с ${formatClock(Math.max(w.from, nowMsk))} до ${formatClock(w.to)} по Москве`;
     }
     return null;
+}
+
+/** Исходящий звонок дня для кнопки «Не дозвонились»: кому, когда, был ли разговор. */
+export type DialedCall = { key: string; startedAt: string; talk: boolean };
+
+/**
+ * Кнопка «Не дозвонились» (владелец 14.12.2026): активна, только если звонок
+ * на самом деле был — исходящий в Телфине на номер клиента после того, как
+ * карточка открылась, и без разговора. Сам звонок к заказу может и не
+ * привязаться — кнопка смотрит на номер, а не на привязку.
+ */
+export function noAnswerGate(p: { phones: string[]; calls: DialedCall[]; since: string | null }): { allowed: boolean; hint: string | null } {
+    const key = (v: string) => v.replace(/\D/g, '').slice(-10);
+    const keys = new Set(p.phones.map(key).filter((k) => k.length === 10));
+    if (!keys.size) return { allowed: false, hint: 'У клиента нет номера телефона' };
+    const since = p.since ? new Date(p.since).getTime() : 0;
+    const mine = p.calls.filter((c) => keys.has(c.key) && new Date(c.startedAt).getTime() >= since);
+    if (mine.some((c) => c.talk)) return { allowed: false, hint: 'С клиентом был разговор — запишите итог и следующий шаг' };
+    if (!mine.length) return { allowed: false, hint: 'Станет активной после звонка клиенту. Звонок доходит из Телфина за 1–3 минуты' };
+    return { allowed: true, hint: null };
 }

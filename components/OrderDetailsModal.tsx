@@ -43,11 +43,19 @@ import ProductionFilesReminder from '@/components/orders/ProductionFilesReminder
 import OwnOrderPayments from '@/components/own-crm/OwnOrderPayments';
 import { decodeEntities } from '@/lib/sales-rop/letter-render';
 import { FormError } from '@/components/ui/FormError';
+import { DuplicateSearchResult, useDuplicateSearch } from '@/components/orders/DuplicatesBar';
+import { DUPLICATE_SEARCH_STATUSES } from '@/lib/orders/duplicates';
 
 interface OrderDetailsModalProps {
     orderId: number;
     isOpen: boolean;
     onClose: () => void;
+    /**
+     * Куда ведёт название раздела в шапке («Мой день / Заказ #…»). Не задано —
+     * туда же, куда «Закрыть». «Мой день» открывает по нему свой экран со
+     * статистикой, а «Закрыть» там лишь перечитывает карточку (владелец 14.12.2026).
+     */
+    onBackToSection?: () => void;
     /** Переход из списка писем: ответить этому адресату на это письмо. */
     replyTo?: string | null;
     replySubject?: string | null;
@@ -339,7 +347,9 @@ const toArray = (value: any) => {
     return [];
 };
 
-export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, replySubject, initialPanel, frameSelector }: OrderDetailsModalProps) {
+export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSection, replyTo, replySubject, initialPanel, frameSelector }: OrderDetailsModalProps) {
+    // «Поиск дубля» — по кнопке, только у новой заявки (владелец 14.12.2026).
+    const duplicateSearch = useDuplicateSearch(isOpen ? orderId : null);
 
     const statusName = useStatusNames();
     const names = useDictionaryNames();
@@ -796,9 +806,9 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
 
     useEffect(() => {
         if (!isOpen) return;
-        setCrumbs([{ label: `Заказ #${humanOrderNumber ?? orderId}`, back: onClose }]);
+        setCrumbs([{ label: `Заказ #${humanOrderNumber ?? orderId}`, back: onBackToSection ?? onClose }]);
         return () => setCrumbs([]);
-    }, [isOpen, humanOrderNumber, orderId, onClose, setCrumbs]);
+    }, [isOpen, humanOrderNumber, orderId, onClose, onBackToSection, setCrumbs]);
 
     // Ссылки на карточки товаров сайта — по id товара на сайте, запасным
     // ключом по артикулу.
@@ -3564,6 +3574,19 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                             >
                                 Счёт на оплату
                             </a>
+                            {/* Поиск дубля: та же заявка клиента или тот же тендер — тот же
+                                товар, количество и город доставки. Только у новой заявки. */}
+                            <button
+                                type="button"
+                                disabled={!DUPLICATE_SEARCH_STATUSES.includes(String(statusCode ?? '')) || duplicateSearch.state === 'loading'}
+                                onClick={duplicateSearch.run}
+                                title={DUPLICATE_SEARCH_STATUSES.includes(String(statusCode ?? ''))
+                                    ? 'Найти заказы-дубли: тот же клиент или тот же товар, количество и город доставки'
+                                    : `Поиск дубля — только в статусах ${DUPLICATE_SEARCH_STATUSES.map((c) => `«${statusName(c)}»`).join(' и ')}`}
+                                className="shrink-0 whitespace-nowrap border border-amber-400 text-amber-900 hover:bg-amber-50 disabled:cursor-not-allowed disabled:border-gray-200 disabled:text-gray-400 disabled:hover:bg-transparent"
+                            >
+                                Поиск дубля
+                            </button>
                             {/* Договор собирается по нашему шаблону и уходит юристу на
                                 согласование — менеджер пишет только условия словами. */}
                             <button
@@ -3659,6 +3682,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                         </div>
                     )}
                 </header>
+                <DuplicateSearchResult search={duplicateSearch} />
 
                 {panel && (
                     <div className="border-b bg-gray-50 px-6 py-3">

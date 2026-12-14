@@ -138,6 +138,8 @@ export type Settings = Thresholds & {
     devPerDay: number;
     /** Норма дня менеджера по развитию клиентов (роль client_dev). */
     clientDevTasksPerDay: number;
+    /** Сколько дней после звонка или письма клиента не отдавать менеджеру развития. */
+    clientDevTouchDays: number;
     devMinOrders: number;
     devMinDays: number;
     devMaxDays: number;
@@ -229,6 +231,7 @@ export async function loadSettings(): Promise<Settings> {
             .filter((x) => Number.isFinite(x) && x > 0),
         devPerDay: num('dev_per_day', 2),
         clientDevTasksPerDay: num('client_dev_tasks_per_day', 15),
+        clientDevTouchDays: num('client_dev_touch_days', 60),
         devMinOrders: num('dev_min_orders', 2),
         devMinDays: num('dev_min_days', 30),
         devMaxDays: num('dev_max_days', 540),
@@ -1268,10 +1271,23 @@ export async function collectTasks(params: {
     // Менеджер по развитию клиентов (решение владельца 13.12.2026): у него
     // клиенты развития всей компании по своей норме, а у остальных из плана
     // уходит работа вдолгую по клиентам, которых ведёт он.
-    await arrangeClientDevPlan(plan, {
-        perDay: t.clientDevTasksPerDay,
-        skip: (id) => Boolean(absenceOn(absences, id, today)),
-    });
+    // Клиентов отбирает Анна в фоне, Роман только раздаёт отмеченных
+    // (решение владельца 14.12.2026). Сбой здесь не роняет план остальных:
+    // 14.12.2026 таймаут на этом шаге оставил без плана весь отдел.
+    try {
+        await arrangeClientDevPlan(plan, {
+            perDay: t.clientDevTasksPerDay,
+            touchDays: t.clientDevTouchDays,
+            skip: (id) => Boolean(absenceOn(absences, id, today)),
+        });
+    } catch (e: any) {
+        logError('sales-rop/morning', e, { step: 'клиенты развития' });
+        await notifyOwnerFailure(
+            'План менеджера по развитию клиентов',
+            String(e?.message ?? e),
+            'У менеджера по развитию сегодня нет клиентов в «Моём дне». План остальных собран.',
+        );
+    }
     const devTasks = Array.from(plan.values()).flat().filter((x) => x.reasonCode === 'development' && !x.clientCardId);
     await attachClientCards(devTasks.map((x) => [x, x.orderId]));
 

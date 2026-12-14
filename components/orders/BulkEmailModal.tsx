@@ -16,6 +16,29 @@ import { FormError } from '@/components/ui/FormError';
 
 type Template = { code: string; name: string; mode?: string };
 
+/**
+ * Сколько заказов уходит одним запросом.
+ *
+ * Письмо от ИИ пишется несколько секунд, а запрос живёт не дольше пяти минут.
+ * Двести заказов в тендерных статусах одним запросом не уходят — шлём
+ * порциями по очереди и показываем, сколько уже ушло (владелец 14.12.2026).
+ */
+const CHUNK = 20;
+
+/**
+ * Сколько писем показываем перед отправкой.
+ *
+ * Двести писем никто не читает, а собирать каждое письмом от ИИ — платно и
+ * долго. Показываем первые, остальные собираются тем же шаблоном.
+ */
+const PREVIEW_LIMIT = 10;
+
+function chunks<T>(items: T[], size: number): T[][] {
+    const out: T[][] = [];
+    for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+    return out;
+}
+
 export default function BulkEmailModal({
     numbers,
     onClose,
@@ -34,8 +57,10 @@ export default function BulkEmailModal({
     /** Показывать письма перед отправкой или слать сразу — выбор человека. */
     const [withPreview, setWithPreview] = useState(true);
     const [letters, setLetters] = useState<Array<{ number: string; to: string | null; client: string | null; subject: string; text: string; reason?: string }> | null>(null);
-    const [result, setResult] = useState<{ sent: number; moved: number; failed: Array<{ number: string; reason?: string }> } | null>(null);
+    const [result, setResult] = useState<{ sent: number; moved: number; failed: Array<{ number: string; reason?: string }>; notMoved: Array<{ number: string; reason: string }> } | null>(null);
     const [error, setError] = useState<string | null>(null);
+    /** Сколько заказов уже обработано при отправке порциями. */
+    const [progress, setProgress] = useState<number | null>(null);
 
     useEffect(() => {
         fetch('/api/settings/templates?kind=email&active=true')
@@ -53,7 +78,7 @@ export default function BulkEmailModal({
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    numbers,
+                    numbers: numbers.slice(0, PREVIEW_LIMIT),
                     templateCode: templateCode || null,
                     subject: templateCode ? null : subject,
                     body: templateCode ? null : body,
@@ -73,41 +98,70 @@ export default function BulkEmailModal({
     const send = async () => {
         setSending(true);
         setError(null);
+        setProgress(0);
+        const total = {
+            sent: 0,
+            moved: 0,
+            failed: [] as Array<{ number: string; reason?: string }>,
+            notMoved: [] as Array<{ number: string; reason: string }>,
+        };
+        let done = 0;
         try {
-            const res = await fetch('/api/orders/bulk-email', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    numbers,
-                    templateCode: templateCode || null,
-                    subject: templateCode ? null : subject,
-                    body: templateCode ? null : body,
-                    nextContact: nextContact || null,
-                }),
-            });
-            const payload = await res.json();
-            if (!res.ok) throw new Error(payload.error || 'Не удалось отправить');
-            setResult({ sent: payload.sent ?? 0, moved: payload.moved ?? 0, failed: payload.failed ?? [] });
+            for (const part of chunks(numbers, CHUNK)) {
+                try {
+                    const res = await fetch('/api/orders/bulk-email', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            numbers: part,
+                            templateCode: templateCode || null,
+                            subject: templateCode ? null : subject,
+                            body: templateCode ? null : body,
+                            nextContact: nextContact || null,
+                        }),
+                    });
+                    const payload = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(payload.error || 'почта не ответила');
+                    total.sent += payload.sent ?? 0;
+                    total.moved += payload.moved ?? 0;
+                    total.failed.push(...(payload.failed ?? []));
+                    total.notMoved.push(...(payload.notMoved ?? []));
+                } catch (e: any) {
+                    // Порция не ушла — остальные всё равно шлём, а эти
+                    // заказы называем в итоге поимённо.
+                    total.failed.push(...part.map((number) => ({ number, reason: e?.message || 'порция не ушла' })));
+                }
+                done += part.length;
+                setProgress(done);
+            }
+            setResult(total);
             onDone();
-        } catch (e: any) {
-            setError(e.message);
         } finally {
             setSending(false);
+            setProgress(null);
         }
     };
 
+    const sendingLabel = progress !== null
+        ? `Отправлено ${progress.toLocaleString('ru-RU')} из ${numbers.length.toLocaleString('ru-RU')}…`
+        : 'Отправляем…';
+
     return (
-        <div className="fixed inset-0 z-[150] flex items-start justify-center overflow-auto bg-black/40 p-6" onClick={onClose}>
+        <div className="fixed inset-0 z-[150] flex items-start justify-center overflow-auto bg-black/40 p-6" onClick={sending ? undefined : onClose}>
             <div className="w-full max-w-2xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
                 <div className="mb-3 flex items-center justify-between border-b border-gray-200 pb-2">
-                    <h3 className="text-lg font-semibold text-gray-900">Письмо по {numbers.length} заказам</h3>
-                    <button onClick={onClose} className="px-2 text-xl leading-none text-gray-400 hover:text-gray-900">×</button>
+                    <h3 className="text-lg font-semibold text-gray-900">Письмо по {numbers.length.toLocaleString('ru-RU')} заказам</h3>
+                    {/* Пока порции уходят, окно не закрываем: закрытие оборвёт отправку на середине. */}
+                    <button onClick={sending ? undefined : onClose} disabled={sending} className="px-2 text-xl leading-none text-gray-400 hover:text-gray-900">×</button>
                 </div>
 
                 {letters ? (
                     <div className="space-y-3">
                         <p className="text-sm text-gray-600">
                             Так уйдут письма. Прочитайте и отправьте — или вернитесь и поменяйте шаблон.
+                            {numbers.length > letters.length && (
+                                <> Показаны первые {letters.length} из {numbers.length.toLocaleString('ru-RU')} — остальные соберутся тем же шаблоном.</>
+                            )}
                         </p>
                         <div className="max-h-[50vh] space-y-3 overflow-auto">
                             {letters.map((letter) => (
@@ -133,13 +187,18 @@ export default function BulkEmailModal({
                         <div className="flex items-center gap-2 border-t border-gray-200 pt-3">
                             <button
                                 onClick={send}
-                                disabled={sending || letters.every((l) => l.reason)}
+                                disabled={sending || (numbers.length <= letters.length && letters.every((l) => l.reason))}
                                 className="bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-gray-300"
                             >
-                                {sending ? 'Отправляем…' : `Отправить ${letters.filter((l) => !l.reason).length} писем`}
+                                {sending
+                                    ? sendingLabel
+                                    : numbers.length > letters.length
+                                        ? `Отправить по ${numbers.length.toLocaleString('ru-RU')} заказам`
+                                        : `Отправить ${letters.filter((l) => !l.reason).length} писем`}
                             </button>
                             <button
                                 onClick={() => setLetters(null)}
+                                disabled={sending}
                                 className="border border-gray-300 px-4 py-2 text-sm text-gray-700"
                             >
                                 Назад
@@ -148,12 +207,22 @@ export default function BulkEmailModal({
                     </div>
                 ) : result ? (
                     <div className="space-y-2 text-sm">
-                        <p className="text-gray-900">Отправлено писем: <b>{result.sent}</b> из {numbers.length}.</p>
+                        <p className="text-gray-900">Отправлено писем: <b>{result.sent.toLocaleString('ru-RU')}</b> из {numbers.length.toLocaleString('ru-RU')}.</p>
                         {result.moved > 0 && <p className="text-gray-700">Дата следующего контакта перенесена у {result.moved} заказов.</p>}
+                        {result.notMoved.length > 0 && (
+                            <div>
+                                <p className="text-gray-700">Письмо ушло, но дата контакта не перенесена:</p>
+                                <ul className="mt-1 max-h-40 space-y-0.5 overflow-auto text-xs text-gray-600">
+                                    {result.notMoved.map((f) => (
+                                        <li key={f.number}>№{f.number} — {f.reason}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
                         {result.failed.length > 0 && (
                             <div>
                                 <p className="text-gray-700">Не ушли:</p>
-                                <ul className="mt-1 space-y-0.5 text-xs text-gray-600">
+                                <ul className="mt-1 max-h-60 space-y-0.5 overflow-auto text-xs text-gray-600">
                                     {result.failed.map((f) => (
                                         <li key={f.number}>№{f.number} — {f.reason || 'причина неизвестна'}</li>
                                     ))}
@@ -243,12 +312,12 @@ export default function BulkEmailModal({
                                 className="bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-gray-300"
                             >
                                 {sending
-                                    ? (withPreview ? 'Собираем письма…' : 'Отправляем…')
+                                    ? (withPreview ? 'Собираем письма…' : sendingLabel)
                                     : withPreview
-                                        ? `Собрать ${numbers.length} писем`
+                                        ? `Собрать ${Math.min(numbers.length, PREVIEW_LIMIT)} писем для проверки`
                                         : `Отправить по ${numbers.length} заказам`}
                             </button>
-                            <button onClick={onClose} className="border border-gray-300 px-4 py-2 text-sm text-gray-700">Отмена</button>
+                            <button onClick={onClose} disabled={sending} className="border border-gray-300 px-4 py-2 text-sm text-gray-700">Отмена</button>
                         </div>
                     </div>
                 )}

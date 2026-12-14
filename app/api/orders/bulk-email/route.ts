@@ -17,7 +17,10 @@ import { clientDevNoMail } from '@/lib/own-crm/client-dev-guard';
 import { supabase } from '@/utils/supabase';
 import { buildOrderContext, renderTemplate } from '@/lib/templates/render';
 import { writeLetter } from '@/lib/templates/ai-letter';
-import { sendOrderEmail, stripOrderThreadTag } from '@/lib/email';
+import { stripOrderThreadTag } from '@/lib/email';
+import { deliverOrderLetter, nextThreadSeq } from '@/lib/orders/deliver-letter';
+import { editOrder } from '@/lib/own-crm/edit-order';
+import { historyActor } from '@/lib/own-crm/history-actor';
 import { senderSignature, withSignature } from '@/lib/templates/signature';
 
 export const dynamic = 'force-dynamic';
@@ -72,6 +75,14 @@ export async function POST(request: Request) {
 
     const results: Result[] = [];
     const previews: Preview[] = [];
+    const actorLabel = session.user.email || session.user.username || session.user.role;
+    /** Одна пачка писем — один ключ: тема + текст/шаблон + день. */
+    const batchKey = [
+        templateCode ?? '',
+        (subject ?? '').slice(0, 60),
+        String(body ?? '').length,
+        new Date().toISOString().slice(0, 10),
+    ].join('|');
 
     for (const number of numbers) {
         try {
@@ -156,18 +167,30 @@ export async function POST(request: Request) {
                 continue;
             }
 
-            // Номер заказа в тему ставит отправка — здесь только человеческая часть.
-            const sent = await sendOrderEmail({
-                to,
+            /**
+             * Через ту же дверь, что и письмо из карточки заказа.
+             *
+             * Раньше рассылка слала голым `sendOrderEmail` и не писала журнал
+             * отправок: письма не было в переписке заказа, а «Мой день» не видел,
+             * что тендер отработан письмом (владелец 14.12.2026). Ключ письма —
+             * чтобы повтор той же пачки не ушёл клиенту дважды.
+             */
+            const orderId = Number(order.id) || null;
+            const delivery = await deliverOrderLetter({
                 orderNumber: number,
+                orderId,
+                to,
+                // Номер заказа в тему ставит отправка — здесь только человеческая часть.
                 subjectText: stripOrderThreadTag(letterSubject),
                 html: letterHtml,
                 fromName: 'ЗМК',
-            });
+                seq: await nextThreadSeq(number),
+                clientKey: `bulk:${number}:${batchKey}`,
+            }, actorLabel);
 
-            results.push(sent.sent
+            results.push(delivery.ok
                 ? { number, ok: true, to }
-                : { number, ok: false, reason: sent.error || 'почта не приняла письмо' });
+                : { number, ok: false, reason: delivery.result.error || 'почта не приняла письмо' });
         } catch (e: any) {
             const reason = e?.message?.slice(0, 120) || 'ошибка';
             if (preview) previews.push({ number, to: null, client: null, subject: '', text: '', reason });
@@ -185,24 +208,26 @@ export async function POST(request: Request) {
      * плана дня, а клиент письма так и не получил.
      */
     let moved = 0;
+    const notMoved: Array<{ number: string; reason: string }> = [];
     const sentNumbers = results.filter((r) => r.ok).map((r) => r.number);
     if (nextContact && sentNumbers.length) {
         for (const number of sentNumbers) {
             const { data: order } = await supabase
                 .from('orders')
-                .select('id, raw_payload')
+                .select('id')
                 .eq('number', number)
                 .maybeSingle();
             if (!order) continue;
 
-            const payload = { ...((order as any).raw_payload ?? {}) };
-            payload.customFields = { ...(payload.customFields ?? {}), data_kontakta: nextContact };
-
-            const { error } = await supabase
-                .from('orders')
-                .update({ raw_payload: payload })
-                .eq('id', (order as any).id);
-            if (!error) moved += 1;
+            // Через единственную дверь правки заказа: она пишет историю
+            // («Дата контакта: … → …») от имени человека, и «Мой день» видит
+            // следующий шаг. Прямой update истории не оставлял.
+            const edited = await editOrder(Number((order as any).id), {
+                customFields: { data_kontakta: nextContact },
+                ...historyActor(session.user),
+            });
+            if (edited.ok) moved += 1;
+            else notMoved.push({ number, reason: edited.reason });
         }
     }
 
@@ -211,5 +236,6 @@ export async function POST(request: Request) {
         sent: results.filter((r) => r.ok).length,
         failed: results.filter((r) => !r.ok),
         moved,
+        notMoved,
     });
 }

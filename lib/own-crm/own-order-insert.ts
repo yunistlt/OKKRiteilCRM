@@ -236,8 +236,10 @@ export async function insertOwnOrder(orderData: any): Promise<CrmLikeOrderResult
      * заказов нет» (Ирина Гордеева и Евгения Матвеева, 06.10.2026).
      */
     const orderPhone = payload.phone || (payload.phones || [])[0]?.number || null;
+    const additionalPhone = (payload as any).additionalPhone || null;
     const allPhones = Array.from(new Set([
         orderPhone,
+        additionalPhone,
         ...(payload.phones || []).map((item: any) => item?.number),
     ].filter(Boolean).map(String)));
 
@@ -251,6 +253,7 @@ export async function insertOwnOrder(orderData: any): Promise<CrmLikeOrderResult
         is_own: true,
         created_at: new Date().toISOString(),
         phone: orderPhone,
+        additionalPhone,
         customer_phones: allPhones.length ? allPhones : null,
         /**
          * Клиента пишем и в колонку, не только внутрь `raw_payload`.

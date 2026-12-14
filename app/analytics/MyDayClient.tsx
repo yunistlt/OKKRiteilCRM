@@ -25,6 +25,14 @@ import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import { taskHref } from '@/components/sales-rop/TaskTargetLink';
 import { Phone, Mail, ArrowRight, Flame, Clock, Lightbulb } from 'lucide-react';
 import { formatRub } from '@/lib/format';
+import BulkEmailModal from '@/components/orders/BulkEmailModal';
+
+/**
+ * Тендер дня из «Работы по Моему дню». Экран дня сам тендеров не собирает:
+ * их отбирает «Мой день» (рабочие тендерные статусы, дата сегодня или
+ * просрочена) и передаёт сюда готовым списком.
+ */
+export type DayTender = { orderNumber: string; client: string; amount: number; statusName: string };
 
 type Action = {
     orderId: number;
@@ -151,9 +159,14 @@ const TABS = [
     { key: 'stale', label: 'Без движения' },
 ] as const;
 
-type TabKey = typeof TABS[number]['key'];
+/**
+ * «Тендеры» — вкладка в «Моих задачах», а не отдельный блок над экраном:
+ * там собраны все задачи и заказы дня (владелец 14.12.2026). Появляется,
+ * когда тендеры передал «Мой день».
+ */
+type TabKey = typeof TABS[number]['key'] | 'tender';
 
-export default function MyDayClient() {
+export default function MyDayClient({ tenders, tendersReadOnly = false, onTenderSent }: { tenders?: DayTender[]; tendersReadOnly?: boolean; onTenderSent?: () => void } = {}) {
     const [day, setDay] = useState<MyDay | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -227,6 +240,9 @@ export default function MyDayClient() {
                     showDone={showDone}
                     onToggleDone={() => setShowDone((v) => !v)}
                     onToggle={() => setShowAll((v) => !v)}
+                    tenders={tenders ?? []}
+                    tendersReadOnly={tendersReadOnly}
+                    onTenderSent={onTenderSent}
                 />
             </div>
 
@@ -404,6 +420,9 @@ function TaskTable({
     showDone,
     onToggleDone,
     onToggle,
+    tenders,
+    tendersReadOnly,
+    onTenderSent,
 }: {
     rows: Action[];
     counts: MyDay['counts'];
@@ -414,9 +433,14 @@ function TaskTable({
     showDone: boolean;
     onToggleDone: () => void;
     onToggle: () => void;
+    tenders: DayTender[];
+    tendersReadOnly: boolean;
+    onTenderSent?: () => void;
 }) {
     // В счётчике вкладки — то, что осталось сделать, а не весь день.
-    const countOf = (key: TabKey) => day.all.filter((a) => !a.done && (key === 'all' || a.kind === key)).length;
+    const countOf = (key: TabKey) => key === 'tender'
+        ? tenders.length
+        : day.all.filter((a) => !a.done && (key === 'all' || a.kind === key)).length;
 
     // Оба блока в списке — значит их надо разделить шапками.
     const splitBlocks = new Set(rows.map((action) => action.block)).size > 1;
@@ -424,7 +448,7 @@ function TaskTable({
     return (
         <section className="border border-gray-200 bg-white">
             <div className="flex flex-wrap items-center gap-1 border-b border-gray-200 px-3 pt-2">
-                {TABS.map((item) => (
+                {[...TABS, ...(tenders.length ? [{ key: 'tender' as const, label: 'Тендеры' }] : [])].map((item) => (
                     <button
                         key={item.key}
                         type="button"
@@ -441,6 +465,9 @@ function TaskTable({
                 ))}
             </div>
 
+            {tab === 'tender' ? (
+                <TenderTab tenders={tenders} readOnly={tendersReadOnly} onSent={onTenderSent} />
+            ) : (<>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-3 py-2 text-xs">
                 <div className="flex flex-wrap items-center gap-3">
                     <span className="font-bold text-gray-900">Сегодня</span>
@@ -551,7 +578,85 @@ function TaskTable({
                     })}
                 </table>
             )}
+            </>)}
         </section>
+    );
+}
+
+/**
+ * Вкладка «Тендеры»: отметить и отправить одно письмо всем отмеченным
+ * (владелец 14.12.2026). Окно письма — то же, что в списке заказов: свой
+ * текст или шаблон, дата следующего контакта, просмотр перед отправкой.
+ * Тендер с письмом «Мой день» считает отработанным.
+ */
+function TenderTab({ tenders, readOnly, onSent }: { tenders: DayTender[]; readOnly: boolean; onSent?: () => void }) {
+    const [picked, setPicked] = useState<Set<string>>(new Set());
+    const [open, setOpen] = useState(false);
+    const all = tenders.length > 0 && tenders.every((t) => picked.has(t.orderNumber));
+
+    return (
+        <>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-3 py-2 text-xs">
+                <span className="text-gray-700">Отметьте тендеры и отправьте им одно письмо.</span>
+                <button
+                    type="button"
+                    disabled={!picked.size || readOnly}
+                    title={readOnly ? 'В режиме проверки письма не отправляются' : undefined}
+                    onClick={() => setOpen(true)}
+                    className="bg-blue-600 px-3 py-1 text-xs font-bold text-white hover:bg-blue-700 disabled:bg-gray-300"
+                >
+                    Одно письмо выбранным{picked.size ? ` (${picked.size})` : ''}
+                </button>
+            </div>
+            <table className="w-full text-left text-[13px]">
+                <thead>
+                    <tr className="border-b-2 border-gray-300 bg-gray-100 text-[11px] font-bold uppercase tracking-wide text-gray-600">
+                        <th className="w-8 px-3 py-2">
+                            <input
+                                type="checkbox"
+                                checked={all}
+                                onChange={(e) => setPicked(e.target.checked ? new Set(tenders.map((t) => t.orderNumber)) : new Set())}
+                                className="h-4 w-4"
+                                title="Отметить все тендеры"
+                            />
+                        </th>
+                        <th className="px-3 py-2">Клиент / сделка</th>
+                        <th className="px-3 py-2">Сумма</th>
+                        <th className="px-3 py-2">Статус</th>
+                        <th className="px-3 py-2 text-right">Заказ</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {tenders.map((t) => (
+                        <tr key={t.orderNumber} className="border-b border-gray-100">
+                            <td className="px-3 py-2">
+                                <input
+                                    type="checkbox"
+                                    checked={picked.has(t.orderNumber)}
+                                    onChange={(e) => setPicked((prev) => {
+                                        const next = new Set(prev);
+                                        if (e.target.checked) next.add(t.orderNumber); else next.delete(t.orderNumber);
+                                        return next;
+                                    })}
+                                    className="h-4 w-4"
+                                />
+                            </td>
+                            <td className="px-3 py-2 text-gray-900">{t.client}</td>
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums text-gray-900">{formatRub(t.amount)}</td>
+                            <td className="px-3 py-2 text-gray-600">{t.statusName}</td>
+                            <td className="px-3 py-2 text-right text-xs font-bold text-gray-900">№{t.orderNumber}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {open && (
+                <BulkEmailModal
+                    numbers={Array.from(picked)}
+                    onClose={() => setOpen(false)}
+                    onDone={() => { setPicked(new Set()); onSent?.(); }}
+                />
+            )}
+        </>
     );
 }
 
