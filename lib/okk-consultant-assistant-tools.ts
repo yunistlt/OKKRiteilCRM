@@ -262,7 +262,7 @@ async function findDuplicates(args: any): Promise<any> {
     return {
         available: true,
         order: number,
-        rule: `Ищем незакрытые заказы за ${DUPLICATE_WINDOW_DAYS} дней до и после этого, двух видов. Повтор заявки этого клиента — совпала карточка клиента, ИНН, почта или телефон. Возможный дубль на тендер — другая организация, но хотя бы одна позиция совпала по товару и количеству (доставку и монтаж не сравниваем). Почта и телефон, общие для пяти и больше клиентов (номер 8-800, ящик посредника), не в счёт.`,
+        rule: `Ищем незакрытые заказы за ${DUPLICATE_WINDOW_DAYS} дней до и после этого, двух видов. Повтор заявки этого клиента — совпала карточка клиента, ИНН, почта или телефон. Возможный дубль на тендер — другая организация, но хотя бы одна позиция совпала по товару и количеству (доставку и монтаж не сравниваем) и тот же город доставки; если город доставки не заполнен у одного из заказов, заказ показываем с пометкой «город не указан», разные города — не дубль. Почта и телефон, общие для пяти и больше клиентов (номер 8-800, ящик посредника), не в счёт.`,
         found: candidates.length,
         candidates: candidates.slice(0, MAX_ORDERS).map((c) => ({
             number: c.orderNumber,
@@ -273,6 +273,7 @@ async function findDuplicates(args: any): Promise<any> {
             kind: KIND_LABEL[c.kind],
             matched: c.matchedText,
             matchedItems: c.matchedItems ?? undefined,
+            deliveryCity: c.kind === 'tender' ? (c.cityMatch === 'same' ? c.deliveryCity : 'город доставки не указан') : undefined,
         })),
         limited: candidates.length > MAX_ORDERS ? `Показаны первые ${MAX_ORDERS} из ${candidates.length}` : undefined,
         note: candidates.length === 0 ? 'Похожих незакрытых заказов не нашлось.' : undefined,

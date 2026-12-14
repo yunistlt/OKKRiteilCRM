@@ -43,7 +43,8 @@ import ProductionFilesReminder from '@/components/orders/ProductionFilesReminder
 import OwnOrderPayments from '@/components/own-crm/OwnOrderPayments';
 import { decodeEntities } from '@/lib/sales-rop/letter-render';
 import { FormError } from '@/components/ui/FormError';
-import { DuplicatesBar, useDuplicates } from '@/components/orders/DuplicatesBar';
+import { DuplicateSearchResult, useDuplicateSearch } from '@/components/orders/DuplicatesBar';
+import { DUPLICATE_SEARCH_STATUSES } from '@/lib/orders/duplicates';
 
 interface OrderDetailsModalProps {
     orderId: number;
@@ -341,9 +342,8 @@ const toArray = (value: any) => {
 };
 
 export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, replySubject, initialPanel, frameSelector }: OrderDetailsModalProps) {
-    // Проверка на дубль (жалоба 14.12.2026: «пропала» — была в RetailCRM).
-    // В «Работе по Моему дню» (frameSelector) плашку показывает сам экран.
-    const duplicates = useDuplicates(isOpen && !frameSelector ? orderId : null);
+    // «Поиск дубля» — по кнопке, только у новой заявки (владелец 14.12.2026).
+    const duplicateSearch = useDuplicateSearch(isOpen ? orderId : null);
 
     const statusName = useStatusNames();
     const names = useDictionaryNames();
@@ -3568,6 +3568,19 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                             >
                                 Счёт на оплату
                             </a>
+                            {/* Поиск дубля: та же заявка клиента или тот же тендер — тот же
+                                товар, количество и город доставки. Только у новой заявки. */}
+                            <button
+                                type="button"
+                                disabled={!DUPLICATE_SEARCH_STATUSES.includes(String(statusCode ?? '')) || duplicateSearch.state === 'loading'}
+                                onClick={duplicateSearch.run}
+                                title={DUPLICATE_SEARCH_STATUSES.includes(String(statusCode ?? ''))
+                                    ? 'Найти заказы-дубли: тот же клиент или тот же товар, количество и город доставки'
+                                    : `Поиск дубля — только в статусах ${DUPLICATE_SEARCH_STATUSES.map((c) => `«${statusName(c)}»`).join(' и ')}`}
+                                className="shrink-0 whitespace-nowrap border border-amber-400 text-amber-900 hover:bg-amber-50 disabled:cursor-not-allowed disabled:border-gray-200 disabled:text-gray-400 disabled:hover:bg-transparent"
+                            >
+                                Поиск дубля
+                            </button>
                             {/* Договор собирается по нашему шаблону и уходит юристу на
                                 согласование — менеджер пишет только условия словами. */}
                             <button
@@ -3663,7 +3676,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, replyTo, r
                         </div>
                     )}
                 </header>
-                {duplicates.length > 0 && <div className="flex border-b px-4 py-1 md:px-6"><DuplicatesBar list={duplicates} /></div>}
+                <DuplicateSearchResult search={duplicateSearch} />
 
                 {panel && (
                     <div className="border-b bg-gray-50 px-6 py-3">
