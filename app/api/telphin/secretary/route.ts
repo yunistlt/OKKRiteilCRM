@@ -6,7 +6,7 @@
 //       «Перевод на номер из переменной» (имя переменной — TELPHIN_TRANSFER_VAR).
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/utils/supabase';
-import { findOrderByNumber, getManagerById, findOwnerByCallerPhone, transferTargetById } from '@/lib/secretary/core';
+import { findOrderByNumber, getManagerById, findOwnerByCallerPhone, findServiceRoute, transferTargetById } from '@/lib/secretary/core';
 import { createSecretaryLead } from '@/lib/retailcrm/leads';
 import { buildResponse, xmlSetVar, xmlTTS } from '@/lib/secretary/telphin-xml';
 
@@ -78,9 +78,23 @@ async function handle(req: NextRequest): Promise<NextResponse> {
 
     try {
         if (mode === 'by_caller') {
-            // Узнали звонящего по АОН — переводим сразу его менеджеру, без вопросов.
-            const owner = await findOwnerByCallerPhone(caller);
-            if (owner) {
+            // Заказ клиента в рекламации или в производстве / доставке — сразу
+            // специалисту по рекламациям или логисту (владелец 14.12.2026).
+            const service = await findServiceRoute(caller);
+            // Иначе узнали звонящего по АОН — переводим сразу его менеджеру, без вопросов.
+            const owner = service ? null : await findOwnerByCallerPhone(caller);
+            if (service) {
+                decision = service.service === 'complaint' ? 'routed_complaint' : 'routed_shipping';
+                orderId = service.orderId;
+                orderNumber = service.orderNumber;
+                extension = service.extension;
+                actions = [
+                    xmlSetVar(TRANSFER_VAR, service.extension),
+                    xmlTTS(service.service === 'complaint'
+                        ? 'Соединяю вас со специалистом по рекламациям.'
+                        : 'Соединяю вас с логистом.'),
+                ];
+            } else if (owner) {
                 decision = 'routed_by_caller';
                 managerId = owner.id;
                 extension = owner.extension;

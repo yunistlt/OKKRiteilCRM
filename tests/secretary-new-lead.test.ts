@@ -23,6 +23,7 @@ vi.mock('@/lib/secretary/core', () => ({
     findOrderByNumber: vi.fn(),
     getManagerById: vi.fn(),
     findOwnerByCallerPhone: vi.fn(),
+    findServiceRoute: vi.fn(),
     transferTargetById: (...args: unknown[]) => transferTargetById(...args),
 }));
 
