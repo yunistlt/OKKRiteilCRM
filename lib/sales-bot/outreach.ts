@@ -14,6 +14,8 @@
 import { supabase } from '@/utils/supabase';
 import { editOrder, appendOrderNote } from '@/lib/own-crm/edit-order';
 import { sendOrderEmail } from '@/lib/email';
+import { recordOrderEmailSend } from '@/lib/order-email-log';
+import { catalogButtonHtml } from '@/lib/templates/signature';
 import { getAssignmentContext, resolveAssignment } from '@/lib/email/assign';
 
 export interface OutreachSettings {
@@ -144,6 +146,7 @@ export function composeInviteEmail(order: {
   </p>
   <p style="color:#475569;font-size:13px">Или скопируйте ссылку в браузер:<br>
      <a href="${link}" style="color:#2563eb">${link}</a></p>
+  <p style="margin:22px 0">${catalogButtonHtml}</p>
   <p style="margin-top:24px">С уважением,<br>Елена, отдел продаж ЗМКТЛТ</p>
 </div>`.trim();
 
@@ -281,6 +284,17 @@ export async function runOutreachBatch(opts?: { dryRun?: boolean; limit?: number
                 res.details.push({ order: orderId, outcome: 'failed', reason: sendResult.error });
                 continue;
             }
+
+            await recordOrderEmailSend({
+                orderNumber: String(o.number),
+                orderId,
+                toEmail: email,
+                subject: sendResult.subject,
+                messageId: sendResult.messageId,
+                appendedToSent: sendResult.appendedToSent || Boolean(sendResult.appendQueued),
+                sentBy: 'Бот: приглашение',
+                bodyHtml: html,
+            });
 
             // 2) Письмо ушло — переназначаем заказ на бота-квалификатора.
             await editOrder(orderId, { managerId: settings.bot_manager_id });

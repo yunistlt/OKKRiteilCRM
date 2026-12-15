@@ -76,6 +76,7 @@ export async function recordOrderEmailSend(rec: {
             to_email: rec.toEmail,
             subject: rec.subject,
             message_id: rec.messageId ?? null,
+            tracked: Boolean(rec.messageId),
             appended_to_sent: rec.appendedToSent,
             sent_by: rec.sentBy ?? null,
             client_key: rec.clientKey ?? null,

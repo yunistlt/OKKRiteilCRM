@@ -16,6 +16,7 @@ import { supabase } from '@/utils/supabase';
 import { sendTrackedEmail } from '@/lib/email';
 import { isNoReplyAddress, splitAddresses } from '@/lib/order-mail/recipients';
 import { decodeHtmlEntities } from '@/lib/email/html-text';
+import { letterMarks, type LetterMarks } from '@/lib/email/letter-marks';
 import { writeClientHistory } from '@/lib/own-crm/client-history';
 
 /** Кто сделал — по-человечески: фамилия и имя, а не логин. */
@@ -133,6 +134,7 @@ export async function sendClientLetter(input: {
         body_html: input.html,
         body_text: htmlToText(input.html),
         message_id: result.messageId ?? null,
+        tracked: Boolean(result.messageId),
         appended_to_sent: Boolean(result.appendedToSent || result.appendQueued),
         sent_by: input.sentBy,
         client_key: input.clientKey ?? null,
@@ -222,6 +224,8 @@ export type ClientContactEvent = {
     nextContactAt?: string | null;
     /** Для звонка — дозвонились ли. */
     answered?: boolean;
+    /** Для письма — открыл ли клиент; null — письмо ушло без отметки. */
+    marks?: LetterMarks | null;
 };
 
 function duration(seconds: number | null): string {
@@ -240,7 +244,7 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             .limit(limit),
         supabase
             .from('client_email_sends')
-            .select('to_email, subject, sent_by, created_at')
+            .select('to_email, subject, sent_by, created_at, tracked, opened_at, catalog_at')
             .eq('client_id', clientId)
             .order('created_at', { ascending: false })
             .limit(limit),
@@ -291,6 +295,7 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             kind: 'letter' as const,
             text: `Письмо на ${l.to_email}: «${l.subject}»`,
             by: l.sent_by ?? null,
+            marks: letterMarks(l),
         })),
         ...((notesRes.data ?? []) as any[]).map((n) => ({
             at: String(n.created_at),

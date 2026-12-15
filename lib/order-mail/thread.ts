@@ -9,6 +9,8 @@
  * Постановка: `docs/order-mail/TZ.md` §2–§4.
  */
 
+import type { LetterMarks } from '@/lib/email/letter-marks';
+
 export type MailDirection = 'in' | 'out';
 
 /** Письмо, как его отдаёт база, независимо от таблицы. */
@@ -40,6 +42,8 @@ export type MailMessage = {
      * копии 57 писем). Закон «заглушки видны в интерфейсе».
      */
     sentCopyMissing?: boolean;
+    /** Открыл ли клиент наше письмо; null — письмо ушло без отметки. */
+    marks?: LetterMarks | null;
 };
 
 export type MailThread = {
