@@ -57,6 +57,10 @@
       "schedule": "0 5 * * *"
     },
     {
+      "path": "/api/cron/anna-day-summaries",
+      "schedule": "10 5,7 * * *"
+    },
+    {
       "path": "/api/cron/shtab-daily-report",
       "schedule": "0 5 * * *"
     },
