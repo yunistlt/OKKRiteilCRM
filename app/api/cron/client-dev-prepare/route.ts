@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
             fullNorm: settings.clientDevTasksPerDay,
             touchDays: settings.clientDevTouchDays,
         });
-        // Следом — отдельный список Василисы; выключена — подбор не запускается.
+        // Следом — отдельный список Василисы: каждый рабочий день, включён обзвон или нет.
         const voicebot = await prepareVoicebotDevDay({ today, touchDays: settings.clientDevTouchDays });
         return NextResponse.json({ ok: true, date: today, ...result, voicebot });
     } catch (e: any) {

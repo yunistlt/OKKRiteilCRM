@@ -11,8 +11,8 @@
  *      не вышло — сообщаем менеджеру; просил не звонить — снимаем с ритма.
  *
  * Своих таблиц нет: отметки — в `sales_client_insight`, звонки — в журнале
- * `sales_rop_now_event`. Нагрузка: выключено — один лёгкий запрос настроек на
- * опрос; включено — ещё 4–6 запросов по индексам, около трёх раз в минуту.
+ * `sales_rop_now_event`. Нагрузка: подбор — один запрос раз в утро; выдача
+ * выключена — один лёгкий запрос настроек на опрос, включена — ещё 4–6 запросов по индексам, около трёх раз в минуту.
  */
 import { supabase } from '@/utils/supabase';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
@@ -61,10 +61,13 @@ async function loadDevSettings(): Promise<DevSettings> {
     };
 }
 
-/** Список Василисы на день. Выключено или уже готов — тяжёлый подбор не запускаем. */
+/**
+ * Список Василисы на день — каждый рабочий день, как у менеджера развития, даже
+ * если обзвон выключен (владелец 15.12.2026). Уже готов — подбор не запускаем.
+ */
 export async function prepareVoicebotDevDay(opts: { today: string; touchDays: number }): Promise<{ prepared: number; already: boolean; off?: boolean }> {
     const s = await loadDevSettings();
-    if (!s.enabled || s.perDay <= 0) return { prepared: 0, already: false, off: true };
+    if (s.perDay <= 0) return { prepared: 0, already: false, off: true };
     const { data: have, error } = await supabase.from('sales_client_insight').select('client_key').eq('dev_bot_on', opts.today).limit(1);
     if (error) throw new Error(error.message);
     if (have?.length) return { prepared: 0, already: true };
