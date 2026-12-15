@@ -1,19 +1,21 @@
 /**
- * Письмо клиенту развития — отправляет бот, а не менеджер (владелец 13.12.2026).
+ * Письмо клиенту развития — отправляет ИИ ОКК по заявке менеджера
+ * (владелец 13.12.2026, 15.12.2026).
  *
- * Менеджер по развитию клиентов писем не пишет: он звонит. Клиент в разговоре
- * просит «пришлите на почту» — менеджер нажимает в карточке клиента
- * «Отправить письмо», и бот:
+ * Менеджер по развитию клиентов писем не отправляет: он только звонит. Клиент
+ * просит «пришлите на почту» — менеджер пишет в карточке клиента заявку, что
+ * прислать, и ИИ ОКК:
  *   1. берёт последний разговор менеджера с этим клиентом (звонок из карточки
  *      клиента — `client_call_bindings`, или из его заказа —
  *      `call_order_matches`) и его расшифровку;
- *   2. понимает, что клиент просил прислать;
+ *   2. по заявке (разговор — подсказка) понимает, что прислать;
  *   3. находит эти товары на сайте zmktlt.ru и отправляет письмо со ссылками и
- *      ценами сайта на почту из карточки клиента — сразу, без согласования.
+ *      ценами сайта — или, если просили сайт или каталог целиком, ссылку на
+ *      сайт — на почту из карточки клиента, сразу, без согласования.
  *
  * Чего бот не шлёт (решения владельца 13.12.2026):
  *   - расчёт нестандартного изделия, чертёж, счёт, КП — это уже заявка,
- *     менеджер передаёт её в работу менеджеру ОП;
+ *     менеджер заводит новый заказ из карточки клиента;
  *   - на адрес, которого нет в карточке клиента (продиктованный в разговоре
  *     адрес менеджер сначала вносит в карточку).
  *
@@ -36,6 +38,8 @@ import { ClientLetterProblem, sendClientLetter } from '@/lib/client-contact';
 /** За сколько дней ищем разговор: письмо обещают в разговоре, шлют в тот же день. */
 const TALK_DAYS = 3;
 const MODEL = 'gpt-4o-mini';
+const SITE_URL = 'https://zmktlt.ru/';
+export const DEV_LETTER_REQUEST_MAX = 500;
 
 export type DevLetterResult =
     | { ok: true; to: string; subject: string; items: number; duplicate: boolean }
@@ -106,7 +110,7 @@ export async function lastTalk(clientId: number, managerId: number) {
         ...((bindings ?? []) as Array<{ call_key: string; phone: string | null; bound_at: string }>),
         ...fromOrders,
     ].sort((a, b) => Date.parse(b.bound_at) - Date.parse(a.bound_at));
-    if (!list.length) return { problem: 'Сначала позвоните клиенту из его карточки: письмо бот пишет по разговору.' } as const;
+    if (!list.length) return { problem: 'Сначала позвоните клиенту из его карточки: заявка на письмо — после разговора.' } as const;
 
     const { data: calls } = await supabase
         .from('raw_telphin_calls')
@@ -120,11 +124,10 @@ export async function lastTalk(clientId: number, managerId: number) {
         if (!call) continue;
         const transcript = String(call.transcript ?? '').trim();
         if (transcript.length >= 40) return { callKey: b.call_key, phone: b.phone, transcript } as const;
-        if (call.recording_url) {
-            return { problem: 'Разговор ещё расшифровывается — нажмите через пару минут.' } as const;
-        }
+        // Запись есть, расшифровки ещё нет: что прислать, сказано в заявке.
+        if (call.recording_url) return { callKey: b.call_key, phone: b.phone, transcript: '' } as const;
     }
-    return { problem: 'За последние дни разговора с клиентом не было: дозвонитесь, потом отправляйте письмо.' } as const;
+    return { problem: 'За последние дни разговора с клиентом не было: дозвонитесь, потом оставляйте заявку на письмо.' } as const;
 }
 
 /** Куда слать: почта того, кому звонили, иначе почта компании. Только из карточки. */
@@ -165,12 +168,13 @@ async function ask(system: string, user: string, maxTokens: number): Promise<any
     }
 }
 
-const READ_TALK = [
-    'Ты читаешь расшифровку телефонного разговора менеджера завода металлической мебели и оборудования (zmktlt.ru) с клиентом.',
-    'Определи, что клиент попросил прислать ему на почту.',
-    'kind: "catalog" — клиент просит прислать информацию, ссылки или цены на товары, которые можно найти в каталоге сайта;',
+const READ_REQUEST = [
+    'Менеджер завода металлической мебели и оборудования (zmktlt.ru) поговорил с клиентом и оставил заявку: что прислать клиенту на почту.',
+    'Определи, что прислать. Главное — заявка менеджера; расшифровка разговора, если она есть, только уточняет её.',
+    'kind: "catalog" — клиент просит прислать информацию, ссылки или цены на конкретные товары, которые можно найти в каталоге сайта;',
+    '"site" — нужна ссылка на сайт, общий каталог или информация о заводе, без конкретных товаров;',
     '"request" — просит расчёт нестандартного изделия, чертёж, счёт, коммерческое предложение с расчётом или договор — это заявка для менеджера отдела продаж;',
-    '"none" — ничего прислать не просил.',
+    '"none" — из заявки непонятно, что прислать.',
     'queries — до 3 коротких поисковых запросов по каталогу сайта (2–4 слова, например «шкаф для газовых баллонов»), только для kind="catalog".',
     'what — одной фразой по-русски, что просил клиент.',
     'Ответь JSON: {"kind": "...", "what": "...", "queries": ["..."]}.',
@@ -190,8 +194,12 @@ export async function sendDevLetter(params: {
     clientId: number;
     managerId: number;
     sentBy: string | null;
+    /** Заявка менеджера: что прислать клиенту. */
+    request: string;
 }): Promise<DevLetterResult> {
-    if (!isOpenAIConfigured()) return { ok: false, reason: 'Бот сейчас не работает — письмо не отправлено.' };
+    const request = params.request.trim().slice(0, DEV_LETTER_REQUEST_MAX);
+    if (request.length < 3) return { ok: false, reason: 'Напишите, что прислать клиенту.' };
+    if (!isOpenAIConfigured()) return { ok: false, reason: 'ИИ ОКК сейчас не работает — письмо не отправлено.' };
 
     const talk = await lastTalk(params.clientId, params.managerId);
     if ('problem' in talk) return { ok: false, reason: talk.problem ?? 'Разговора нет' };
@@ -199,20 +207,51 @@ export async function sendDevLetter(params: {
     const to = await recipient(params.clientId, talk.phone);
     if (!to) return { ok: false, reason: 'В карточке клиента нет почты. Внесите адрес в карточку и нажмите снова.' };
 
-    const read = await ask(READ_TALK, talk.transcript.slice(0, 12000), 300);
+    const read = await ask(
+        READ_REQUEST,
+        `Заявка менеджера: ${request}\n\nРасшифровка разговора: ${talk.transcript.slice(0, 12000) || 'пока нет'}`,
+        300,
+    );
     const what = String(read.what ?? '').trim();
     if (read.kind === 'request') {
         return {
             ok: false,
-            reason: `Клиент просит ${what || 'расчёт или документ'} — это заявка. Заведите заказ и передайте в работу менеджеру ОП.`,
+            reason: `Клиент просит ${what || 'расчёт или документ'} — это делает менеджер клиента. Нажмите «+ Новый заказ» и напишите там потребность.`,
         };
     }
+
+    const deliver = async (subject: string, body: string, items: number): Promise<DevLetterResult> => {
+        try {
+            const sent = await sendClientLetter({
+                clientId: params.clientId,
+                to,
+                subject,
+                html: withSignature(body, await managerSignature(params.managerId), true),
+                sentBy: params.sentBy ? `ИИ ОКК по заявке: ${params.sentBy}` : 'ИИ ОКК по заявке',
+                clientKey: `dev-letter-${talk.callKey}`,
+            });
+            return { ok: true, to, subject, items, duplicate: sent.duplicate };
+        } catch (e: any) {
+            return { ok: false, reason: e instanceof ClientLetterProblem ? e.message : 'Письмо не ушло — попробуйте ещё раз.' };
+        }
+    };
+
+    if (read.kind === 'site') {
+        return deliver(
+            'Сайт завода — по нашему разговору',
+            '<p>Здравствуйте! Спасибо за разговор. Как договорились, направляем ссылку на наш сайт — там каталог продукции с ценами:</p>'
+                + `<p><a href="${SITE_URL}">zmktlt.ru</a></p>`
+                + '<p>Если нужно подобрать изделие под вашу задачу — ответьте на это письмо.</p>',
+            0,
+        );
+    }
+
     const queries = (Array.isArray(read.queries) ? read.queries : [])
         .map((q: unknown) => String(q ?? '').trim())
         .filter((q: string) => q.length >= 3)
         .slice(0, 3);
     if (read.kind !== 'catalog' || !queries.length) {
-        return { ok: false, reason: 'В разговоре клиент не просил ничего прислать на почту — письмо не отправлено.' };
+        return { ok: false, reason: 'Из заявки непонятно, что прислать. Напишите точнее: какие товары или ссылку на сайт.' };
     }
 
     // Товары — только из выдачи сайта.
@@ -230,7 +269,7 @@ export async function sendDevLetter(params: {
         }
     }
     if (!found.length) {
-        return { ok: false, reason: `На сайте не нашлось то, что просил клиент (${what || queries.join(', ')}). Это заявка — передайте её менеджеру ОП.` };
+        return { ok: false, reason: `На сайте не нашлось то, что просил клиент (${what || queries.join(', ')}). Нажмите «+ Новый заказ» и напишите там потребность.` };
     }
 
     const list = found.slice(0, 20).map((p, i) => `${i + 1}. ${p.name}`).join('\n');
@@ -240,7 +279,7 @@ export async function sendDevLetter(params: {
         .filter(Boolean)
         .slice(0, 6) as Product[];
     if (!picked.length) {
-        return { ok: false, reason: `На сайте нет подходящего под просьбу клиента (${what}). Это заявка — передайте её менеджеру ОП.` };
+        return { ok: false, reason: `На сайте нет подходящего под просьбу клиента (${what}). Нажмите «+ Новый заказ» и напишите там потребность.` };
     }
     const subject = String(letter.subject ?? '').trim() || 'Подборка по нашему разговору';
     const intro = String(letter.text ?? '').trim() || 'Спасибо за разговор! Как договорились, направляем подборку.';
@@ -253,19 +292,5 @@ export async function sendDevLetter(params: {
     }).join('');
     const body = intro.split(/\n{2,}/).map((t) => `<p>${escapeHtml(t).replace(/\n/g, '<br>')}</p>`).join('')
         + `<ul>${rows}</ul><p>Цены — с сайта на сегодня. Если нужно другое исполнение или размер — ответьте на это письмо.</p>`;
-    const html = withSignature(body, await managerSignature(params.managerId), true);
-
-    try {
-        const sent = await sendClientLetter({
-            clientId: params.clientId,
-            to,
-            subject,
-            html,
-            sentBy: params.sentBy ? `Бот по разговору ${params.sentBy}` : 'Бот по разговору',
-            clientKey: `dev-letter-${talk.callKey}`,
-        });
-        return { ok: true, to, subject, items: picked.length, duplicate: sent.duplicate };
-    } catch (e: any) {
-        return { ok: false, reason: e instanceof ClientLetterProblem ? e.message : 'Письмо не ушло — попробуйте ещё раз.' };
-    }
+    return deliver(subject, body, picked.length);
 }

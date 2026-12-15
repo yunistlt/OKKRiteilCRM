@@ -32,7 +32,7 @@ export function clientDevCallOnlyFromClient(
     return NextResponse.json({ error: CLIENT_DEV_CALL }, { status: 403 });
 }
 
-export const CLIENT_DEV_NO_MAIL = 'Менеджер по развитию работает звонками: писем клиентам он не пишет';
+export const CLIENT_DEV_NO_MAIL = 'Менеджер по развитию только звонит. Нужно письмо — оставьте заявку в карточке клиента, его отправит ИИ ОКК';
 
 /**
  * Писем менеджер по развитию не пишет совсем — только звонит (владелец

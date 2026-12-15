@@ -104,9 +104,10 @@ export default function ClientContactPanel({
 }) {
     const { user } = useAuth();
     const managerId = user?.retail_crm_manager_id ?? null;
-    // Менеджер по развитию писем сам не пишет: письмо по разговору отправляет
-    // бот (владелец 13.12.2026, lib/own-crm/dev-letter.ts).
+    // Менеджер по развитию писем не отправляет: оставляет заявку, письмо шлёт
+    // ИИ ОКК (владелец 13.12.2026, 15.12.2026, lib/own-crm/dev-letter.ts).
     const canMail = user?.role !== 'client_dev';
+    const [botRequest, setBotRequest] = useState('');
     const [botBusy, setBotBusy] = useState(false);
     const [botNote, setBotNote] = useState<string | null>(null);
     const [botError, setBotError] = useState<string | null>(null);
@@ -115,12 +116,17 @@ export default function ClientContactPanel({
         setBotNote(null);
         setBotError(null);
         try {
-            const res = await fetch(`/api/clients/${clientId}/dev-letter`, { method: 'POST' });
+            const res = await fetch(`/api/clients/${clientId}/dev-letter`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ request: botRequest }),
+            });
             const data = await res.json().catch(() => null);
             if (!res.ok) throw new Error(data?.error || 'Письмо не ушло');
             setBotNote(data.duplicate
                 ? `По этому разговору письмо уже ушло на ${data.to}.`
-                : `Письмо «${data.subject}» ушло на ${data.to}, товаров в подборке: ${data.items}.`);
+                : `ИИ ОКК отправил письмо «${data.subject}» на ${data.to}${data.items ? `, товаров в подборке: ${data.items}` : ''}.`);
+            setBotRequest('');
             onChanged();
         } catch (e: any) {
             setBotError(e?.message || 'Письмо не ушло');
@@ -245,7 +251,7 @@ export default function ClientContactPanel({
                 className="flex items-baseline gap-2 border-b border-gray-200 bg-gray-100 px-3 py-1"
                 title={canMail
                     ? 'Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется, когда будет звонок или письмо и итог — комментарий и дата следующего контакта.'
-                    : 'Звонок отсюда привязывается к клиенту, а не к заказу. Письмо по разговору отправляет бот. Задача «развитие клиента» закроется, когда будет разговор и итог — комментарий и дата следующего контакта.'}
+                    : 'Звонок отсюда привязывается к клиенту, а не к заказу. Письма отправляет ИИ ОКК по вашей заявке. Задача «развитие клиента» закроется, когда будет разговор и итог — комментарий и дата следующего контакта.'}
             >
                 <span className="font-bold uppercase tracking-wide text-gray-700">Связаться с клиентом</span>
                 <span className="truncate text-[11px] text-gray-500">{canMail ? 'звонок или письмо + итог закрывают задачу развития' : 'разговор + итог закрывают задачу развития'}</span>
@@ -285,19 +291,28 @@ export default function ClientContactPanel({
                     {callNote && <div className="mt-2 text-[11px] text-gray-700">{callNote}</div>}
                 </div>
 
-                {/* Письмо по разговору — пишет и отправляет бот */}
+                {/* Заявка на письмо — пишет и отправляет ИИ ОКК */}
                 {!canMail && (
                 <div data-train="client-letter" className="bg-white px-3 py-2">
-                    <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Письмо по разговору</div>
+                    <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Заявка на письмо</div>
+                    <textarea
+                        value={botRequest}
+                        onChange={(e) => setBotRequest(e.target.value)}
+                        rows={2}
+                        maxLength={500}
+                        placeholder="Что прислать клиенту"
+                        aria-label="Что прислать клиенту"
+                        className="w-full border border-gray-300 px-2 py-1"
+                    />
                     <button
                         type="button"
                         onClick={sendBotLetter}
-                        disabled={botBusy}
-                        className="flex items-center gap-1 border border-gray-900 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-gray-900 hover:bg-gray-900 hover:text-white disabled:opacity-40"
+                        disabled={botBusy || botRequest.trim().length < 3}
+                        className="mt-1 flex items-center gap-1 border border-gray-900 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-gray-900 hover:bg-gray-900 hover:text-white disabled:opacity-40"
                     >
-                        {botBusy ? <><Loader size={12} className="animate-spin" /> Бот пишет…</> : <><Mail size={12} /> Отправить письмо</>}
+                        {botBusy ? <><Loader size={12} className="animate-spin" /> ИИ готовит…</> : <><Mail size={12} /> Передать ИИ ОКК</>}
                     </button>
-                    <div className="mt-1 text-[11px] text-gray-500">Бот прочитает разговор и пришлёт клиенту то, что он просил, на почту из карточки.</div>
+                    <div className="mt-1 text-[11px] text-gray-500">Письмо напишет и отправит ИИ ОКК — на почту из карточки клиента.</div>
                     {botError && <FormError>{botError}</FormError>}
                     {botNote && <div className="mt-2 text-[11px] text-gray-700">{botNote}</div>}
                 </div>
