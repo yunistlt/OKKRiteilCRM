@@ -17,6 +17,8 @@
  *     поставщик), и это видно в реестре.
  */
 import { useState } from 'react';
+import { useAuth } from '@/components/auth/AuthProvider';
+import { isClientDevRole } from '@/lib/sales-roles';
 
 type Order = { orderId: number; number: string; status: string | null };
 
@@ -35,6 +37,7 @@ export default function DialWithOrder({
     /** Сообщение о том, чем кончился набор, — показывает вызывающий экран. */
     onDialed?: (note: string) => void;
 }) {
+    const onlyFromClient = isClientDevRole(useAuth().user?.role);
     const [busy, setBusy] = useState(false);
     const [asking, setAsking] = useState(false);
     const [orders, setOrders] = useState<Order[]>([]);
@@ -98,6 +101,9 @@ export default function DialWithOrder({
             setBusy(false);
         }
     };
+
+    // Менеджер по развитию звонит только из карточки клиента (владелец 15.12.2026).
+    if (onlyFromClient) return null;
 
     return (
         <span className="relative inline-block">

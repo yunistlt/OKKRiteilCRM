@@ -54,7 +54,7 @@ export default function AttachmentList({
                     return (
                         <li key={file.name} className="flex items-baseline gap-2">
                             {url && kind ? (
-                                <button
+                                <button data-view
                                     type="button"
                                     onClick={() => setOpen({ name: file.name, url, kind })}
                                     className="text-left text-xs text-blue-700 hover:underline"

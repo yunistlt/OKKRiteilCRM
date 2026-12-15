@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
-import { clientDevForeignOrder } from '@/lib/own-crm/client-dev-guard';
+import { clientDevOrderReadOnly } from '@/lib/own-crm/client-dev-guard';
 import {
     loadProductionNote,
     saveProductionComment,
@@ -54,7 +54,7 @@ const CommentSchema = z.object({
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
-    { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
+    { const deny = clientDevOrderReadOnly(session); if (deny) return deny; }
 
     const { id } = await params;
     const parsed = CommentSchema.safeParse(await req.json().catch(() => null));
@@ -89,7 +89,7 @@ const FileSchema = z.object({
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
-    { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
+    { const deny = clientDevOrderReadOnly(session); if (deny) return deny; }
 
     const { id } = await params;
     const parsed = FileSchema.safeParse(await req.json().catch(() => null));

@@ -65,6 +65,13 @@ export type NewOrder = {
      * письма). Ложится в заказ, чтобы второй щелчок не завёл дубль.
      */
     sourceEmailId?: string | null;
+    /** Поля заказа сразу при создании, например дата следующего контакта. */
+    customFields?: Record<string, unknown> | null;
+    /**
+     * Кто завёл заказ, если это не его менеджер: в истории создание подпишется
+     * им (менеджер по развитию заводит заказ на менеджера клиента).
+     */
+    authorId?: number | null;
 };
 
 export type CreatedOrder = { id: number; number: string; site: string };
@@ -193,10 +200,15 @@ export async function createManagerOrder(order: NewOrder): Promise<CreatedOrder>
     if (order.managerComment) orderData.managerComment = order.managerComment;
     orderData.managerId = managerId;
     if (order.sourceEmailId) orderData.sourceEmailId = order.sourceEmailId;
+    if (order.customFields) orderData.customFields = order.customFields;
     // Карточка клиента: выбранная человеком — как есть, иначе её найдут или
     // заведут по ИНН и названию при записи заказа.
     if (order.customerId) {
-        orderData.customer = { id: order.customerId, type: 'customer_corporate' };
+        orderData.customer = {
+            id: order.customerId,
+            type: 'customer_corporate',
+            ...(order.companyName ? { nickName: order.companyName } : {}),
+        };
     } else {
         Object.assign(orderData, clientHintsForOrder({
             inn: order.inn,
@@ -206,6 +218,6 @@ export async function createManagerOrder(order: NewOrder): Promise<CreatedOrder>
         }));
     }
 
-    const own = await insertOwnOrder({ ...orderData, managerId });
+    const own = await insertOwnOrder({ ...orderData, managerId }, { authorId: order.authorId });
     return { id: own.id, number: own.number, site: own.order.site };
 }

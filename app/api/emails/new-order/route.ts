@@ -8,6 +8,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
+import { clientDevNoMail } from '@/lib/own-crm/client-dev-guard';
 import { createOrderFromEmail, OrderFromEmailError } from '@/lib/own-crm/order-from-email';
 
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,8 @@ const BodySchema = z.object({ emailId: z.string().trim().min(1).max(64) });
 export async function POST(req: Request) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
+    // Менеджер по развитию заводит заказ только из карточки клиента.
+    { const deny = clientDevNoMail(session); if (deny) return deny; }
 
     const parsed = BodySchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: 'Не указано письмо' }, { status: 400 });

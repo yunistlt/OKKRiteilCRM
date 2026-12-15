@@ -1,6 +1,8 @@
 import { supabase } from '@/utils/supabase';
 import { sendOrderEmail } from '@/lib/email';
 import { initiateManagerOutgoingCall } from '@/lib/telphin';
+import { isClientDevManager } from '@/lib/client-dev-managers';
+import { CLIENT_DEV_CALL, CLIENT_DEV_NO_MAIL } from '@/lib/own-crm/client-dev-guard';
 
 /**
  * Выполнение подтверждённого действия помощника.
@@ -34,6 +36,12 @@ export async function runAssistantAction(actionId: string, managerId: number): P
 
     try {
         if (action.kind === 'email') {
+            // Менеджер по развитию писем не отправляет — только заявка ИИ ОКК
+            // из карточки клиента (владелец 15.12.2026).
+            if (await isClientDevManager(managerId)) {
+                await finish(actionId, 'failed', null, 'client_dev_mail');
+                return { ok: false, message: CLIENT_DEV_NO_MAIL };
+            }
             const result = await sendOrderEmail({
                 to: payload.to,
                 orderNumber: payload.orderNumber,
@@ -67,6 +75,12 @@ export async function runAssistantAction(actionId: string, managerId: number): P
         }
 
         if (action.kind === 'call') {
+            // Менеджер по развитию звонит только из карточки клиента — иначе
+            // разговор не привяжется к клиенту (владелец 15.12.2026).
+            if (await isClientDevManager(managerId)) {
+                await finish(actionId, 'failed', null, 'client_dev_call');
+                return { ok: false, message: CLIENT_DEV_CALL };
+            }
             const result = await initiateManagerOutgoingCall({
                 managerId,
                 targetPhone: payload.phone,

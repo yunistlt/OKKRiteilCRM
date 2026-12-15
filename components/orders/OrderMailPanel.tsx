@@ -11,6 +11,8 @@
  * берутся из письма, на которое отвечают. Отложенная отправка — следующий шаг,
  * и об этом сказано в интерфейсе.
  */
+import { useAuth } from '@/components/auth/AuthProvider';
+import { isClientDevRole } from '@/lib/sales-roles';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import OrderReplyForm from '@/components/orders/OrderReplyForm';
 import { othersInConversation } from '@/lib/order-mail/recipients';
@@ -75,6 +77,7 @@ const stateClass = (state: Thread['state']): string => {
 };
 
 export default function OrderMailPanel({ orderNumber, onUnread }: { orderNumber: string; onUnread?: (count: number) => void }) {
+    const viewOnly = isClientDevRole(useAuth().user?.role);
     const [threads, setThreads] = useState<Thread[] | null>(null);
     const [openKey, setOpenKey] = useState<string | null>(null);
     const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -144,7 +147,7 @@ export default function OrderMailPanel({ orderNumber, onUnread }: { orderNumber:
     };
 
     const historyBlock = (
-        <div className="mb-2 flex items-center gap-3">
+        <div data-action className="mb-2 flex items-center gap-3">
             <button
                 type="button"
                 onClick={() => void loadHistory()}
@@ -212,7 +215,9 @@ export default function OrderMailPanel({ orderNumber, onUnread }: { orderNumber:
                 setHelpOpen(false);
                 return;
             }
-            if (!thread) return;
+            // Менеджер по развитию переписку только читает: клавиши «ответить»,
+            // «переслать», «закрыть тред» для него не работают.
+            if (!thread || viewOnly) return;
 
             if (event.key === 'r' || event.key === 'к') {
                 event.preventDefault();
@@ -234,7 +239,7 @@ export default function OrderMailPanel({ orderNumber, onUnread }: { orderNumber:
 
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, []);
+    }, [viewOnly]);
 
     /**
      * Переслать письмо (ТЗ §4).
@@ -363,7 +368,7 @@ export default function OrderMailPanel({ orderNumber, onUnread }: { orderNumber:
             {/* Один разговор — списка нет: он занимал бы четверть экрана ради
                 одной строки (ТЗ §4). Появился второй — список вернулся. */}
             <div className={`w-64 shrink-0 border-r border-gray-200 ${threads.length < 2 ? 'hidden' : ''}`}>
-                <input
+                <input data-view
                     ref={searchRef}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
@@ -399,7 +404,7 @@ export default function OrderMailPanel({ orderNumber, onUnread }: { orderNumber:
                 <ul className="max-h-[360px] overflow-y-auto">
                     {found.map((thread) => (
                         <li key={thread.key}>
-                            <button
+                            <button data-view
                                 onClick={() => setOpenKey(thread.key)}
                                 className={`w-full border-b border-gray-100 px-2 py-2 text-left hover:bg-gray-50 ${thread.key === openKey ? 'bg-gray-100' : ''}`}
                             >
@@ -537,7 +542,7 @@ export default function OrderMailPanel({ orderNumber, onUnread }: { orderNumber:
 
                                     {message.quoted && (
                                         <>
-                                            <button
+                                            <button data-view
                                                 onClick={() => setExpanded((current) => {
                                                     const next = new Set(current);
                                                     if (next.has(message.key)) next.delete(message.key);

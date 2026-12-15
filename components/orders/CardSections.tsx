@@ -80,7 +80,7 @@ export function CardSection({
     return (
         <div className="border border-gray-200 bg-white">
             <div className="flex items-center justify-between gap-3 px-4 py-2">
-                <button
+                <button data-view
                     type="button"
                     onClick={() => toggle(id)}
                     className="flex items-center gap-2 text-left"
