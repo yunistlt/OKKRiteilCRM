@@ -20,6 +20,7 @@ import { catchUpFreshCalls } from '@/lib/calls/fresh-calls';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/sales-rop/missed-calls-rules';
 import { botSummary } from '@/lib/sales-rop/voicebot-rules';
+import { loadMailTasks } from '@/lib/sales-rop/now-mail';
 import { attachOrigins, datedReason } from '@/lib/sales-rop/now-reasons';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
@@ -975,10 +976,62 @@ export async function loadNow(params: {
         cards.push(card);
     }
 
+    /**
+     * Письма клиентов без ответа — сразу, как пришли (Гордеева, 15.12.2026).
+     * Своя карточка, отдельно от работы по заказу: у отгруженного или
+     * отменённого заказа другой работы в дне и нет. ИИ-РОП утром уже поставил
+     * по заказу «письмо без ответа» — второй задачей не дублируем.
+     */
+    const mailed = await loadMailTasks({ managerId: params.managerId, date, dayFrom: from, now, calendar: await loadWorkCalendar(), orderColumns: ORDER_COLUMNS })
+        .catch((e) => { console.error('[now] письма клиентов:', e?.message || e); return []; });
+    for (const { task, order } of mailed) {
+        const o = order as OrderRow;
+        const orderId = Number(o.order_id);
+        if (cards.some((c) => c.orderId === orderId && c.byMail && !c.done)) continue;
+        const key = `mail:${orderId}`;
+        // «Отвечу позже» действует, пока клиент не написал снова.
+        const later = ev.filter((e) => e.kind === 'call_later' && String(e.payload?.key ?? '') === key && new Date(String(e.created_at)) > new Date(task.receivedAt)).pop();
+        const received = new Date(task.receivedAt);
+        const day = moscowDate(received);
+        const card: NowCard = {
+            key,
+            kind: 'call',
+            block: 'mail',
+            blockTitle: BLOCK_TITLES.mail,
+            amount: Number(o.totalsumm ?? 0),
+            parts: { action: Boolean(task.answeredAt), note: true, step: true },
+            noAnswers: 0,
+            lastNoAnswerAt: null,
+            deferred: false,
+            deferReason: null,
+            callBackAt: later ? String(later.payload?.at ?? '') || null : null,
+            createdDate: null,
+            clock: clockFor(o),
+            mail: { receivedAt: task.receivedAt },
+            orderId,
+            orderNumber: String(o.number ?? orderId),
+            client: clientOf(o),
+            clientCardId: null,
+            statusName: statusName.get(o.status) || '',
+            reason: `Клиент написал ${day === date ? 'сегодня' : day.split('-').reverse().slice(0, 2).join('.')} в ${moscowClock(task.receivedAt)}${task.subject ? ` («${task.subject.slice(0, 80)}»)` : ''} — ответьте письмом`,
+            advice: null,
+            phone: o.phone ? String(o.phone) : null,
+            contactDate: o.contact_date ? String(o.contact_date).slice(0, 10) : null,
+            why: null,
+            docWhat: null,
+            byMail: true,
+            done: false,
+            doneBy: null,
+        };
+        card.done = isDone(card, s);
+        card.doneBy = card.done ? 'ответ письмом' : null;
+        cards.push(card);
+    }
+
     // Документы: появляются после звонка, когда менеджер отметил «нужен документ».
     for (const d of ev.filter((e) => e.kind === 'doc_needed')) {
         const orderId = Number(d.order_id);
-        const base = cards.find((c) => c.orderId === orderId);
+        const base = cards.find((c) => c.orderId === orderId && !c.mail);
         const sentByEmail = (emailed.get(orderId) ?? []).some((at) => at >= String(d.created_at));
         const sentByHand = ev.some((e) => (e.kind === 'doc_sent' || e.kind === 'sim_email') && Number(e.payload?.docEventId) === Number(d.id));
         const what = String(d.payload?.what ?? 'документ');
@@ -1026,8 +1079,9 @@ export async function loadNow(params: {
      * доработку). Остальные — дата перенесена на завтра и позже, звонок сегодня
      * не нужен (Гордеева 14.12.2026, заказ 48884), — в день не возвращаем.
      */
-    const kept = cards.filter((c) => !takenGone.has(c.orderId) || c.done || Boolean(c.rework));
-    const dayCards = fitDay(kept, s, date, takenKey);
+    const kept = cards.filter((c) => Boolean(c.mail) || !takenGone.has(c.orderId) || c.done || Boolean(c.rework));
+    // Письма — сверх нормы дня: тендеры из-за них не отрезаем.
+    const dayCards = [...kept.filter((c) => c.mail), ...fitDay(kept.filter((c) => !c.mail), s, date, takenKey)];
     // Менеджер развития прозвонил вчерашний остаток — выдаём сегодняшних
     // (владелец 15.12.2026). Проверка — по уже загруженному дню, в базу
     // ходим только в момент выдачи.
@@ -1049,7 +1103,7 @@ export async function loadNow(params: {
      * получил недозвон, остаётся на экране, пока человек не нажал «Дальше».
      */
     // Закрытый статусом или переданный раньше уже посчитан — на экран не возвращаем.
-    const taken = takenKey ? dayCards.find((c) => c.key === takenKey && !closedRows.has(c.orderId)) ?? null : null;
+    const taken = takenKey ? dayCards.find((c) => c.key === takenKey && (Boolean(c.mail) || !closedRows.has(c.orderId))) ?? null : null;
     let current: NowCard | null = null;
     if (planRead) {
         // Недозвон делает заказ готовым к «Дальше», только если звонили после
@@ -1069,7 +1123,7 @@ export async function loadNow(params: {
                 readyText: partial
                     ? `Сделано 2 из 3, не хватает: ${missingParts(taken.parts).map((k) => PART_LABELS[k]).join(', ')}. После «Дальше» заказ вернётся в конец дня на доработку.`
                     : taken.done
-                    ? (taken.missed ? `Задача закрыта: ${taken.doneBy}.` : taken.kind === 'task' ? 'С задачей поработали — можно дальше.' : `Заказ отработан: ${taken.doneBy}.`)
+                    ? (taken.missed ? `Задача закрыта: ${taken.doneBy}.` : taken.mail ? 'Клиенту ответили — можно дальше.' : taken.kind === 'task' ? 'С задачей поработали — можно дальше.' : `Заказ отработан: ${taken.doneBy}.`)
                     : missedTried
                         ? `Не дозвонились. Следующая попытка в ${moscowClock(taken.callBackAt)} по Москве — задача вернётся сама.`
                         : `Недозвон. Заказ вернётся в ${formatClock(moscowMinutes(new Date(new Date(taken.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3)))}.`,
@@ -1181,7 +1235,7 @@ async function lastPlanLeft(managerId: number, date: string): Promise<{ prev: st
         loadNow({ managerId, preview: false, now: new Date(`${prev}T23:00:00+03:00`), peek: true }),
     ]);
     // Пропущенные звонки переносить не нужно: открытая задача сама идёт изо дня в день.
-    const left = new Set(prevDay.queue.filter((c) => c.kind === 'call' && !c.missed).map((c) => c.orderId));
+    const left = new Set(prevDay.queue.filter((c) => c.kind === 'call' && !c.missed && !c.mail).map((c) => c.orderId));
     // Дата следующего контакта сегодня или позже — заказ встанет в день
     // по ней сам, переносить задачу не нужно (владелец 14.12.2026: «дата
     // в заказе на 15 — ставить в „Мой день“ на 15»).

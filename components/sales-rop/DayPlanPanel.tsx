@@ -214,7 +214,7 @@ export default function DayPlanPanel({
                                     <ul className="divide-y divide-gray-100">
                                         {blockTasks.map((task) => (
                                             <li
-                                                key={`${task.managerName ?? ''}-${task.orderNumber}`}
+                                                key={`${task.managerName ?? ''}-${task.orderNumber}-${task.reason}`}
                                                 className={`px-3 py-2 ${task.done ? 'bg-green-50/60' : ''}`}
                                             >
                                                 <div className="flex items-baseline justify-between gap-2">

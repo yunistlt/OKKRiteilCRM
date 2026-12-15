@@ -37,13 +37,16 @@ export function extractInvoiceNumbers(purpose?: string | null): string[] {
     `сч(?:[её]т[а-я]*|\\.)\\s*${NUM_SIGN}([0-9]+(?:[/-][0-9]+)?)`,
     'gi',
   );
+  // «ПО СЧ № 53977» — без точки, но со знаком номера. «Р/СЧ № 40802…» и
+  // «к/сч» — это банковский счёт: перед «сч» там «р» или «к», а цифр двадцать.
+  const shortInvoiceRe = /(?<!(?:^|[^а-яё])[рк]\s*[/.]?\s*|[а-яёa-z])сч\s*(?:№|#|N[oO]?)\s*([0-9]{1,7}(?:[/-][0-9]+)?)(?![0-9])/gi;
   // «договор/дог. № 12345»
   const contractRe = new RegExp(
     `дог(?:овор[а-я]*)?\\.?\\s*(?:купли[- ]продажи\\s*)?${NUM_SIGN}([0-9]+(?:[/-][0-9]+)?)`,
     'gi',
   );
 
-  for (const re of [invoiceRe, contractRe]) {
+  for (const re of [invoiceRe, shortInvoiceRe, contractRe]) {
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
       const full = m[1];

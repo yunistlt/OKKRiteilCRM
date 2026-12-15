@@ -23,7 +23,7 @@
 import { supabase } from '@/utils/supabase';
 import { openImapSession, findSentFolder, isImapConfigured } from '@/lib/email/imap';
 import { safeStorageSegment } from '@/lib/storage-path';
-import { attachMailFileToOrder, fileSha256 } from '@/lib/email/attachments';
+import { attachMailFileToOrder, fileSha256, isOurSignatureImage } from '@/lib/email/attachments';
 import { simpleParser } from 'mailparser';
 
 const BUCKET = 'okk-assets';
@@ -64,7 +64,7 @@ function storagePath(orderNumber: string, folder: string, uid: number, fileName:
  */
 function realAttachments(parsed: any): Array<{ filename: string; contentType: string | null; content: Buffer }> {
     return (parsed.attachments || [])
-        .filter((a: any) => a.content && !a.related)
+        .filter((a: any) => a.content && !a.related && !isOurSignatureImage(a.content))
         .map((a: any) => ({
             filename: String(a.filename ?? '').trim() || 'Без имени',
             contentType: a.contentType ?? null,
