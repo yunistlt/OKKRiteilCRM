@@ -79,7 +79,7 @@ def for_okk(facts: dict, card: dict | None = None) -> dict:
     out["kind"] = "client" if kind == "need" else "unknown"
     if kind == "mute":
         out["stop"] = (facts.get("details") or "просил больше не звонить")[:300]
-    if facts.get("letter") in ("write", "catalog"):  # ОКК отправит письмо, его проверит Claude
+    if facts.get("letter") in ("write", "catalog"):  # ОКК отправит письмо, его проверит GPT
         out["letter"] = facts["letter"]
         if card:
             out["bought"] = bought(card)

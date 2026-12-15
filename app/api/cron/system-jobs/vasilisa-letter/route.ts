@@ -1,4 +1,4 @@
-/** Письма Василисы после звонков: проверка Claude и отправка. Логика — lib/sales-rop/vasilisa-letter.ts. */
+/** Письма Василисы после звонков: проверка GPT и отправка. Логика — lib/sales-rop/vasilisa-letter.ts. */
 import { NextRequest, NextResponse } from 'next/server';
 import { isCronHeaderAuthorized } from '@/lib/cron-auth';
 import { claimSystemJobs, completeSystemJob, failSystemJob, isSystemJobsPipelineRuntimeEnabled } from '@/lib/system-jobs';

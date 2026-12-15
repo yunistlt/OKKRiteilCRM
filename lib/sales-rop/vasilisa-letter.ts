@@ -1,16 +1,16 @@
 /**
- * Письмо Василисы клиенту после звонка: заготовка → проверка Claude → отправка.
+ * Письмо Василисы клиенту после звонка: заготовка → проверка GPT → отправка.
  * Правила — `vasilisa-letter-rules.ts`.
  *
  * Итог звонка кладёт письмо в очередь `system_jobs`, отправляет фон раз в 2 минуты.
- * Без проверки письмо не уходит: Claude недоступен — ждёт, через сутки или если
- * Claude не пропустил — пишем менеджеру. Журнал отправок — `client_email_sends`,
+ * Без проверки письмо не уходит: GPT недоступен — ждёт, через сутки или если
+ * GPT не пропустил — пишем менеджеру. Журнал отправок — `client_email_sends`,
  * второй раз то же письмо не уйдёт (ключ — номер звонка).
  */
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { supabase } from '@/utils/supabase';
-import { getClaudeClient, isClaudeConfigured } from '@/utils/anthropic';
+import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
+import { modelTuning } from '@/lib/ai/model-compat';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { sendClientLetter } from '@/lib/client-contact';
 import { sendNotification } from '@/lib/notify/send';
@@ -27,7 +27,7 @@ import {
     type LetterKind,
 } from '@/lib/sales-rop/vasilisa-letter-rules';
 
-const MODEL = 'claude-opus-5-5';
+const MODEL = 'gpt-5.5';
 
 export type VasilisaLetterJob = {
     taskId: number;
@@ -59,6 +59,17 @@ const Review = z.object({
     subject: z.string(),
     text: z.string(),
 });
+const REVIEW_SCHEMA = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['decision', 'reason', 'subject', 'text'],
+    properties: {
+        decision: { type: 'string', enum: ['send', 'hold'] },
+        reason: { type: 'string' },
+        subject: { type: 'string' },
+        text: { type: 'string' },
+    },
+};
 
 const REVIEW_PROMPT = `Ты проверяешь письмо, которое голосовая помощница Василиса завода ЗМК отправит клиенту после телефонного звонка. Письмо уйдёт сразу после тебя, человек его уже не увидит.
 
@@ -74,38 +85,27 @@ const REVIEW_PROMPT = `Ты проверяешь письмо, которое г
 decision = "hold", если письмо отправлять нельзя: клиент не просил и не соглашался на письмо, просил больше не беспокоить, жаловался, просил расчёт, счёт, чертёж или КП, либо продиктованный в звонке адрес явно не совпадает с адресом получателя. Тогда в reason — одна понятная фраза менеджеру, почему. Иначе decision = "send", а в reason — что исправлено, или пусто.
 В subject и text всегда верни готовое письмо целиком.`;
 
-/** Проверка Claude. Бросает ошибку, если он недоступен, — письмо ждёт. */
+/** Проверка GPT. Бросает ошибку, если он недоступен, — письмо ждёт. */
 export async function reviewLetter(draft: LetterDraft, ctx: { to: string; dialog: VasilisaLetterJob['dialog'] }) {
     const talk = ctx.dialog.map((d) => `${d.who === 'bot' ? 'Василиса' : 'Клиент'}: ${d.text}`).join('\n');
-    const res = await getClaudeClient().beta.messages.parse({
+    const res = await getOpenAIClient().chat.completions.create({
         model: MODEL,
-        max_tokens: 16000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
-        system: REVIEW_PROMPT,
-        messages: [{
-            role: 'user',
-            content: `<звонок>\n${talk}\n</звонок>\n\n<получатель>${ctx.to}</получатель>\n\n<тема>${draft.subject}</тема>\n<текст>\n${draft.text}\n</текст>`,
-        }],
-        output_config: { effort: 'medium', format: betaZodOutputFormat(Review) },
-    });
-    const u = res.usage;
-    const cached = u.cache_read_input_tokens ?? 0;
-    await recordAiUsage({
-        agentId: AiAgent.SALES_ANALYST,
-        model: res.model,
-        usage: {
-            prompt_tokens: u.input_tokens + cached + (u.cache_creation_input_tokens ?? 0),
-            completion_tokens: u.output_tokens,
-            prompt_tokens_details: { cached_tokens: cached },
-        },
-        purpose: 'vasilisa_letter_check',
-    });
-    if (res.stop_reason === 'refusal') {
+        ...modelTuning({ model: MODEL, maxTokens: 8000, reasoningEffort: 'medium' }),
+        response_format: { type: 'json_schema', json_schema: { name: 'letter_review', strict: true, schema: REVIEW_SCHEMA } },
+        messages: [
+            { role: 'system', content: REVIEW_PROMPT },
+            {
+                role: 'user',
+                content: `<звонок>\n${talk}\n</звонок>\n\n<получатель>${ctx.to}</получатель>\n\n<тема>${draft.subject}</тема>\n<текст>\n${draft.text}\n</текст>`,
+            },
+        ],
+    }, { timeout: 60_000, maxRetries: 1 });
+    await recordAiUsage({ agentId: AiAgent.SALES_ANALYST, model: res.model, usage: res.usage, purpose: 'vasilisa_letter_check' });
+    const message = res.choices[0]?.message;
+    if (message?.refusal) {
         return { decision: 'hold' as const, reason: 'проверка не смогла прочитать письмо', ...draft };
     }
-    if (!res.parsed_output) throw new Error(`Claude не дал ответа: ${res.stop_reason}`);
-    return res.parsed_output;
+    return Review.parse(JSON.parse(message?.content ?? ''));
 }
 
 async function cardEmail(clientId: number): Promise<string | null> {
@@ -139,7 +139,7 @@ export async function processVasilisaLetter(job: VasilisaLetterJob, now = new Da
 
     const to = validEmail(job.email) ?? await cardEmail(job.clientId);
     if (!to) return toManager('в карточке клиента нет почты');
-    if (!isClaudeConfigured()) return wait('проверка писем не подключена');
+    if (!isOpenAIConfigured()) return wait('проверка писем не подключена');
 
     const draft = letterDraft({ kind: job.kind, name: job.name, bought: job.bought, sameDay: localToday(called) === localToday(now) });
     let review: Awaited<ReturnType<typeof reviewLetter>>;
@@ -161,7 +161,7 @@ export async function processVasilisaLetter(job: VasilisaLetterJob, now = new Da
             subject: ready.subject,
             html: withSignature(letterHtml(ready.text), vasilisaSignature(), true),
             fromName: 'Василиса, компания ЗМК',
-            sentBy: 'Василиса (проверил Claude)',
+            sentBy: 'Василиса (проверил GPT)',
             clientKey: `vasilisa-letter-${job.taskId}`,
         });
     } catch (e: any) {

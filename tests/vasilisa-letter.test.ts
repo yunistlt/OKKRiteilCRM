@@ -1,11 +1,11 @@
-/** Письмо Василисы после звонка: без проверки Claude не уходит, лишнего не обещает, дважды не шлёт. */
+/** Письмо Василисы после звонка: без проверки GPT не уходит, лишнего не обещает, дважды не шлёт. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { letterDraft, letterHtml, letterKind, letterProblem, validEmail } from '@/lib/sales-rop/vasilisa-letter-rules';
 
 const s = vi.hoisted(() => ({ sent: [] as any[], notes: [] as string[], asked: [] as any[], key: true, card: 'btr@mail.ru' as string | null, answer: null as any }));
-vi.mock('@/utils/anthropic', () => ({
-    isClaudeConfigured: () => s.key,
-    getClaudeClient: () => ({ beta: { messages: { parse: async (q: any) => { s.asked.push(q); if (s.answer instanceof Error) throw s.answer; return s.answer; } } } }),
+vi.mock('@/utils/openai', () => ({
+    isOpenAIConfigured: () => s.key,
+    getOpenAIClient: () => ({ chat: { completions: { create: async (q: any) => { s.asked.push(q); if (s.answer instanceof Error) throw s.answer; return s.answer; } } } }),
 }));
 vi.mock('@/utils/supabase', () => ({ supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { email: s.card }, error: null }) }) }) }) } }));
 vi.mock('@/lib/ai-usage', () => ({ AiAgent: {}, recordAiUsage: async () => {} }));
@@ -21,7 +21,7 @@ const job = (over: any = {}) => ({
 }) as any;
 const reply = (over: any = {}) => {
     const d = letterDraft({ kind: 'write', bought: job().bought, sameDay: true });
-    return { model: 'm', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 }, parsed_output: { decision: 'send', reason: '', ...d, ...over } };
+    return { model: 'm', choices: [{ message: { content: JSON.stringify({ decision: 'send', reason: '', ...d, ...over }) } }] };
 };
 beforeEach(() => { s.sent = []; s.notes = []; s.asked = []; s.key = true; s.card = 'btr@mail.ru'; s.answer = reply(); });
 
@@ -41,18 +41,18 @@ describe('нужно ли письмо', () => {
 });
 
 describe('отправка', () => {
-    it('уходит исправленный Claude текст, с подписью и каталогом', async () => {
+    it('уходит исправленный GPT текст, с подписью и каталогом', async () => {
         s.answer = reply({ subject: 'ЗМК: вы просили написать', reason: 'поправил тему' });
         expect((await processVasilisaLetter(job(), NOW)).status).toBe('sent');
         expect(s.sent[0]).toMatchObject({ to: 'btr@mail.ru', subject: 'ЗМК: вы просили написать', clientKey: 'vasilisa-letter-7' });
         expect(s.sent[0].html).toContain('/katalog');
-        expect(s.asked[0].messages[0].content).toContain('напишите на почту');
+        expect(s.asked[0].messages[1].content).toContain('напишите на почту');
     });
     it('продиктованный адрес важнее карточки', async () => {
         await processVasilisaLetter(job({ email: 'new@zavod.ru' }), NOW);
         expect(s.sent[0].to).toBe('new@zavod.ru');
     });
-    it('Claude не подключён или не ответил — письмо ждёт, через сутки пишем менеджеру', async () => {
+    it('GPT не подключён или не ответил — письмо ждёт, через сутки пишем менеджеру', async () => {
         s.key = false;
         expect((await processVasilisaLetter(job(), NOW)).status).toBe('wait');
         s.key = true; s.answer = new Error('503');
@@ -62,15 +62,15 @@ describe('отправка', () => {
         expect(s.notes).toHaveLength(1);
         expect(s.sent).toHaveLength(0);
     });
-    it('Claude не пропустил, отказался или дописал цену — клиенту не уходит', async () => {
-        for (const a of [reply({ decision: 'hold', reason: 'просил счёт' }), { ...reply(), stop_reason: 'refusal', parsed_output: null }, reply({ text: `${reply().parsed_output.text} Скидка 15%.` })]) {
+    it('GPT не пропустил, отказался или дописал цену — клиенту не уходит', async () => {
+        for (const a of [reply({ decision: 'hold', reason: 'просил счёт' }), { model: 'm', choices: [{ message: { refusal: 'нет', content: null } }] }, reply({ text: `${letterDraft({ kind: 'write', sameDay: true }).text} Скидка 15%.` })]) {
             s.answer = a;
             expect((await processVasilisaLetter(job(), NOW)).status).toBe('manager');
         }
         expect(s.sent).toHaveLength(0);
         expect(s.notes[0]).toContain('просил счёт');
     });
-    it('почты нет — сообщаем менеджеру, Claude не зовём', async () => {
+    it('почты нет — сообщаем менеджеру, GPT не зовём', async () => {
         s.card = null;
         expect((await processVasilisaLetter(job(), NOW)).status).toBe('manager');
         expect(s.asked).toHaveLength(0);
