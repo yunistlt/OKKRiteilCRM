@@ -26,11 +26,8 @@ export type ContactLogEvent = {
     by: string | null;
     nextContactAt?: string | null;
     answered?: boolean;
-<<<<<<< HEAD
     phone?: string | null;
-=======
     marks?: LetterMarks | null;
->>>>>>> origin/main
 };
 
 const KIND_LABEL: Record<ContactLogEvent['kind'], string> = {

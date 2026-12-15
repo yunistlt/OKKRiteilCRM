@@ -225,13 +225,10 @@ export type ClientContactEvent = {
     nextContactAt?: string | null;
     /** Для звонка — дозвонились ли. */
     answered?: boolean;
-<<<<<<< HEAD
     /** Для звонка — куда звонили: по нему отмечают «не тот номер». */
     phone?: string | null;
-=======
     /** Для письма — открыл ли клиент; null — письмо ушло без отметки. */
     marks?: LetterMarks | null;
->>>>>>> origin/main
 };
 
 function duration(seconds: number | null): string {
