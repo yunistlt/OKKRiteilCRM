@@ -22,7 +22,7 @@ vi.mock('@/utils/supabase', () => ({
     },
 }));
 
-import { managerSignature, withSignature } from '@/lib/templates/signature';
+import { managerSignature, withCatalog, withSignature } from '@/lib/templates/signature';
 
 describe('каталог в письме', () => {
     it('кнопка есть в письме с подписью', async () => {
@@ -45,6 +45,24 @@ describe('каталог в письме', () => {
     it('без менеджера письмо всё равно с каталогом', () => {
         const text = withSignature('Здравствуйте!', null, false);
         expect(text).toContain('/katalog');
+    });
+
+    it('письма Елены и бота тоже с каталогом', async () => {
+        const { readFileSync } = await import('node:fs');
+        for (const file of ['app/api/widget/wishlist-email/route.ts', 'app/api/cron/lead-reminders/route.ts', 'lib/sales-bot/outreach.ts']) {
+            expect(readFileSync(file, 'utf8'), file).toContain('${catalogButtonHtml}');
+        }
+
+        const { composeInviteEmail } = await import('@/lib/sales-bot/outreach');
+        const { html } = composeInviteEmail({ orderId: 1, number: '1', firstName: null, siteBaseUrl: 'https://zmktlt.ru' });
+        expect(html.match(/\/katalog"/g)).toHaveLength(1);
+    });
+
+    it('по умолчанию: нет каталога — добавили, есть — не удвоили, из цитаты не считаем', async () => {
+        const count = (html: string) => (html.match(/\/katalog"/g) ?? []).length;
+        expect(count(withCatalog('<p>Добрый день!</p>'))).toBe(1);
+        expect(count(withCatalog(withSignature('<p>Добрый день!</p>', await managerSignature(119), true)))).toBe(1);
+        expect(count(withCatalog('<p>Ответ</p><blockquote><a href="https://okk.zmksoft.com/katalog">старое</a></blockquote>'))).toBe(2);
     });
 
     it('своя подпись модели не удваивается', async () => {

@@ -3,6 +3,7 @@ import { reopenSessionForLead, shouldReopenSessionForLead } from '@/lib/leads/re
 import { supabase } from '@/utils/supabase';
 import nodemailer from 'nodemailer';
 import { withOpenMarks } from '@/lib/email/open-marks';
+import { catalogButtonHtml } from '@/lib/templates/signature';
 import { checkRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
@@ -80,6 +81,7 @@ function buildEmailHtml(products: (ProductItem | string)[]): string {
           <a href="https://zmktlt.ru" style="display:inline-block;background:#10b981;color:#fff;text-decoration:none;padding:12px 28px;border-radius:10px;font-size:14px;font-weight:600;">
             Вернуться на сайт →
           </a>
+          <p style="margin:16px 0 0;">${catalogButtonHtml}</p>
           <p style="margin:24px 0 0;font-size:13px;color:#94a3b8;line-height:1.6;">
             Если у вас есть технические вопросы или нужен расчёт — просто ответьте на это письмо, я подберу подходящие модели.<br><br>
             С уважением,<br><strong>Елена</strong><br>Продуктолог ЗМК

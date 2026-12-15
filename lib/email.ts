@@ -6,6 +6,7 @@ import { htmlToPlainText } from '@/lib/email/html-text';
 import { brandAttachment, wrapInBrand } from '@/lib/email-brand';
 import { appendToSentFolder } from './email/imap';
 import { messageIdOf, withOpenMarks } from './email/open-marks';
+import { withCatalog } from './templates/signature';
 
 /**
  * Общая отправка писем через Yandex SMTP (как в app/api/widget/wishlist-email).
@@ -175,24 +176,25 @@ export async function sendTrackedEmail(
     const token = randomUUID();
     const messageId = messageIdOf(token);
     const date = new Date();
-    const branded = wrapInBrand(linkifyHtml(input.html));
+    const html = withCatalog(linkifyHtml(input.html));
+    const branded = wrapInBrand(html);
 
     /**
      * Письмо клиенту и копия в «Отправленные» отличаются одним: в копии нет
      * отметки об открытии. Иначе менеджер открывал бы её в нашем ящике, а ОКК
      * считал, что письмо прочитал клиент.
      */
-    const compose = (html: string): Promise<Buffer> => {
+    const compose = (letter: string): Promise<Buffer> => {
         const composer = new MailComposer({
             from: `"${fromName}" <${user}>`,
             to: input.to,
             ...(input.cc?.length ? { cc: input.cc.join(', ') } : {}),
             ...(input.bcc?.length ? { bcc: input.bcc.join(', ') } : {}),
             subject,
-            html,
+            html: letter,
             // Текстовая часть обязательна: без неё письмо в папке «Отправленные»
             // лежит одним HTML, и лента переписки по заказу показывает пустоту.
-            text: htmlToPlainText(input.html),
+            text: htmlToPlainText(html),
             replyTo: input.replyTo,
             messageId,
             date,

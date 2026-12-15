@@ -72,6 +72,17 @@ describe('отметки в письме', () => {
     });
 });
 
+describe('каталог по умолчанию', () => {
+    it('письмо без каталога уходит с каталогом — и клиенту, и в копию', async () => {
+        vi.stubEnv('SMTP_USER', 'rop@zmktlt.ru');
+        vi.stubEnv('SMTP_PASS', 'test');
+        const { sendTrackedEmail } = await import('@/lib/email');
+        const res = await sendTrackedEmail({ to: 'a@b.ru', subject: 'Тема', html: '<p>Добрый день!</p>' });
+        expect(decode(h.sent[0])).toContain(`/katalog?p=${res.messageId!.slice(1, 37)}`);
+        expect(decode(h.copies[0])).toContain('/katalog"');
+    });
+});
+
 describe('запись отметки', () => {
     it('чужой номер в базу не идёт, а картинка всё равно отдаётся', async () => {
         expect(letterToken("x' or 1=1")).toBeNull();
