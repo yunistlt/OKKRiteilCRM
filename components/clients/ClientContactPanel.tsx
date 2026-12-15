@@ -251,7 +251,8 @@ export default function ClientContactPanel({
                 <span className="truncate text-[11px] text-gray-500">{canMail ? 'звонок или письмо + итог закрывают задачу развития' : 'разговор + итог закрывают задачу развития'}</span>
             </div>
 
-            <div className="grid grid-cols-1 gap-px bg-gray-200 lg:grid-cols-3">
+            {/* «Позвонить» шире за счёт «Итога»: на 13 дюймах не было видно имени рядом с номером. */}
+            <div className="grid grid-cols-1 gap-px bg-gray-200 lg:grid-cols-[minmax(0,calc(33.333%+15px))_minmax(0,1fr)_minmax(0,calc(33.333%-15px))]">
                 {/* Позвонить */}
                 <div data-train="client-call" className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Позвонить</div>
