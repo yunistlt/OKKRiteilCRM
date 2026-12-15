@@ -32,7 +32,6 @@ export interface RoutingResult {
     current_status_name?: string;
     current_status_color?: string;
     total_sum?: number;
-    retail_crm_url?: string;
     to_status: string;
     to_status_name?: string;
     confidence: number;

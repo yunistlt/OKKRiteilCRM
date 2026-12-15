@@ -168,7 +168,7 @@ export async function POST(request: Request) {
         // 1. Fetch orders in "Согласование отмены" status
         const { data: orders, error: fetchError } = await supabase
             .from('orders')
-            .select('id, status, totalsumm')
+            .select('id, status, totalsumm, raw_payload, managers ( first_name, last_name )')
             .eq('status', 'soglasovanie-otmeny')
             .limit(options.limit!);
 
@@ -183,53 +183,23 @@ export async function POST(request: Request) {
 
         console.log(`[AIRouter] Processing ${orders.length} orders...`);
 
-        const retailCrmBaseUrl = process.env.RETAILCRM_URL || process.env.RETAILCRM_BASE_URL;
-
         // 2. Process each order
         const results: RoutingResult[] = [];
 
         for (const order of orders) {
             try {
-                // ... (existing processing code) ...
-
-                // 2a. Fetch fresh data from RetailCRM
-                const baseUrl = (process.env.RETAILCRM_URL || process.env.RETAILCRM_BASE_URL)?.replace(/\/$/, '');
-                const apiKey = (process.env.RETAILCRM_API_KEY || process.env.RETAILCRM_KEY)?.trim();
-
-                if (!baseUrl || !apiKey) {
-                    throw new Error(`RetailCRM configuration missing (URL: ${!!baseUrl}, Key: ${!!apiKey})`);
-                }
-
-                let fetchResponse = await fetch(
-                    `${baseUrl}/api/v5/orders?apiKey=${apiKey}&filter[ids][]=${order.id}&limit=20`
-                );
-                let fetchData = await fetchResponse.json();
-
-                if (!fetchData.success || !fetchData.orders || fetchData.orders.length === 0) {
-                    console.log(`[AIRouter] Order ${order.id} not found by ID, trying by Number...`);
-                    fetchResponse = await fetch(
-                        `${baseUrl}/api/v5/orders?apiKey=${apiKey}&filter[numbers][]=${order.id}&limit=20`
-                    );
-                    fetchData = await fetchResponse.json();
-                }
-
-                if (!fetchData.success || !fetchData.orders || fetchData.orders.length === 0) {
-                    console.log(`[AIRouter] Order ${order.id} deleted in RetailCRM. Removing from local DB...`);
-                    await supabase.from('orders').delete().eq('id', order.id);
-                    continue;
-                }
-
-                // Ensure we use the same key for the update part later
-                (order as any)._apiKey = apiKey;
-                (order as any)._baseUrl = baseUrl;
-
-                const retailcrmOrder = fetchData.orders[0];
-                const orderSite = retailcrmOrder.site;
-                const comment = retailcrmOrder.managerComment || '';
-                const freshStatus = retailcrmOrder.status;
+                /**
+                 * Заказ читаем у себя. Раньше его искали в RetailCRM, и, если там не
+                 * находили, УДАЛЯЛИ из нашей базы, а статус и комментарий брали из
+                 * архива поверх наших. Заказов, заведённых в ОКК, там нет вообще.
+                 */
+                const ownOrder = (order.raw_payload ?? {}) as any;
+                const manager = order.managers as any;
+                const comment = ownOrder.managerComment || '';
+                const freshStatus = order.status;
 
                 // Extra details from Custom Fields
-                const cfs = retailcrmOrder.customFields || {};
+                const cfs = ownOrder.customFields || {};
                 
                 // Debug log for category field discovery
                 if (Object.keys(cfs).length > 0) {
@@ -242,30 +212,18 @@ export async function POST(request: Request) {
                 const prichinaValue = await humanCustomField(cfs, ['prichiny_otmeny']);
 
                 const extraData = {
-                    manager_name: retailcrmOrder.manager?.firstName 
-                        ? `${retailcrmOrder.manager.lastName || ''} ${retailcrmOrder.manager.firstName}`.trim() 
+                    manager_name: manager?.first_name
+                        ? `${manager.last_name || ''} ${manager.first_name}`.trim()
                         : (cfs.change_name_manager || 'Не назначен'),
-                    country: retailcrmOrder.countryIso || 'RU',
+                    country: ownOrder.countryIso || 'RU',
                     category: catValue,
                     purchase_form: pfValue,
                     sphere: sphValue,
-                    client_comment: retailcrmOrder.customerComment || '',
-                    manager_comment: retailcrmOrder.managerComment || '',
+                    client_comment: ownOrder.customerComment || '',
+                    manager_comment: ownOrder.managerComment || '',
                     logistic_comment: cfs.komment_diveleri || '',
                     cancellation_reason: prichinaValue
                 };
-
-                // 2b. Validate Status Regularity (Fix Stale Data)
-                // If the order in CRM is NOT 'soglasovanie-otmeny', we shouldn't route it.
-                // We must update our local DB and skip this order.
-                if (freshStatus !== 'soglasovanie-otmeny') {
-                    console.log(`[AIRouter] Order ${order.id} is '${freshStatus}' in CRM (DB said '${order.status}'). Updating DB and skipping.`);
-                    await supabase
-                        .from('orders')
-                        .update({ status: freshStatus })
-                        .eq('id', order.id);
-                    continue;
-                }
 
                 // 2c. Gather Triple Check Audit Context
                 const auditContext = await getAuditContext(Number(order.id));
@@ -273,7 +231,7 @@ export async function POST(request: Request) {
                 // Prepare system context for AI to handle chronology correctly
                 const systemContext = {
                     currentTime: new Date().toISOString(),
-                    orderUpdatedAt: retailcrmOrder.statusUpdatedAt || retailcrmOrder.updatedAt || new Date().toISOString()
+                    orderUpdatedAt: ownOrder.statusUpdatedAt || ownOrder.updatedAt || new Date().toISOString()
                 };
 
                 // NEW LOGIC (11.04.2026): Cancellation Reason Verification
@@ -293,7 +251,7 @@ export async function POST(request: Request) {
                 let annaInsights = metricsData?.insights || null;
 
                 // 2e. Elena's Product Reality Check (NEW)
-                const itemNames = (retailcrmOrder.items || []).map((item: any) => item.offer?.name).filter(Boolean);
+                const itemNames = (ownOrder.items || []).map((item: any) => item.offer?.name).filter(Boolean);
                 const elenaKnowledge = await Productologist.getProductsKnowledge(itemNames);
 
                 // 2f. Analyze with AI (pass allowed statuses for routing + contexts + custom prompt + annaInsights + chosenReason + elenaKnowledge)
@@ -350,6 +308,7 @@ export async function POST(request: Request) {
                         const applied = await editOrder(Number(order.id), {
                             statusCode: decision.target_status,
                             managerComment: newComment,
+                            actorBot: 'ИИ: разбор отмен',
                         });
 
                         if (!applied.ok) {
@@ -373,7 +332,7 @@ export async function POST(request: Request) {
 
                     } catch (apiError: any) {
                         error = apiError.message;
-                        console.error(`[AIRouter] RetailCRM API error for order ${order.id}:`, apiError);
+                        console.error(`[AIRouter] не записан статус заказа ${order.id}:`, apiError);
                     }
                 }
 
@@ -385,7 +344,6 @@ export async function POST(request: Request) {
                     current_status_name: statusMap.get(freshStatus) || freshStatus,
                     current_status_color: statusColorMap.get(freshStatus) || '#f3f4f6',
                     total_sum: order.totalsumm || 0,
-                    retail_crm_url: retailCrmBaseUrl,
                     to_status: decision.target_status,
                     to_status_name: statusMap.get(decision.target_status) || decision.target_status,
                     confidence: decision.confidence,
@@ -422,7 +380,6 @@ export async function POST(request: Request) {
                     current_status_name: statusMap.get(order.status) || order.status,
                     current_status_color: statusColorMap.get(order.status) || '#f3f4f6',
                     total_sum: order.totalsumm || 0,
-                    retail_crm_url: retailCrmBaseUrl,
                     to_status: 'otmenen-propala-neobkhodimost',
                     to_status_name: statusMap.get('otmenen-propala-neobkhodimost') || 'Пропала необходимость',
                     confidence: 0,

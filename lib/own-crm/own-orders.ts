@@ -23,7 +23,8 @@ import { supabase } from '@/utils/supabase';
 import { orderTotal, validateNewOrder, type NewOrder, type NewOrderItem, type CreatedOrder } from './create-order';
 import { loadClientRequisites, toOrderContragent } from './client-requisites';
 import { itemDiscountPerUnit, itemPriceWithDiscount, orderTotals } from './discount';
-import { customFieldValueName, itemLabel, managerValue, moneyValue, statusName, statusValue, writeOwnHistory, type HistoryEntry } from './history-write';
+import { entityName } from './field-names';
+import { changedEntry, customFieldValueName, itemLabel, managerValue, moneyValue, statusName, statusValue, writeOwnHistory, type HistoryEntry } from './history-write';
 import { OWN_ID_BASE, defaultOrderSite, nextOwnOrderNumber, ownItemIds } from './own-order-insert';
 
 /**
@@ -448,6 +449,12 @@ export async function editOwnOrder(
     }
 
     history.push(...contactHistory(before, edit), ...deliveryHistory(before, edit), ...discountHistory(before, edit));
+    // Способ оформления — словами из справочника, а не кодом.
+    for (const entry of history) {
+        if (entry.field !== 'order_method') continue;
+        entry.oldValue = await entityName('orderMethod', entry.oldValue);
+        entry.newValue = await entityName('orderMethod', entry.newValue);
+    }
 
     await writeOwnHistory(
         rowId,
@@ -473,6 +480,7 @@ const CONTACT_HISTORY: Record<string, string> = {
     phone: 'phone',
     additionalPhone: 'additional_phone',
     email: 'email',
+    orderMethod: 'order_method',
 };
 
 /**
@@ -483,7 +491,7 @@ export function contactHistory(before: any, edit: { contact?: Record<string, unk
     return Object.entries(CONTACT_HISTORY).flatMap(([key, field]) => {
         const next = edit.contact?.[key];
         if (next === undefined) return [];
-        return changed(field, before?.[key], next);
+        return changedEntry(field, before?.[key], next);
     });
 }
 
@@ -491,11 +499,11 @@ export function deliveryHistory(before: any, edit: { delivery?: Record<string, u
     const d = edit.delivery ?? {};
     const was = before?.delivery ?? {};
     return [
-        ...(d.address !== undefined ? changed('delivery_address', was.address?.text, d.address) : []),
-        ...(d.region !== undefined ? changed('delivery_address.region', was.address?.region, d.region) : []),
-        ...(d.city !== undefined ? changed('delivery_address.city', was.address?.city, d.city) : []),
-        ...(d.index !== undefined ? changed('delivery_address.index', was.address?.index, d.index) : []),
-        ...(d.cost !== undefined ? changed('delivery_cost', Number(was.cost) || 0, Number(d.cost) || 0) : []),
+        ...(d.address !== undefined ? changedEntry('delivery_address', was.address?.text, d.address) : []),
+        ...(d.region !== undefined ? changedEntry('delivery_address.region', was.address?.region, d.region) : []),
+        ...(d.city !== undefined ? changedEntry('delivery_address.city', was.address?.city, d.city) : []),
+        ...(d.index !== undefined ? changedEntry('delivery_address.index', was.address?.index, d.index) : []),
+        ...(d.cost !== undefined ? changedEntry('delivery_cost', Number(was.cost) || 0, Number(d.cost) || 0) : []),
     ];
 }
 
@@ -505,17 +513,10 @@ export function discountHistory(
 ): HistoryEntry[] {
     return [
         ...(edit.discountAmount !== undefined
-            ? changed('discount_manual_amount', Number(before?.discountManualAmount) || 0, Number(edit.discountAmount) || 0) : []),
+            ? changedEntry('discount_manual_amount', Number(before?.discountManualAmount) || 0, Number(edit.discountAmount) || 0) : []),
         ...(edit.discountPercent !== undefined
-            ? changed('discount_manual_percent', Number(before?.discountManualPercent) || 0, Number(edit.discountPercent) || 0) : []),
+            ? changedEntry('discount_manual_percent', Number(before?.discountManualPercent) || 0, Number(edit.discountPercent) || 0) : []),
     ];
-}
-
-/** Запись, только если значение правда изменилось: карточка шлёт поля и без правки. */
-function changed(field: string, was: unknown, now: unknown): HistoryEntry[] {
-    const a = String(was ?? '').trim();
-    const b = String(now ?? '').trim();
-    return a === b ? [] : [{ field, oldValue: a || null, newValue: b || null }];
 }
 
 /**

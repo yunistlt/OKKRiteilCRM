@@ -6,6 +6,7 @@
  */
 import { isClientDevManager } from '@/lib/client-dev-managers';
 import { supabase } from '@/utils/supabase';
+import { changedEntry, writeOwnHistory } from './history-write';
 import { editOwnOrder } from './own-orders';
 import { prependComment } from './comment-entries';
 import { resolveOrderRef } from './order-ref';
@@ -98,6 +99,9 @@ export type EditResult =
     | { ok: true; changed: string[] }
     | { ok: false; reason: string };
 
+/** Единица срока изготовления словами — для истории заказа. */
+const DAYS_UNIT_NAMES: Record<string, string> = { rabochie: 'рабочие дни', kalendarnye: 'календарные дни' };
+
 /** Что именно меняем — человеческим языком, для ленты событий и ответа. */
 export function describeEdit(edit: OrderEdit): string[] {
     const changed: string[] = [];
@@ -154,7 +158,7 @@ async function findOrder(orderKey: number | string) {
 
     const { data } = await supabase
         .from('orders')
-        .select('id, order_id, number, site, is_own, status, manager_id, card_id:raw_payload->customer->>id')
+        .select('id, order_id, number, site, is_own, status, manager_id, srok_izgot_edinica, prichina_otmeny_text, card_id:raw_payload->customer->>id')
         .eq('id', ref.id)
         .maybeSingle();
 
@@ -219,6 +223,18 @@ export async function editOrder(orderKey: number, edit: OrderEdit): Promise<Edit
                 ...(edit.cancelReasonText !== undefined ? { prichina_otmeny_text: edit.cancelReasonText || null } : {}),
             })
             .eq('order_id', (order as any).order_id ?? orderKey);
+        await writeOwnHistory(
+            Number((order as any).order_id ?? orderKey),
+            [
+                ...(edit.productionDaysUnit !== undefined
+                    ? changedEntry('production_days_unit', DAYS_UNIT_NAMES[(order as any).srok_izgot_edinica] ?? null, DAYS_UNIT_NAMES[edit.productionDaysUnit ?? ''] ?? null) : []),
+                ...(edit.cancelReasonText !== undefined
+                    ? changedEntry('cancel_reason_text', (order as any).prichina_otmeny_text, edit.cancelReasonText) : []),
+            ],
+            Number(edit.actorId) || null,
+            edit.actorBot ?? null,
+            edit.actorName ?? null,
+        );
     }
 
     /**
