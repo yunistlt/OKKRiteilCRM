@@ -32,6 +32,9 @@ VAD_BYTES = 512  # VAD на 8 кГц ест по 256 отсчётов (32 мс)
 YANDEX_MODEL = os.environ.get("BOT_TTS_MODEL", "livetts")
 YANDEX_VOICE = os.environ.get("BOT_VOICE", "irina")
 # Темп речи: 1.0 — обычный. Владелец просил +30 % (13.12.2026), у LiveTTS потолок 1.2.
+# Манера голоса: neutral (обычная), sales, support, narrator, formal. Пусто — как отдаёт Яндекс по умолчанию.
+YANDEX_ROLE = os.environ.get("BOT_ROLE", "")
+ROLES = {"neutral", "sales", "support", "narrator", "formal"}
 YANDEX_SPEED = float(os.environ.get("BOT_SPEED", "1.2"))
 LLM_MODEL = os.environ.get("BOT_LLM", "yandexgpt-5.1/latest")  # 0,3–0,4 с на ответ (замер 13.12.2026)
 MAX_TURNS = 10
@@ -126,10 +129,12 @@ def yandex_post(url: str, body: dict, timeout=20):
 
 # ---------- голос ----------
 
-def tts_stream(text: str):
+def tts_stream(text: str, role: str = ""):
     """Яндекс SpeechKit v3 отдаёт звук кусками — отдаём их по мере прихода."""
+    role = role or YANDEX_ROLE
+    hints = [{"voice": YANDEX_VOICE}, {"speed": YANDEX_SPEED}] + ([{"role": role}] if role else [])
     with yandex_post("https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis", {
-        "model": YANDEX_MODEL, "text": text, "hints": [{"voice": YANDEX_VOICE}, {"speed": YANDEX_SPEED}],
+        "model": YANDEX_MODEL, "text": text, "hints": hints,
         "outputAudioSpec": {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": SR}},
     }) as resp:
         for raw in resp:
@@ -141,8 +146,10 @@ def tts_stream(text: str):
                 yield base64.b64decode(data)
 
 
-def tts_cache_file(text: str) -> Path:
-    return TTS_CACHE / (hashlib.sha1(f"{YANDEX_MODEL}|{YANDEX_VOICE}|{YANDEX_SPEED}|{text}".encode()).hexdigest() + ".pcm")
+def tts_cache_file(text: str, role: str = "") -> Path:
+    role = role or YANDEX_ROLE
+    key = f"{YANDEX_MODEL}|{YANDEX_VOICE}|{YANDEX_SPEED}|{role + '|' if role else ''}{text}"
+    return TTS_CACHE / (hashlib.sha1(key.encode()).hexdigest() + ".pcm")
 
 
 # ---------- слух ----------
@@ -188,7 +195,8 @@ def llm_json(messages: list[dict], max_tokens=150) -> dict:
 def llm_turn(history: list[dict], system: str = SYSTEM) -> dict:
     data = llm_json([{"role": "system", "content": system}] + history)
     return {"say": str(data.get("say") or "").strip(), "end": bool(data.get("end")), "transfer": bool(data.get("transfer")),
-            "to": str(data.get("to") or "").strip()}
+            "to": str(data.get("to") or "").strip(),
+            "tone": data.get("tone") if data.get("tone") in ROLES else ""}
 
 
 # ---------- кто свободен (ОКК спрашивает Телфин) ----------
@@ -281,12 +289,12 @@ class Call:
         self.closed = True
         await self.inbox.put(None)
 
-    async def speak(self, text: str) -> bytes | None:
+    async def speak(self, text: str, role: str = "") -> bytes | None:
         """Говорит фразу. Если клиент перебил — замолкает и отдаёт начало его речи."""
-        self.log.append({"who": "bot", "text": text, "t": self.t()})
+        self.log.append({"who": "bot", "text": text, "t": self.t(), **({"tone": role} if role else {})})
         loop = asyncio.get_running_loop()
         audio: asyncio.Queue[bytes | None] = asyncio.Queue()
-        cache = tts_cache_file(text)
+        cache = tts_cache_file(text, role)
 
         if cache.exists():
             audio.put_nowait(cache.read_bytes())
@@ -295,7 +303,7 @@ class Call:
             def produce():
                 got = bytearray()
                 try:
-                    for chunk in tts_stream(text):
+                    for chunk in tts_stream(text, role):
                         got += chunk
                         loop.call_soon_threadsafe(audio.put_nowait, chunk)
                     cache.write_bytes(bytes(got))
@@ -418,6 +426,9 @@ class Call:
         self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
         if task:
             (TASKS / f"{self.id}.started").write_text(str(time.time()))
+        # Длинный вопрос второй раз не зачитываем: {вопрос: короткая замена}.
+        short = {q: s for q, s in (texts.get("short") or {}).items() if q and s}
+        asked: set[str] = set()
         outcome = "done"
         history: list[dict] = [{"role": "assistant", "content": json.dumps({"say": greeting, "end": False}, ensure_ascii=False)}]
         try:
@@ -456,8 +467,13 @@ class Call:
                     turn = {"say": FALLBACK, "end": False}
                 self.log.append({"who": "llm_ms", "v": int((time.monotonic() - t) * 1000)})
                 say = turn["say"] or FALLBACK
+                for q in asked:
+                    say = say.replace(q, short[q])
+                turn["say"] = say
                 history.append({"role": "assistant", "content": json.dumps(turn, ensure_ascii=False)})
-                barge = await self.speak(say)
+                barge = await self.speak(say, turn.get("tone") or "")
+                if barge is None:  # перебили — клиент мог не дослушать, вопрос можно повторить целиком
+                    asked |= {q for q in short if q in say}
                 # Решила закончить — заканчивает, даже если её перебили: иначе повторяет
                 # прощание по кругу (разбор 14.12.2026: «Ой, извините…» трижды).
                 if turn["end"]:

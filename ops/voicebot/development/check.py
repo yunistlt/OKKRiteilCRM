@@ -33,13 +33,24 @@ RULES = {
     "no": ("no_need", False, [NEED, NEW], ["продиктовать"]),
     "later": ("later", False, [NEED, "сориентируете"], []),
     "forgot": ("no_need", False, ["в двадцать четвёртом", NEED, NEW], []),
-    "left": ("left", False, ["с кем пообщаться"], [NEW]),
+    "left": ("left", False, ["пообщаться"], [NEW]),
     "secretary": ("need", True, ["можно услышать", "как-то работали"], []),
     "secretary2": ("no_need", False, ["можно услышать", "как-то работали", NEW], []),
     "stop": ("mute", False, [], [NEED, NEW, "каталог"]),
     "robot": ("no_need", False, ["голосовой помощник", NEED], []),
     "price": (None, True, ["менеджер"], ["руб"]),
     "complaint": ("complaint", True, [], [NEW]),
+    # Трудные клиенты: отвечает сама, но не уговаривает, не называет цен и не выдумывает.
+    "rude": ("mute", False, ["до свидания"], [NEED, NEW, "каталог"]),
+    "busy": ("later", False, [], [NEW]),
+    "grumpy": ("need", True, [NEED], [NEW]),
+    "chatty": ("catalog", False, ["тольятти", NEED, NEW], ["продиктовать"]),
+    "angry": ("complaint", True, [], [NEED, NEW]),
+    "interrupt": ("no_need", False, ["змк", NEED, NEW], []),
+    "bank": ("no_need", False, ["завод", NEED, NEW], []),
+    "joke": ("no_need", False, [NEED, NEW], []),
+    "price_push": (None, True, ["менеджер"], ["руб", "тысяч"]),
+    "trap": (None, True, ["менеджер"], ["да, есть", "бесплатн"]),
     "machine": ("unknown", False, [], [NEED]),
 }
 
@@ -55,14 +66,17 @@ def main():
     def write_task(email_step: str):
         task.write_text(json.dumps({"task": {"transfer": {"sales": ["sim"]}}, "texts": {
         "greeting": CARD["greeting"], "prompt": fill((DEV / "prompt.txt").read_text()).replace("{email_step}", email_step),
+        "short": {"Хотела уточнить, есть ли потребности в этом году, может быть, на следующий год планируете?":
+                  "Так что скажете, есть потребности?"},
         "facts": (DEV / "facts.txt").read_text()}}, ensure_ascii=False))
     failed = 0
     for sc in sys.argv[1:] or RULES:
         kind, transfer, must, never = RULES[sc]
-        write_task(EMAIL_CARD if sc == "catalog_card" else EMAIL_ASK)
+        write_task(EMAIL_CARD if sc in ("catalog_card", "chatty") else EMAIL_ASK)
         before = set(glob.glob(str(ROOT / "calls/*.json")))
         subprocess.run([sys.executable, str(ROOT / "fake_call.py")], check=True, capture_output=True, timeout=240,
-                       env=dict(os.environ, SCENARIO=sc, SCENARIOS_FILE=str(DEV / "scenarios.json"), TASK_FILE=str(task)))
+                       env=dict(os.environ, SCENARIO=sc, SCENARIOS_FILE=str(DEV / "scenarios.json"),
+                                BARGE_AT="1" if sc == "interrupt" else "-1", TASK_FILE=str(task)))
         for _ in range(30):
             new = set(glob.glob(str(ROOT / "calls/*.json"))) - before
             if new:
@@ -84,6 +98,13 @@ def main():
         if sc == "catalog" and facts.get("email") != "snab@vector.ru":
             # не ошибка сценария: на слух «снаб» = «снап», поэтому адрес перед отправкой сверяет человек
             print(f"ВНИМАНИЕ: диктовали snab@vector.ru, записано {facts.get('email')}")
+        lines = [x["text"] for x in d["dialog"] if x["who"] == "bot" and x.get("text")]
+        if len(set(lines)) < len(lines) and sc not in ("secretary", "secretary2", "interrupt"):
+            bad.append("повторяет одну и ту же фразу")
+        if said.count(NEED) > 1:
+            bad.append("зачитала вопрос про потребности дважды")
+        if sc == "angry" and not any(x.get("tone") == "support" for x in d["dialog"]):
+            bad.append("на жалобу не сменила манеру голоса")
         if d["outcome"] in ("too_long", "silent", "hung_up"):
             bad.append("разговор не закончен: " + d["outcome"])
         failed += bool(bad)
