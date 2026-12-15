@@ -9,8 +9,8 @@ import dispatch
 from dispatch import TASKS, dev_texts
 
 dial = re.sub(r"\D", "", sys.argv[1])
-if not re.fullmatch(r"7\d{10}", dial):
-    sys.exit("номер — 11 цифр, начинается с 7")
+if not re.fullmatch(r"[1-9]\d{9,14}", dial):
+    sys.exit("номер — с кодом страны, без плюса и восьмёрки")
 name, accusative = sys.argv[2], sys.argv[3]
 card = {"who": f"{name}, компания «Вектор». Покупал сушильные шкафы в 2024 году.", "call": name, "accusative": accusative,
         "took": "сушильным шкафам", "forgot": "Вы у нас в двадцать четвёртом году покупали сушильные шкафы.", "email": True}
