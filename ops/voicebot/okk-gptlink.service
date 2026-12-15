@@ -1,0 +1,12 @@
+[Unit]
+Description=Канал Василисы к GPT-Live через сервер в Амстердаме (только api.openai.com:443)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -i /root/.ssh/gptlink -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/root/.ssh/gptlink_known -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -L 127.0.0.1:9443:api.openai.com:443 gptlink@5.129.233.20
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

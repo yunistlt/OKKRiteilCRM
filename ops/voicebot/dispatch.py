@@ -9,14 +9,18 @@
 
 Ключ и адрес ОКК — из /root/stt/worker.env (тот же, что у воркера расшифровки).
 """
-import json, os, shutil, time, urllib.request, uuid
+import json, os, shutil, sys, time, urllib.request, uuid
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent / "development"))
+import texts as dev_texts  # noqa: E402
 
 ROOT = Path(__file__).parent
 TASKS = ROOT / "tasks"
 TASKS.mkdir(exist_ok=True)
 SPOOL = Path("/var/spool/asterisk/outgoing")
 SHARED = Path("/var/spool/voicebot")  # перевод на менеджера: <uuid>.transfer / .whisper.sln / .dial
+DEV_LIMIT = ROOT / "dev-limit"  # число: сколько звонков своим клиентам осталось в пачке
 POLL = 20
 RING_WAIT = 45          # сколько звоним, пока не возьмут трубку
 MAX_CALL = 6 * 60       # дольше бот не говорит (совпадает с BOT_CALL_MAX_MINUTES в ОКК)
@@ -65,11 +69,31 @@ def wait_result(call_id: str, started_at: float) -> dict:
         time.sleep(1)
 
 
+def dev_left() -> int:
+    """Сколько ещё звонков своим клиентам разрешено. Пачку задаёт человек; кончилась — таких звонков нет."""
+    try:
+        return int(DEV_LIMIT.read_text())
+    except (OSError, ValueError):
+        return 0
+
+
 def one_round() -> bool:
-    claim = okk("/api/telphin/voicebot/claim")
+    left = dev_left()
+    claim = okk("/api/telphin/voicebot/claim" + ("?dev=1" if left > 0 else ""))
     task = claim.get("task")
     if not task:
         return False
+    dev = bool((claim.get("texts") or {}).get("facts"))  # свой клиент, а не пропущенный
+    if dev:
+        DEV_LIMIT.write_text(str(left - 1))
+        card = dev_texts.card_for(task["dial"])
+        if not card:  # без карточки Василиса не знает, с кем говорит, — не звоним
+            print("нет карточки клиента, не звоню:", task["id"], flush=True)
+            okk("/api/telphin/voicebot/result", {"taskId": task["id"], "outcome": "failed", "seconds": 0, "facts": {}, "dialog": []})
+            return True
+        claim["texts"] = dev_texts.build(card)
+        if (ROOT / "openai.key").exists():  # живой голос подключён; не ответит — бот скажет обычным
+            claim["texts"]["live"] = dev_texts.build_live(card)
     call_id = str(uuid.uuid4())
     (TASKS / f"{call_id}.json").write_text(json.dumps({"task": task, "texts": claim.get("texts") or {}}, ensure_ascii=False))
     t0 = time.time()
@@ -78,6 +102,8 @@ def one_round() -> bool:
     res = wait_result(call_id, t0)
     outcome = res.get("outcome") or "failed"
     facts = {k: str(v) for k, v in (res.get("facts") or {}).items() if v}
+    if dev:
+        facts = dev_texts.for_okk(facts, card)
     answered_by = ""
     if res.get("transfer"):  # бот соединяет с менеджером — ждём, чем кончился набор
         dial = SHARED / f"{call_id}.dial"

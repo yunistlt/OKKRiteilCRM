@@ -7,6 +7,8 @@
  *      себе в очередь: снимок клиента кладётся в `sales_client_insight.dev_candidate`.
  *   2. Днём, небольшими порциями, разбирает очередь моделью: по досье клиента
  *      решает «подходит для развития или нет и почему» (`dev_fit`, `dev_reason`).
+ *      Отдельно отмечает, кому звонить нельзя никому (`dev_stop`): просил не
+ *      звонить, отказался работать, конфликт, рекламация.
  *      Инструкция — `ai_prompts.anna_client_dev_fit`.
  *   3. Утром Роман берёт только отмеченных и проверяет их по живым данным:
  *      нет текущего заказа, не было звонка или письма за 60 дней — и отдаёт
@@ -71,14 +73,24 @@ export function snapshotOf(r: ClientDevCandidate, today: Date): DevCandidateSnap
     return { ...rest, last_purchase_on: last };
 }
 
+/**
+ * По какому заказу звонить, решает утренняя подготовка списка
+ * (`sales_client_dev_ready`: последняя покупка с нормальным номером). Обновление
+ * снимка этот выбор не затирает — в пуле лежит последний тронутый заказ, а он
+ * бывает отменённым.
+ */
+export function keepContactOrder(next: DevCandidateSnapshot, prev: DevCandidateSnapshot): DevCandidateSnapshot {
+    return { ...next, last_order_id: prev.last_order_id, last_order_number: prev.last_order_number };
+}
+
 async function readSetting(key: string): Promise<string | null> {
     const { data } = await supabase.from('sales_rop_settings').select('value').eq('key', key).maybeSingle();
     return data?.value ?? null;
 }
 
 /** Все клиенты, уже стоявшие у Анны в развитии (постранично: их больше лимита ответа в 1000 строк). */
-async function loadExisting(): Promise<Map<string, { candidate: string; checkedAt: string | null }>> {
-    const out = new Map<string, { candidate: string; checkedAt: string | null }>();
+async function loadExisting(): Promise<Map<string, { candidate: DevCandidateSnapshot; checkedAt: string | null }>> {
+    const out = new Map<string, { candidate: DevCandidateSnapshot; checkedAt: string | null }>();
     for (let from = 0; ; from += 1000) {
         const { data, error } = await supabase
             .from('sales_client_insight')
@@ -88,7 +100,7 @@ async function loadExisting(): Promise<Map<string, { candidate: string; checkedA
             .range(from, from + 999);
         if (error) throw new Error(error.message);
         for (const row of (data ?? []) as any[]) {
-            out.set(String(row.client_key), { candidate: stable(row.dev_candidate), checkedAt: row.dev_checked_at });
+            out.set(String(row.client_key), { candidate: row.dev_candidate, checkedAt: row.dev_checked_at });
         }
         if (!data || data.length < 1000) break;
     }
@@ -130,9 +142,11 @@ export async function scanClientDevPool(now = new Date()): Promise<NonNullable<A
                 dev_fit: null,
             });
             queued += 1;
-        } else if (prev.candidate !== stable(snapshot)) {
+        } else {
             // Решение Анны в силе, обновляем только снимок (суммы, карточки группы).
-            rows.push({ client_key: key, client_name: r.client_name ?? '', dev_candidate: snapshot });
+            const next = keepContactOrder(snapshot, prev.candidate);
+            if (stable(prev.candidate) === stable(next)) continue;
+            rows.push({ client_key: key, client_name: r.client_name ?? '', dev_candidate: next });
             refreshed += 1;
         }
     }
@@ -239,7 +253,7 @@ async function decide(
     snapshot: DevCandidateSnapshot,
     prompt: { system_prompt: string; model: string | null; temperature: number | null; max_tokens: number | null },
     catalog: string[],
-): Promise<{ fit: boolean; reason: string } | null> {
+): Promise<{ fit: boolean; stop: boolean; reason: string } | null> {
     const text = await buildClientDossier(snapshot, catalog);
     if (!text) return null;
 
@@ -267,7 +281,7 @@ async function decide(
     if (typeof parsed.fit !== 'boolean') return null;
     const reason = String(parsed.reason ?? '').trim();
     if (!reason) return null;
-    return { fit: parsed.fit, reason };
+    return { fit: parsed.fit, stop: parsed.stop === true, reason };
 }
 
 /** Один запуск Анны: при необходимости обновить очередь, затем разобрать порцию. */
@@ -313,7 +327,7 @@ export async function runAnnaClientDev(opts: { batch?: number; now?: Date } = {}
     for (const row of (queue ?? []) as any[]) {
         if (Date.now() - started > TIME_BUDGET_MS) break;
         const clientKey = String(row.client_key);
-        let decision: { fit: boolean; reason: string } | null = null;
+        let decision: { fit: boolean; stop: boolean; reason: string } | null = null;
         try {
             decision = await decide(row.dev_candidate as DevCandidateSnapshot, prompt as any, catalog);
         } catch {
@@ -323,7 +337,7 @@ export async function runAnnaClientDev(opts: { batch?: number; now?: Date } = {}
         // иначе один «битый» клиент будет стоять первым в очереди вечно.
         // Через RECHECK_DAYS он вернётся в очередь сам.
         const payload = decision
-            ? { dev_fit: decision.fit, dev_reason: decision.reason }
+            ? { dev_fit: decision.fit, dev_stop: decision.stop, dev_reason: decision.reason }
             : { dev_fit: false, dev_reason: 'Анна не смогла разобрать клиента: досье не собралось или модель не ответила.' };
         const { error: upErr } = await supabase
             .from('sales_client_insight')

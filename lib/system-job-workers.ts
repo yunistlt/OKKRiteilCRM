@@ -42,6 +42,7 @@ export const SYSTEM_JOB_WORKERS: Record<SystemJobType, SystemJobWorker> = {
         cronPath: '/api/cron/system-jobs/salary-estimate-classify',
     },
     email_sent_append: { title: 'Копия письма в «Отправленные»', cronPath: '/api/cron/system-jobs/email-sent-append' },
+    vasilisa_letter: { title: 'Письма Василисы после звонков', cronPath: '/api/cron/system-jobs/vasilisa-letter' },
     email_scheduled_send: { title: 'Отложенная отправка писем', cronPath: '/api/cron/system-jobs/email-scheduled-send' },
 
     // Приём изменений из RetailCRM выключен 05.10.2026 (ОКК — единственная система
