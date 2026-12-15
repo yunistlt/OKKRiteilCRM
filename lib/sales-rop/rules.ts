@@ -457,3 +457,22 @@ export function taskKey(t: Task): string {
         ? `order:${Number(t.orderId)}`
         : `client:${t.managerId ?? '-'}:${String(t.client ?? '').trim().toLowerCase()}`;
 }
+
+/** Строка плана для `sales_rop_task`. */
+export function taskRow(date: string, t: Task) {
+    return {
+        plan_date: date,
+        task_key: taskKey(t),
+        manager_id: t.managerId,
+        order_id: t.orderId,
+        order_number: t.number,
+        client: t.client,
+        status_code: t.statusCode,
+        status_name: t.statusName,
+        amount: t.amount,
+        reason_code: t.reasonCode,
+        reason_text: t.reasonText,
+        weight: t.weight,
+        client_card_id: t.clientCardId ?? null,
+    };
+}

@@ -1,0 +1,74 @@
+/** Итог звонка Василисы своему клиенту: заявка, сообщение менеджеру, «не звоните». */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const s = vi.hoisted(() => ({ events: [] as any[], leads: [] as any[], notes: [] as string[], updates: [] as any[], call: null as any }));
+
+vi.mock('@/lib/client-dev-managers', () => ({ getClientDevManagerIds: async () => new Set([139]) }));
+vi.mock('@/lib/notify/send', () => ({ sendNotification: async (_c: string, text: string) => { s.notes.push(text); } }));
+vi.mock('@/lib/retailcrm/leads', () => ({ createBotDevLead: async (p: any) => { s.leads.push(p); return { id: 5, number: '900777', managerId: p.managerId ?? 98 }; } }));
+vi.mock('@/lib/sales-rop/missed-calls', () => ({
+    addEvent: async (kind: string, managerId: number | null, _at: string, _o: any, payload: any) => { s.events.push({ kind, managerId, payload }); return 1; },
+    loadMissedSettings: async () => ({}),
+    spamMarkOf: async () => null,
+}));
+vi.mock('@/lib/sales-rop/voicebot', () => ({
+    freeExtensions: async (x: string[]) => ({ free: x, checked: true }),
+    loadClientHours: async () => ({ from: 9, to: 18 }),
+    loadTransferRoutes: async () => ({ sales: ['105'], complaint: ['118'], shipping: ['117'] }),
+    managerByExtension: async (e: string) => (e === '120' ? { managerId: 98, reason: '' } : null),
+}));
+vi.mock('@/utils/supabase', () => ({
+    supabase: {
+        from: (table: string) => {
+            const q: any = { table, patch: null };
+            for (const m of ['select', 'eq', 'gte']) q[m] = () => q;
+            q.update = (patch: any) => { q.patch = patch; s.updates.push({ table, patch }); return q; };
+            q.maybeSingle = async () => ({ data: table === 'managers' ? { id: 249 } : s.call, error: null });
+            q.limit = async () => ({ data: [], error: null });
+            q.in = async () => ({ data: table === 'clients' ? [{ id: 7, inn: '7701234567' }] : [], error: null });
+            q.then = (ok: any) => ok({ data: null, error: null });
+            return q;
+        },
+    },
+}));
+
+const { saveDevBotResult } = await import('@/lib/sales-rop/voicebot-dev');
+const input = (over: any) => ({ taskId: 10, outcome: 'done', seconds: 20, facts: {}, dialog: [], ...over }) as any;
+
+beforeEach(() => {
+    s.events = []; s.leads = []; s.notes = []; s.updates = [];
+    s.call = { id: 10, kind: 'dev_bot_call', manager_id: 249, payload: { client_key: 'k', client_name: 'ООО Вектор', card_ids: [7], phone: '84951112233', phone_key: '4951112233', claimed_at: '2026-12-16T08:00:00Z' } };
+});
+
+describe('итог звонка своему клиенту', () => {
+    it('соединила — заявка тому, кто взял трубку, сообщения нет', async () => {
+        await saveDevBotResult(input({ outcome: 'transferred', answeredBy: '120', facts: { kind: 'client', product: 'шкаф' } }));
+        expect(s.leads).toHaveLength(1);
+        expect(s.leads[0]).toMatchObject({ managerId: 98, company: 'ООО Вектор' });
+        expect(s.notes).toHaveLength(0);
+    });
+    it('нужна продукция, но не соединила — заявка и сообщение менеджеру клиента', async () => {
+        await saveDevBotResult(input({ facts: { kind: 'client', product: 'шкаф', transfer: 'все заняты' } }));
+        expect(s.leads[0].managerId).toBe(249);
+        expect(s.notes[0]).toContain('900777');
+    });
+    it('соединила по рекламации — заявки на продажу нет', async () => {
+        await saveDevBotResult(input({ outcome: 'transferred', answeredBy: '118', facts: { kind: 'unknown' } }));
+        expect(s.leads).toHaveLength(0);
+    });
+    it('не дозвонилась или не нужно — только запись в журнал', async () => {
+        await saveDevBotResult(input({ outcome: 'no_answer' }));
+        await saveDevBotResult(input({ facts: { kind: 'unknown' } }));
+        expect(s.events).toHaveLength(2);
+        expect(s.leads.length + s.notes.length + s.updates.length).toBe(0);
+    });
+    it('просил не звонить — клиент снят с ритма, заявки нет', async () => {
+        await saveDevBotResult(input({ facts: { kind: 'unknown', stop: 'больше не звоните' } }));
+        expect(s.updates[0]).toMatchObject({ table: 'sales_client_relation', patch: { muted: true } });
+        expect(s.leads).toHaveLength(0);
+    });
+    it('не свой звонок — отдаём разбор перезвону по пропущенным', async () => {
+        s.call = null;
+        expect(await saveDevBotResult(input({}))).toBeNull();
+    });
+});

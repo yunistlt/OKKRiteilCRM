@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { saveBotResult } from '@/lib/sales-rop/voicebot';
+import { saveBotResult, type BotResultInput } from '@/lib/sales-rop/voicebot';
+import { saveDevBotResult } from '@/lib/sales-rop/voicebot-dev';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -18,6 +19,7 @@ const Body = z.object({
         company: z.string().max(300).optional(),
         summary: z.string().max(1000).optional(),
         transfer: z.string().max(200).optional(),
+        stop: z.string().max(300).optional(),
     }).partial().default({}),
     dialog: z.array(z.object({ who: z.string(), text: z.string().optional(), t: z.number().optional() }).passthrough()).max(200).default([]),
     endedAt: z.string().datetime().optional(),
@@ -37,7 +39,9 @@ export async function POST(req: NextRequest) {
         const d = parsed.data;
         // Неизвестный вид от модели не роняем — «не понять».
         const kind = (['client', 'spam', 'wrong'] as const).find((k) => k === d.facts.kind) ?? 'unknown';
-        const r = await saveBotResult({ ...d, facts: { ...d.facts, kind } });
+        const result: BotResultInput = { ...d, facts: { ...d.facts, kind } };
+        // Звонок своему клиенту узнаём по событию; не он — перезвон по пропущенному.
+        const r = (await saveDevBotResult(result)) ?? (await saveBotResult(result));
         return NextResponse.json(r, { status: r.ok ? 200 : 404 });
     } catch (e: any) {
         console.error('[voicebot/result]', e?.message);

@@ -485,3 +485,34 @@ ${params.summary.trim() || 'уточнить у клиента — запись 
         managerId: params.managerId,
     });
 }
+
+/** Код источника: Василиса позвонила своему клиенту, и ему нужна продукция. */
+export const BOT_DEV_CALL_SOURCE = 'voicebot-dev';
+
+/** Заявка по звонку Василисы своему клиенту: раньше покупал, теперь снова что-то нужно. */
+export async function createBotDevLead(params: {
+    phone: string;
+    managerId: number | null;
+    calledAt: string;
+    summary: string;
+    clientName?: string | null;
+    company?: string | null;
+}): Promise<{ id: number; number: string; managerId: number }> {
+    const when = new Date(params.calledAt).toLocaleString('ru-RU', {
+        timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+    const comment = `📞 Василиса (голосовой помощник) позвонила клиенту ${when} (МСК): раньше покупал, сейчас есть потребность.
+
+📱 Телефон: ${params.phone}${params.company ? `\n🏢 Компания: ${params.company}` : ''}
+
+📝 Что нужно клиенту:
+${params.summary.trim() || 'уточнить у клиента — запись разговора в карточке'}`;
+
+    return createPhoneLead({
+        phone: params.phone,
+        name: params.clientName,
+        comment,
+        source: BOT_DEV_CALL_SOURCE,
+        managerId: params.managerId,
+    });
+}
