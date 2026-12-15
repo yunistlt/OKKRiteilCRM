@@ -41,7 +41,9 @@ MAX_TURNS = 10
 
 # Пауза, после которой фраза клиента считается законченной, и порог перебивания.
 END_SILENCE = float(os.environ.get("BOT_END_SILENCE", "0.6"))
-BARGE_IN = float(os.environ.get("BOT_BARGE_IN", "0.3"))
+# 15.12.2026: при 0.3 с любое «алло» или «угу» обрывало Василису на полуслове, и клиент её не слышал.
+BARGE_IN = float(os.environ.get("BOT_BARGE_IN", "0.9"))
+PICKUP_WAIT = 1.5  # снял трубку — даём сказать «алло», потом здороваемся; молчит — здороваемся сами
 
 # Как начинают менеджеры в перезвонах: имя, ЗМК, «вы звонили, слушаю вас». Правки владельца 13.12.2026.
 GREETING = ("Добрый день, компания ЗМК, меня зовут Василиса, вы звонили нам. "
@@ -265,6 +267,7 @@ class Call:
         self.r, self.w = reader, writer
         self.id = "?"
         self.transfer = False       # ИИ решил соединить с менеджером
+        self.lead = "Клиент с пропущенного звонка"  # с чего начинается подсказка менеджеру
         self.role = ""              # манера голоса — одна на весь разговор
         self.route = "sales"        # куда: sales / complaint / shipping
         self.transferring = False   # файлы для Asterisk готовы
@@ -274,6 +277,7 @@ class Call:
         self.inbox: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.log: list[dict] = []
         self.rec_in = bytearray()
+        self.rec_bot: list[tuple[int, bytes]] = []  # (место в записи клиента, кадр) — чтобы слышать обоих
         self.started = time.time()
         self.closed = False
         self.facts: dict = {}
@@ -350,6 +354,8 @@ class Call:
             if out:
                 frame, out = bytes(out[:FRAME]).ljust(FRAME, b"\x00"), out[FRAME:]
                 self.w.write(b"\x10" + struct.pack(">H", FRAME) + frame)
+                at = max(len(self.rec_in), self.rec_bot[-1][0] + FRAME if self.rec_bot else 0)
+                self.rec_bot.append((at, frame))
                 await self.w.drain()
                 sent += 1
                 await asyncio.sleep(max(0, t0 + sent * 0.02 - time.monotonic()))
@@ -368,9 +374,36 @@ class Call:
                         if speech >= BARGE_IN:
                             self.log.append({"who": "bot", "event": "перебили", "t": self.t()})
                             return bytes(heard)
-                    else:
-                        speech = 0.0
-        return None
+                    else:  # пауза между слогами — не конец речи, а короткое «угу» быстро забывается
+                        speech = max(0.0, speech - 256 / SR)
+        # Договорила, а клиент как раз заговорил — его начало не теряем.
+        return bytes(heard) if speech >= 0.2 else None
+
+    async def pickup(self):
+        """Ждёт «алло» и его конец, чтобы не здороваться поверх клиента."""
+        with VAD_LOCK:
+            VAD.reset_states()
+        pending, spoke, silence, waited = bytearray(), False, 0.0, 0.0
+        while waited < (3.0 if spoke else PICKUP_WAIT):
+            try:
+                chunk = await asyncio.wait_for(self.inbox.get(), timeout=0.5)
+            except asyncio.TimeoutError:
+                waited += 0.5
+                continue
+            if chunk is None:
+                await self.inbox.put(None)
+                return
+            pending += chunk
+            while len(pending) >= VAD_BYTES:
+                piece, pending = bytes(pending[:VAD_BYTES]), pending[VAD_BYTES:]
+                waited += 256 / SR
+                p = vad_prob(piece)
+                if p > 0.6:
+                    spoke, silence = True, 0.0
+                elif spoke:
+                    silence += 256 / SR
+                    if silence >= 0.35:
+                        return
 
     async def listen(self, prefix: bytes | None = None, max_wait=7.0, max_len=25.0) -> str | None:
         """Ждёт фразу клиента: начало по VAD, конец — пауза END_SILENCE."""
@@ -438,6 +471,7 @@ class Call:
         self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
         if task:
             (TASKS / f"{self.id}.started").write_text(str(time.time()))
+        self.lead = (texts.get("lead") or "").strip() or self.lead
         roles = [r for r in texts.get("roles") or [] if r in ROLES]
         if roles:
             self.role = random.choice(roles)
@@ -448,6 +482,7 @@ class Call:
         outcome = "done"
         history: list[dict] = [{"role": "assistant", "content": json.dumps({"say": greeting, "end": False}, ensure_ascii=False)}]
         try:
+            await self.pickup()
             barge = await self.speak(greeting)
             silent = 0
             for _ in range(MAX_TURNS):
@@ -462,7 +497,7 @@ class Call:
                 if not answer:
                     silent += 1
                     if silent >= 2:
-                        await self.speak(GOODBYE_SILENT)
+                        await self.speak((texts.get("silent") or "").strip() or GOODBYE_SILENT)
                         outcome = "silent"
                         break
                     barge = await self.speak(NOT_HEARD)
@@ -540,7 +575,7 @@ class Call:
         what = (self.facts or {}).get("summary") or (self.facts or {}).get("product") or "клиент хочет поговорить"
         order = self.task_info.get("orderNumber")
         head = {"complaint": f"Звонок по рекламации{f' заказа {order}' if order else ''}",
-                "shipping": f"Вопрос по сроку и отгрузке{f' заказа {order}' if order else ''}"}.get(self.route, "Клиент с пропущенного звонка")
+                "shipping": f"Вопрос по сроку и отгрузке{f' заказа {order}' if order else ''}"}.get(self.route, self.lead)
         whisper = f"{head}. {what}. Соединяю."
         try:
             pcm = await asyncio.to_thread(lambda: b"".join(tts_stream(whisper)))
@@ -550,10 +585,22 @@ class Call:
         except Exception as e:  # noqa: BLE001
             print("перевод не подготовлен:", e, flush=True)
 
+    def save_both(self, path: Path):
+        """Запись разговора целиком: клиент и Василиса в одном файле."""
+        size = max(len(self.rec_in), self.rec_bot[-1][0] + FRAME if self.rec_bot else 0) // 2
+        mix = np.zeros(size, dtype=np.int32)
+        mix[:len(self.rec_in) // 2] += np.frombuffer(bytes(self.rec_in[:len(self.rec_in) // 2 * 2]), "<i2")
+        for at, frame in self.rec_bot:
+            mix[at // 2:at // 2 + FRAME // 2] += np.frombuffer(frame, "<i2")
+        with wave.open(str(path), "wb") as f:
+            f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR)
+            f.writeframes(np.clip(mix, -32768, 32767).astype("<i2").tobytes())
+
     def save(self, outcome: str):
         name = time.strftime("%Y%m%d-%H%M%S") + "-" + self.id[:8]
         with wave.open(str(CALLS / f"{name}.wav"), "wb") as f:
             f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes(bytes(self.rec_in))
+        self.save_both(CALLS / f"{name}-оба.wav")
         data = {"call": self.id, "outcome": outcome, "seconds": self.t(), "facts": self.facts,
                 "dialog": self.log, "meta": json.loads(os.environ.get("BOT_META", "{}")),
                 "transfer": self.transferring, "route": self.route}

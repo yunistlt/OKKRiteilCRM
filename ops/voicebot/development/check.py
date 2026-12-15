@@ -7,19 +7,13 @@
 import glob, json, os, subprocess, sys, time
 from pathlib import Path
 
+from texts import build
+
 DEV = Path(__file__).parent
 ROOT = DEV.parent
-CARD = {
-    "card": "Сергей Васильевич, компания «Вектор». Покупал сушильные шкафы в 2024 году.",
-    "greeting": "Алло, Сергей Васильевич, здравствуйте, Василиса, компания ЗМК.",
-    "remember": "Мы с вами как-то работали по сушильным шкафам, помните?",
-    "forgot": "Вы у нас в двадцать четвёртом году покупали сушильные шкафы.",
-    "ask_name": "Сергея Васильевича можно услышать?",
-}
-# Почта есть в карточке — не диктуем: на слух адрес легко записать с ошибкой.
-EMAIL_ASK = ("«А можете вашу электронную почту продиктовать?» Продиктовал → повтори адрес и спроси «верно?». "
-             "Подтвердил → «Хорошо, каталог отправлю. Всего доброго!» — end=true.")
-EMAIL_CARD = "«Хорошо, каталог отправлю. Всего доброго!» — end=true. Почта в карточке есть, адрес не спрашивай."
+CARD = {"who": "Сергей Васильевич, компания «Вектор». Покупал сушильные шкафы в 2024 году.", "call": "Сергей Васильевич",
+        "accusative": "Сергея Васильевича", "took": "сушильным шкафам",
+        "forgot": "Вы у нас в двадцать четвёртом году покупали сушильные шкафы."}
 NEED, NEW = "на следующий год планируете", "мебели на металлокаркасе"
 # Подробности изделия Василиса не выясняет ни в одном разговоре: выявила потребность — передала менеджеру.
 DETAILS = ["количеств", "сколько", "размер", "характеристик", "какие именно", "для чего"]
@@ -55,25 +49,16 @@ RULES = {
 }
 
 
-def fill(text: str) -> str:
-    for k, v in CARD.items():
-        text = text.replace("{" + k + "}", v)
-    return text
-
-
 def main():
     task = DEV / "task.json"
-    def write_task(email_step: str):
-        task.write_text(json.dumps({"task": {"transfer": {"sales": ["sim"]}}, "texts": {
-        "greeting": CARD["greeting"], "prompt": fill((DEV / "prompt.txt").read_text()).replace("{email_step}", email_step),
-        "roles": ["sales", "narrator", "formal"],  # выбор владельца 15.12.2026
-        "short": {"Хотела уточнить, есть ли потребности в этом году, может быть, на следующий год планируете?":
-                  "Так что скажете, есть потребности?"},
-        "facts": (DEV / "facts.txt").read_text()}}, ensure_ascii=False))
+    def write_task(email: bool):
+        task.write_text(json.dumps({"task": {"transfer": {"sales": ["sim"], "complaint": ["sim"]}},
+                                    "texts": build({**CARD, "email": email})}, ensure_ascii=False))
+
     failed = 0
     for sc in sys.argv[1:] or RULES:
         kind, transfer, must, never = RULES[sc]
-        write_task(EMAIL_CARD if sc in ("catalog_card", "chatty") else EMAIL_ASK)
+        write_task(sc in ("catalog_card", "chatty"))
         before = set(glob.glob(str(ROOT / "calls/*.json")))
         subprocess.run([sys.executable, str(ROOT / "fake_call.py")], check=True, capture_output=True, timeout=240,
                        env=dict(os.environ, SCENARIO=sc, SCENARIOS_FILE=str(DEV / "scenarios.json"),
