@@ -46,7 +46,7 @@ import { applyRefusals, formatRefusals } from '@/lib/sales-rop/refusal';
 import { applyNoContact, findNoContact } from '@/lib/sales-rop/no-contact';
 import { generateGreeting } from '@/lib/sales-rop/greeting';
 import { loadClientDevReport, type ClientDevReportRow } from './client-dev-report';
-import { arrangeClientDevPlan } from '@/lib/sales-rop/client-dev-plan';
+import { arrangeClientDevPlan, clientDevNormForDay, parseClientDevRamp, parseClientDevStarts } from '@/lib/sales-rop/client-dev-plan';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 import type { EveningRow } from '@/lib/sales-rop/format';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
@@ -140,6 +140,10 @@ export type Settings = Thresholds & {
     clientDevTasksPerDay: number;
     /** Сколько дней после звонка или письма клиента не отдавать менеджеру развития. */
     clientDevTouchDays: number;
+    /** Даты выхода менеджеров развития: «139:2026-12-14». */
+    clientDevStarts: Map<number, string>;
+    /** Выход на мощность: норма по неделям от даты выхода. */
+    clientDevRamp: number[];
     devMinOrders: number;
     devMinDays: number;
     devMaxDays: number;
@@ -232,6 +236,8 @@ export async function loadSettings(): Promise<Settings> {
         devPerDay: num('dev_per_day', 2),
         clientDevTasksPerDay: num('client_dev_tasks_per_day', 15),
         clientDevTouchDays: num('client_dev_touch_days', 60),
+        clientDevStarts: parseClientDevStarts(map.get('client_dev_start_dates')),
+        clientDevRamp: parseClientDevRamp(map.get('client_dev_ramp') ?? '25,50,75,90'),
         devMinOrders: num('dev_min_orders', 2),
         devMinDays: num('dev_min_days', 30),
         devMaxDays: num('dev_max_days', 540),
@@ -1271,12 +1277,18 @@ export async function collectTasks(params: {
     // Менеджер по развитию клиентов (решение владельца 13.12.2026): у него
     // клиенты развития всей компании по своей норме, а у остальных из плана
     // уходит работа вдолгую по клиентам, которых ведёт он.
-    // Клиентов отбирает Анна в фоне, Роман только раздаёт отмеченных
-    // (решение владельца 14.12.2026). Сбой здесь не роняет план остальных:
+    // Клиентов отбирает Анна, список на день готовит фон до 08:00 МСК
+    // (cron/client-dev-prepare), здесь он только читается. Сбой здесь не роняет план остальных:
     // 14.12.2026 таймаут на этом шаге оставил без плана весь отдел.
     try {
         await arrangeClientDevPlan(plan, {
-            perDay: t.clientDevTasksPerDay,
+            today,
+            perDay: (id) => clientDevNormForDay({
+                fullNorm: t.clientDevTasksPerDay,
+                startDate: t.clientDevStarts.get(id),
+                ramp: t.clientDevRamp,
+                today,
+            }),
             touchDays: t.clientDevTouchDays,
             skip: (id) => Boolean(absenceOn(absences, id, today)),
         });

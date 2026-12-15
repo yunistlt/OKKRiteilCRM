@@ -119,3 +119,37 @@ describe('вечерний отчёт: развитие клиентов', () =>
         expect(text).not.toContain('Развитие клиентов');
     });
 });
+
+describe('выход менеджера развития на мощность (владелец 14.12.2026)', async () => {
+    const { clientDevNormForDay, parseClientDevStarts, parseClientDevRamp } = await import('@/lib/sales-rop/client-dev-plan');
+    const ramp = [25, 50, 75, 90];
+    const norm = (today: string, start: string | null = '2026-12-14') => clientDevNormForDay({ fullNorm: 100, startDate: start, ramp, today });
+
+    it('норма по неделям от даты выхода, со 2-го месяца — полная', () => {
+        expect(norm('2026-12-14')).toBe(25);
+        expect(norm('2026-12-20')).toBe(25);
+        expect(norm('2026-12-21')).toBe(50);
+        expect(norm('2026-12-28')).toBe(75);
+        expect(norm('2027-01-04')).toBe(90);
+        expect(norm('2027-01-11')).toBe(100);
+    });
+
+    it('нет даты или дата в будущем — полная норма', () => {
+        expect(norm('2026-12-14', null)).toBe(100);
+        expect(norm('2026-12-10')).toBe(100);
+    });
+
+    it('настройки разбираются, мусор пропускается', () => {
+        expect(parseClientDevStarts('139:2026-12-14, мусор, 200 : 2027-01-10')).toEqual(new Map([[139, '2026-12-14'], [200, '2027-01-10']]));
+        expect(parseClientDevRamp('25, 50,75,90')).toEqual([25, 50, 75, 90]);
+        expect(parseClientDevRamp('')).toEqual([]);
+    });
+
+    it('у каждого менеджера развития своя норма', async () => {
+        const { buildClientDevTasks } = await import('@/lib/sales-rop/client-dev-plan');
+        const rows = Array.from({ length: 10 }, (_, i) => ({ client_key: `c${i}`, last_order_id: 1000 + i, last_order_number: String(1000 + i), client_name: `К${i}`, total_summ: 1 }));
+        const tasks = buildClientDevTasks(rows as any, [139, 140], (id) => (id === 139 ? 2 : 5));
+        expect(tasks.filter((x) => x.managerId === 139)).toHaveLength(2);
+        expect(tasks.filter((x) => x.managerId === 140)).toHaveLength(5);
+    });
+});
