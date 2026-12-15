@@ -751,7 +751,7 @@ class LiveCall(Call):
             except Exception as e:  # noqa: BLE001
                 print("заявка не собралась:", e, flush=True)
         await closing
-        self.log.append({"who": "usage", "v": live.usage})
+        self.log.append({"who": "usage", "model": live.model, "v": {"seconds": live.billed()}})
         self.save(outcome)
 
 

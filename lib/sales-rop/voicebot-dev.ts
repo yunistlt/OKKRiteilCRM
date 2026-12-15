@@ -31,6 +31,7 @@ import {
     freeExtensions,
     loadClientHours,
     loadTransferRoutes,
+    gptCost,
     managerByExtension,
     type BotClaim,
     type BotResultInput,
@@ -237,6 +238,7 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
         phone_key: p.phone_key,
         outcome: input.outcome,
         seconds: input.seconds,
+        ...(await gptCost(input.gpt, 'client_dev_voice')),
         facts,
         dialog: input.dialog
             .filter((d) => (d.who === 'bot' || d.who === 'client') && d.text)

@@ -89,8 +89,13 @@ type VoicebotDay = {
     transferred: number;
     notClient: number;
     noAnswer: number;
-    list: Array<{ at: string; phone: string; client: string | null; orderId: number | null; orderNumber: string | null; manager: string | null; result: string; summary: string | null }>;
+    gptRub: number | null;
+    list: Array<{ at: string; phone: string; client: string | null; orderId: number | null; orderNumber: string | null; manager: string | null; result: string; summary: string | null; gpt: { seconds: number; rub: number | null } | null }>;
 };
+
+/** Звонок стоит рубли с копейками: без копеек короткие звонки были бы «0 ₽». */
+const rubKop = (n: number) => `${n.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₽`;
+const minSec = (s: number) => `${Math.floor(Math.round(s) / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
 
 const num = (n: number) => n.toLocaleString('ru-RU');
 
@@ -702,6 +707,12 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                         {stat(v.transferred, 'соединила с менеджером', v.transferred ? 'text-green-700' : 'text-gray-900')}
                         {stat(v.notClient, 'не клиенты')}
                         {stat(v.noAnswer, 'не дозвонилась')}
+                        {v.gptRub != null && (
+                            <span className="flex items-baseline gap-1 tabular-nums" title="Голос GPT за день: сумма по звонкам ниже, без телефонии">
+                                <span className="text-lg font-black text-gray-900">{rubKop(v.gptRub)}</span>
+                                <span className="text-xs text-gray-500">голос GPT</span>
+                            </span>
+                        )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-gray-500">
                         перезванивает первой на пропущенные с новых номеров и обзванивает своих клиентов — в рабочее время клиента
@@ -723,6 +734,7 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                                         <th className="px-2 py-1">Менеджер</th>
                                         <th className="px-2 py-1">Итог</th>
                                         <th className="px-2 py-1">Что нужно клиенту</th>
+                                        <th className="px-2 py-1 text-right">Голос GPT</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -741,6 +753,10 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                                             <td className="px-2 py-1">{c.manager ?? '—'}</td>
                                             <td className="px-2 py-1">{c.result}</td>
                                             <td className="px-2 py-1 text-gray-700">{c.summary ?? '—'}</td>
+                                            <td className="whitespace-nowrap px-2 py-1 text-right tabular-nums">
+                                                {!c.gpt ? '—' : c.gpt.rub == null ? 'нет цены' : rubKop(c.gpt.rub)}
+                                                {c.gpt && <span className="block text-[11px] text-gray-500">{minSec(c.gpt.seconds)}</span>}
+                                            </td>
                                         </tr>
                                     ))}
                                 </tbody>

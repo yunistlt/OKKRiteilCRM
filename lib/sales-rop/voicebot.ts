@@ -13,6 +13,7 @@
  * Своих таблиц нет — события в журнале «Моего дня», как у задач пропущенных.
  * Нагрузка: бот спрашивает раз в 20 с и только в рабочее время (≈3 запроса в минуту).
  */
+import { AiAgent, getUsdToRub, recordAiVoice } from '@/lib/ai-usage';
 import { supabase } from '@/utils/supabase';
 import { sendNotification } from '@/lib/notify/send';
 import {
@@ -231,10 +232,19 @@ export type BotResultInput = {
     seconds: number;
     facts: BotFacts;
     dialog: Array<{ who: string; text?: string; t?: number }>;
+    /** Живой голос GPT: модель и секунды по счётчику OpenAI. */
+    gpt?: { model: string; seconds: number };
     endedAt?: string;
     /** Добавочный, с которого взяли трубку при соединении. */
     answeredBy?: string;
 };
+
+/** Поля стоимости GPT для события итога; звонок обычным голосом — пусто. */
+export async function gptCost(gpt: BotResultInput['gpt'], purpose: string): Promise<Record<string, unknown>> {
+    if (!gpt) return {};
+    const costUsd = await recordAiVoice({ agentId: AiAgent.VASILISA, model: gpt.model, seconds: gpt.seconds, purpose });
+    return { gpt_model: gpt.model, gpt_seconds: gpt.seconds, gpt_cost_usd: costUsd };
+}
 
 /** Итог звонка бота: событие в журнал и сообщение менеджеру. Задачу не закрывает. */
 export async function saveBotResult(input: BotResultInput, now = new Date()): Promise<{ ok: boolean; reason?: string }> {
@@ -256,6 +266,7 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         phone_key: task.phoneKey,
         outcome: input.outcome,
         seconds: input.seconds,
+        ...(await gptCost(input.gpt, 'missed_call_voice')),
         facts: input.facts ?? {},
         dialog,
         ended_at: endedAt,
@@ -412,6 +423,8 @@ export type VoicebotDay = {
     transferred: number;
     notClient: number;
     noAnswer: number;
+    /** Голос GPT за день, ₽ по курсу из «Расходов на ИИ». null — сегодня GPT не говорил. */
+    gptRub: number | null;
     list: Array<{
         at: string;
         phone: string;
@@ -422,13 +435,16 @@ export type VoicebotDay = {
         manager: string | null;
         result: string;
         summary: string | null;
+        /** Голос GPT: секунды и ₽; null — обычный голос. rub null — цена не посчиталась. */
+        gpt: { seconds: number; rub: number | null } | null;
     }>;
 };
 
 export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
     const date = new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
-    const [vb, { data }] = await Promise.all([
+    const [vb, usdToRub, { data }] = await Promise.all([
         loadVoicebotSettings(),
+        getUsdToRub(),
         supabase
             .from('sales_rop_now_event')
             .select('id, kind, manager_id, order_id, payload, created_at')
@@ -465,16 +481,19 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
             manager: nameBy.get(Number(c.manager_id)) ?? null,
             result: own && facts.stop ? 'просил больше не звонить' : botOutcomeText(outcome, facts),
             summary: facts.kind === 'client' || !facts.kind ? facts.summary || facts.product || null : null,
+            gpt: res?.gpt_seconds == null ? null : { seconds: Number(res.gpt_seconds), rub: res.gpt_cost_usd == null ? null : Number(res.gpt_cost_usd) * usdToRub },
             _outcome: outcome,
             _facts: facts,
         };
     });
+    const priced = list.filter((x) => x.gpt?.rub != null);
     return {
         enabled: vb.enabled,
         calls: list.filter((x) => x._outcome && x._outcome !== 'no_answer' && x._outcome !== 'failed').length,
         transferred: list.filter((x) => x._outcome === 'transferred').length,
         notClient: list.filter((x) => x._facts.kind === 'spam' || x._facts.kind === 'wrong').length,
         noAnswer: list.filter((x) => x._outcome === 'no_answer' || x._outcome === 'failed').length,
+        gptRub: priced.length ? priced.reduce((s, x) => s + (x.gpt?.rub ?? 0), 0) : null,
         list: list.reverse().map(({ _outcome, _facts, ...rest }) => rest),
     };
 }

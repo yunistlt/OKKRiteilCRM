@@ -128,6 +128,9 @@ def one_round() -> bool:
         "facts": facts,
         "dialog": [d for d in res.get("dialog") or [] if d.get("who") in ("bot", "client") and d.get("text")],
     }
+    usage = next((d for d in res.get("dialog") or [] if d.get("who") == "usage"), None)
+    if usage and (usage.get("v") or {}).get("seconds") is not None:  # говорил GPT — ОКК посчитает стоимость
+        body["gpt"] = {"model": usage.get("model") or "gpt-live-1.1", "seconds": float(usage["v"]["seconds"])}
     if answered_by:
         body["answeredBy"] = answered_by
     for attempt in range(5):

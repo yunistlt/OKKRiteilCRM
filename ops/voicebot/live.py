@@ -30,6 +30,7 @@ class Live:
 
     def __init__(self, key: str, prompt: str, opening: str, voice: str = "", start_after: float = 1.8, first: bool = False):
         self.key, self.prompt, self.opening, self.voice = key, prompt, opening, voice or VOICE
+        self.model = MODEL
         self.start_after, self.first = start_after, first
         self.out = bytearray()        # звук Василисы, который ещё не прозвучал
         self.log: list[dict] = []     # {"who": "bot"|"client", "text", "t"}
@@ -37,6 +38,7 @@ class Live:
         self.transfer = False
         self.cut = 0                  # реплики до этого места в расчёт конца разговора уже не идут
         self.usage: dict = {}
+        self.spent = 0.0              # секунды прежних сессий: после обрыва связи счётчик OpenAI начинается заново
         self.ready = asyncio.Event()
         self.t0 = time.monotonic()
         self.heard = self.spoke = 0.0  # когда последний раз говорил клиент и когда звучала она
@@ -49,6 +51,10 @@ class Live:
 
     def t(self) -> float:
         return round(time.monotonic() - self.t0, 2)
+
+    def billed(self) -> float:
+        """Секунды GPT за весь звонок — по ним OpenAI берёт деньги."""
+        return round(self.spent + float(self.usage.get("seconds") or 0), 2)
 
     def add(self, who: str, text: str):
         if self.log and self.log[-1]["who"] == who:
@@ -91,6 +97,7 @@ class Live:
     async def restart(self):
         """Связь встала посреди разговора (было 15.12.2026): новая сессия, разговор продолжаем с того же места."""
         self.restarts += 1
+        self.spent, self.usage = self.billed(), {}
         self.ready.clear()
         self.reader.cancel()
         old, self.ws = self.ws, None

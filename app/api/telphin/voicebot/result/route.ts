@@ -25,6 +25,8 @@ const Body = z.object({
         bought: z.string().max(500).optional(),
     }).partial().default({}),
     dialog: z.array(z.object({ who: z.string(), text: z.string().optional(), t: z.number().optional() }).passthrough()).max(200).default([]),
+    /** Живой голос GPT: сколько секунд насчитал счётчик OpenAI. Нет — звонок шёл обычным голосом. */
+    gpt: z.object({ model: z.string().min(1).max(60), seconds: z.number().min(0).max(3600) }).optional(),
     endedAt: z.string().datetime().optional(),
     /** Добавочный менеджера, который взял трубку при соединении. */
     answeredBy: z.string().regex(/^[0-9a-z]{1,10}$/).optional(),

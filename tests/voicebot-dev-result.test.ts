@@ -15,6 +15,7 @@ vi.mock('@/lib/sales-rop/voicebot', () => ({
     freeExtensions: async (x: string[]) => ({ free: x, checked: true }),
     loadClientHours: async () => ({ from: 9, to: 18 }),
     loadTransferRoutes: async () => ({ sales: ['105'], complaint: ['118'], shipping: ['117'] }),
+    gptCost: async (g: any) => (g ? { gpt_model: g.model, gpt_seconds: g.seconds, gpt_cost_usd: 0.1 } : {}),
     managerByExtension: async (e: string) => (e === '120' ? { managerId: 98, reason: '' } : null),
 }));
 vi.mock('@/utils/supabase', () => ({
@@ -66,6 +67,12 @@ describe('итог звонка своему клиенту', () => {
         await saveDevBotResult(input({ facts: { kind: 'unknown', stop: 'больше не звоните' } }));
         expect(s.updates[0]).toMatchObject({ table: 'sales_client_relation', patch: { muted: true } });
         expect(s.leads).toHaveLength(0);
+    });
+    it('говорил GPT — в итоге звонка секунды и стоимость; обычный голос — без них', async () => {
+        await saveDevBotResult(input({ gpt: { model: 'gpt-live-1.1', seconds: 33 } }));
+        await saveDevBotResult(input({}));
+        expect(s.events[0].payload).toMatchObject({ gpt_seconds: 33, gpt_cost_usd: 0.1 });
+        expect(s.events[1].payload).not.toHaveProperty('gpt_seconds');
     });
     it('не свой звонок — отдаём разбор перезвону по пропущенным', async () => {
         s.call = null;
