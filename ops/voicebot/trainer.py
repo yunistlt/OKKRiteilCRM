@@ -19,6 +19,8 @@ ROOT = Path(__file__).parent
 PORT = int(os.environ.get("TRAINER_PORT", "9095"))
 ORIGINS = os.environ.get("TRAINER_ORIGINS", "https://okk.zmksoft.com").split(",")
 AT_ONCE = int(os.environ.get("TRAINER_AT_ONCE", "2"))  # каждый звонок платный, процессор делим с расшифровкой
+# Порт виден из интернета, а звонить сюда может только прокси ОКК (и проверка на самом сервере).
+PEERS = os.environ.get("TRAINER_PEERS", "201.24.121.53,5.42.111.117,127.0.0.1").split(",")
 MAX_SECONDS = 6 * 60
 VOICE = os.environ.get("TRAINER_VOICE", "cinder")
 
@@ -60,6 +62,17 @@ class Client(Live):
     NO_DATA = "Других сведений нет. Ответь как обычный человек: «не знаю, надо смотреть»."
     RESTART = "Связь на пару секунд прервалась, разговор уже идёт. Не здоровайся заново. Скажи «алло, плохо слышно» и слушай."
 
+    def add(self, who: str, text: str):
+        """Говорят одновременно — распознавание шлёт слова вперемешку. Фразу собираем целиком: её увидит менеджер в разборе."""
+        mine, now = next((x for x in reversed(self.log) if x["who"] == who), None), self.t()
+        # Оборвана на полуслове и продолжается не с большой буквы — та же фраза, а не новая реплика.
+        goes_on = mine and now - mine["till"] < 1.6 and mine["text"].rstrip()[-1:] not in ".?!" and not text.lstrip()[:1].isupper()
+        if mine and (mine is self.log[-1] or goes_on):
+            mine["text"] += text
+            mine["till"] = now
+        else:
+            self.log.append({"who": who, "text": text, "t": now, "till": now})
+
     async def tick(self):
         now = self.t()
         if self.outcome or (self.repair and not self.repair.done()):
@@ -71,8 +84,9 @@ class Client(Live):
                 self.repair = asyncio.create_task(self.restart())
             return
         quiet = now - max(self.spoke, self.heard)
-        last = self.log[-1] if self.log else None
-        if last and last["who"] == "bot" and BYE.search(last["text"][-60:]):
+        bot = next((x for x in reversed(self.log) if x["who"] == "bot"), None)
+        bye = bot and BYE.search(bot["text"][-60:])
+        if bye and (bot is self.log[-1] or BYE.search(self.log[-1]["text"][-60:]) or bot["till"] >= self.log[-1]["till"]):
             if quiet > 2.5:  # после «до свидания» менеджер ещё может успеть договориться
                 self.outcome = "done"
         elif quiet > 5 and self.heard > self.spoke and self.nudged < self.heard:
@@ -109,6 +123,8 @@ busy = 0
 
 async def talk(ws):
     global busy
+    if ws.remote_address[0] not in PEERS:
+        return
     try:
         ticket = json.loads(await asyncio.wait_for(ws.recv(), 10)).get("ticket")
     except (asyncio.TimeoutError, ValueError, AttributeError, websockets.ConnectionClosed):

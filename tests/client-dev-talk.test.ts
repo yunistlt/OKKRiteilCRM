@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-    buildClientPrompt, checkPrep, dayErrors, gateClosed, isQuote, mainErrors, parseCriteria, parseScenarios, parseTaskReason,
+    buildClientPrompt, checkPrep, dayErrors, fixSides, gateClosed, isQuote, mainErrors, parseCriteria, parseScenarios, parseTaskReason,
     passMark, pickClient, pickScenario, readVerdicts,
 } from '@/lib/training/talk-rules';
 import { clientDevReason } from '@/lib/sales-rop/client-dev-plan';
@@ -131,6 +131,22 @@ describe('оценка', () => {
     });
 });
 
+describe('кто говорит в расшифровке', () => {
+    const swapped = 'Клиент: Добрый день, компания ЗМК, меня зовут Ярослав.\nМенеджер: Да, слушаю.';
+    const right = 'Менеджер: Добрый день, компания ЗМК, меня зовут Ярослав.\nКлиент: Да, слушаю.';
+    const silent = 'Менеджер: Тор-комплекс, добрый день.\nКлиент: Евгений Владимирович у вас?';
+    it('перепутанные подписи меняет местами, верные не трогает', () => expect(fixSides([swapped, right])).toEqual([right, right]));
+    it('без наших слов — как остальные звонки этого менеджера', () => {
+        expect(fixSides([swapped, swapped, silent])[2]).toMatch(/^Клиент: Тор-комплекс/);
+        expect(fixSides([right, right, silent])[2]).toBe(silent);
+        expect(fixSides([silent])).toEqual([silent]);
+    });
+    it('подпись в цитату не попадает', () => {
+        const v = readVerdicts({ items: [{ n: 1, status: 'fail', said: 'Менеджер: Тор-комплекс, добрый день.', better: 'x' }] }, ['a'], silent);
+        expect(v.items[0].said).toBe('Тор-комплекс, добрый день.');
+    });
+});
+
 describe('подготовка перед набором', () => {
     const client = { bought: ['Верстаки'], suggest: ['Шкафы металлические', 'Сушильные стеллажи', 'Муфельные печи'] };
     const good = { who: 'Аркадий, снабжение', categories: 'металлические шкафы и муфельную печь', question: 'Что сейчас у вас в работе?' };
@@ -223,4 +239,25 @@ it('учебный звонок не касается телефонии, кар
     const writes = Array.from(src.matchAll(/\.from\('(\w+)'\)\s*\.(insert|update|upsert|delete)/g)).map((m) => m[1]);
     expect(writes.length).toBeGreaterThan(0);
     expect(new Set(writes)).toEqual(new Set(['sales_rop_now_event']));
+});
+
+describe('ответ модели', () => {
+    const ask = async (answers: any[]) => {
+        vi.resetModules();
+        const create = vi.fn(async () => ({ choices: [{ message: { content: JSON.stringify(answers.shift()) } }] }));
+        vi.doMock('@/utils/openai', () => ({ isOpenAIConfigured: () => true, getOpenAIClient: () => ({ chat: { completions: { create } } }) }));
+        vi.doMock('@/lib/ai-usage', () => ({ AiAgent: {}, recordAiUsage: async () => null }));
+        const { scoreTalk } = await vi.importActual<typeof import('@/lib/training/talk-score')>('@/lib/training/talk-score');
+        return { create, run: () => scoreTalk({ criteria: ['a', 'b'], text: 'Менеджер: да', about: {}, purpose: 'x' }) };
+    };
+    const ok = { status: 'ok', why: '', said: '', better: '' };
+    it('неполный ответ не превращается в «не выполнено»: спрашиваем ещё раз, потом — ошибка', async () => {
+        const part = { human: true, verdicts: { c1: ok } };
+        const one = await ask([part, { human: true, verdicts: { c1: ok, c2: ok } }]);
+        expect((await one.run())?.done).toBe(2);
+        const two = await ask([part, part]);
+        await expect(two.run()).rejects.toThrow('не по всем');
+        expect(two.create).toHaveBeenCalledTimes(2);
+    });
+    it('живого человека не было — оценки нет', async () => expect(await (await ask([{ human: false }])).run()).toBeNull());
 });

@@ -113,6 +113,12 @@ async def main():
         assert max(heard) > 3000, "голос менеджера не дошёл до модели"
         print("OK  разговор до конца: клиент попрощался, роли верные, звук в обе стороны")
 
+        man = trainer.Client("", "", "")
+        for who, text in [("client", "Вы закупкой"), ("bot", "Да."), ("client", " занимаетесь?"), ("bot", "Я."), ("client", "Хорошо")]:
+            man.add(who, text)
+        assert [x["text"] for x in man.log] == ["Вы закупкой занимаетесь?", "Да.Я.", "Хорошо"], man.log
+        print("OK  перебили на полуслове: фраза осталась целой")
+
         await browser(ticket(2), hang_at=1.2)
         await asyncio.sleep(1)
         assert results.pop()["outcome"] == "hung_up"

@@ -2,6 +2,7 @@
  * Урок «Разговор» и оценка разговоров менеджера развития — чистые правила, без базы и сети.
  * ТЗ: docs/sales-rop/CLIENT_DEV_TALK_TRAINER_TZ.md. Тексты критериев, сценариев и роли клиента — в настройках ИИ-РОП.
  */
+import { channelByWords, channelHabit } from '@/lib/stereo-roles';
 
 /** Журнал «Моего дня» (`sales_rop_now_event`): своих таблиц у тренажёра нет. */
 export const EV_TRAIN = 'talk_train';
@@ -120,7 +121,7 @@ export function readVerdicts(raw: any, criteria: string[], text: string): TalkSc
         const x = byN.get(i + 1) ?? {};
         const why = String(x.why ?? '').trim();
         const status = x.status === 'ok' || (x.status === 'na' && why) ? x.status : 'fail';
-        const said = String(x.said ?? '').replace(/^[«"]|[»"]$/g, '').trim();
+        const said = String(x.said ?? '').replace(/^\s*Менеджер:\s*/, '').replace(/^[«"]|[»"]$/g, '').trim();
         const better = String(x.better ?? '').replace(/^[«"]|[»"]$/g, '').trim();
         return {
             n: i + 1,
@@ -132,6 +133,32 @@ export function readVerdicts(raw: any, criteria: string[], text: string): TalkSc
         };
     });
     return { total: criteria.length, done: items.filter((v) => v.status !== 'fail').length, items };
+}
+
+const SIDES = ['Менеджер', 'Клиент'] as const;
+
+/** Подписи сторон перепутаны? Решаем по нашим словам («ЗМК»); их нет или они у обоих — null. */
+export function sidesSwapped(text: string): boolean | null {
+    const own = { Менеджер: '', Клиент: '' };
+    let who: (typeof SIDES)[number] | null = null;
+    for (const line of text.split('\n')) {
+        who = SIDES.find((s) => line.startsWith(`${s}:`)) ?? who;
+        if (who) own[who] += ` ${line.replace(/^(Менеджер|Клиент):/, '')}`;
+    }
+    const channel = channelByWords(own.Менеджер, own.Клиент);
+    return channel === null ? null : channel === 1;
+}
+
+/**
+ * Расшифровки с верными подписями. Канал сотрудника зависит от аппарата, поэтому
+ * звонок без наших слов читаем так же, как остальные звонки этого менеджера.
+ */
+export function fixSides(texts: string[]): string[] {
+    const known = texts.map(sidesSwapped);
+    const habit = channelHabit(known.map((x) => (x === null ? null : x ? 1 : 0))) === 1;
+    return texts.map((t, i) => (known[i] ?? habit
+        ? t.replace(/^(Менеджер|Клиент):/gm, (_, s) => (s === 'Менеджер' ? 'Клиент:' : 'Менеджер:'))
+        : t));
 }
 
 /** Разбор своего звонка: одна-две реплики, с настоящей цитатой — первыми. */

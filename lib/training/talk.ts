@@ -16,7 +16,7 @@ import { parseClientDevStarts } from '@/lib/sales-rop/client-dev-plan';
 import { localToday } from '@/lib/sales-rop/local-day';
 import { scoreTalk } from '@/lib/training/talk-score';
 import {
-    EV_SCORE, EV_TRAIN, average, buildClientPrompt, gateClosed, parseCriteria, parseScenarios, parseTaskReason,
+    EV_SCORE, EV_TRAIN, average, buildClientPrompt, fixSides, gateClosed, parseCriteria, parseScenarios, parseTaskReason,
     passMark, pickClient, pickScenario,
     type Replica, type Scenario, type TalkScore, type TrainClient,
 } from '@/lib/training/talk-rules';
@@ -353,6 +353,8 @@ async function scoreCalls(managerId: number, calls: any[], limit: number): Promi
     if (!calls.length) return { calls: [], failed: 0 };
     const days = calls.map((c) => mskDate(c.started_at)).sort();
     const known = await storedScores(managerId, days[0], days[days.length - 1]);
+    const texts = fixSides(calls.map((c) => String(c.transcript ?? '')));
+    const textOf = new Map(calls.map((c, i) => [String(c.telphin_call_id), texts[i]]));
     const fresh = calls.filter((c) => !known.seen.has(String(c.telphin_call_id)) && String(c.transcript ?? '').trim()).slice(0, limit);
     const about = await aboutCalls(managerId, calls.map((c) => String(c.telphin_call_id)));
     const { criteria } = await loadTalkSettings();
@@ -364,7 +366,7 @@ async function scoreCalls(managerId: number, calls: any[], limit: number): Promi
                 const callId = String(c.telphin_call_id);
                 const who = about.get(callId);
                 try {
-                    const score = await scoreTalk({ criteria, text: String(c.transcript), about: who?.about ?? {}, purpose: `оценка разговора, менеджер ${managerId}` });
+                    const score = await scoreTalk({ criteria, text: textOf.get(callId)!, about: who?.about ?? {}, purpose: `оценка разговора, менеджер ${managerId}` });
                     const row = { callId, startedAt: String(c.started_at), seconds: Number(c.duration_sec ?? 0), client: who?.client ?? 'Клиент не определён', score };
                     const { error } = await supabase.from('sales_rop_now_event').insert({
                         manager_id: managerId, plan_date: mskDate(c.started_at), order_id: null, kind: EV_SCORE, payload: row, preview: false, created_by: null,

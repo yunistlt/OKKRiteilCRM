@@ -203,8 +203,9 @@ developers.google.com/assistant/conversation-design/learn-about-conversation.
 - `trainer.py` (служба `okk-voicebot-trainer.service`, порт 9095) ← прокси `/trainer-voice` (`ops/reverse-proxy/snippets/okk-trainer-voice.conf`) ← браузер.
 - Вход по одноразовому пропуску из ОКК (`lib/training/talk.ts`), роль сервер берёт сам: `GET /api/telphin/training`, разговор отдаёт `POST` туда же.
 - Проверка без расходов: `python development/trainer_stub.py`.
-- Включить: файлы на сервер → служба → строка `include` в nginx → настройка `client_dev_voice_url` = `wss://okk.zmksoft.com/trainer-voice`.
-  Пока настройка пуста, урок говорит «не подключён», а допуск к плану дня не действует.
+- Включено 15.12.2026: служба на 186.246.11.55, `include` в nginx на прокси, настройка `client_dev_voice_url` = `wss://okk.zmksoft.com/trainer-voice`.
+  Выключить: очистить эту настройку — урок скажет «не подключён», а допуск к плану дня перестанет действовать.
+- Порт принимает только прокси (`TRAINER_PEERS`): наружу он выходит с 5.42.111.117, а не с 201.24.121.53.
 - Не больше двух звонков сразу (`TRAINER_AT_ONCE`), каждый — до 6 минут. Платно: одна модель, около 5 центов за минуту.
 
 ### Где что лежит
