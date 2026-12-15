@@ -10,7 +10,7 @@
  * Задача развития закрывается, когда за день есть звонок (разговор состоялся)
  * или письмо И итог: комментарий и дата следующего контакта.
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Mail, Phone, Loader, Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { FormError } from '@/components/ui/FormError';
@@ -24,6 +24,7 @@ export type ContactLogEvent = {
     by: string | null;
     nextContactAt?: string | null;
     answered?: boolean;
+    phone?: string | null;
 };
 
 const KIND_LABEL: Record<ContactLogEvent['kind'], string> = {
@@ -47,7 +48,7 @@ function CallButton({ phone, clientId, managerId, onDone }: {
     phone: ContactPhone;
     clientId: string;
     managerId: number | null;
-    onDone: (note: string) => void;
+    onDone: (note: string, callId?: string) => void;
 }) {
     const [busy, setBusy] = useState(false);
     const digits = phone.value.replace(/\D/g, '');
@@ -64,7 +65,8 @@ function CallButton({ phone, clientId, managerId, onDone }: {
             if (!res.ok || !data?.success) throw new Error(data?.error || 'Звонок не пошёл');
             onDone(data.mock
                 ? 'Демо-режим: звонок не совершён, ключи телефонии не заданы.'
-                : `Звоним на ${phone.value} — поднимите трубку софтфона. Звонок привязан к клиенту.`);
+                : `Сначала звонит ваш телефон — ответьте в Linphone, и ОКК наберёт ${phone.value}.`,
+            data.mock ? undefined : data.callSid);
         } catch (e: any) {
             onDone(e?.message || 'Звонок не пошёл');
         } finally {
@@ -91,6 +93,7 @@ export default function ClientContactPanel({
     clientId,
     clientName,
     phones,
+    wrongPhones = [],
     emails,
     log,
     onChanged,
@@ -98,6 +101,8 @@ export default function ClientContactPanel({
     clientId: string;
     clientName: string;
     phones: ContactPhone[];
+    /** Отмечены «не тот номер»: звонить не предлагаем, отметку можно снять. */
+    wrongPhones?: ContactPhone[];
     emails: ContactEmail[];
     log: ContactLogEvent[];
     onChanged: () => void;
@@ -111,6 +116,9 @@ export default function ClientContactPanel({
     const [botBusy, setBotBusy] = useState(false);
     const [botNote, setBotNote] = useState<string | null>(null);
     const [botError, setBotError] = useState<string | null>(null);
+    // В карточке нет почты — спрашиваем её тут же, а не отправляем искать поле.
+    const [needEmail, setNeedEmail] = useState(false);
+    const [botEmail, setBotEmail] = useState('');
     const sendBotLetter = async () => {
         setBotBusy(true);
         setBotNote(null);
@@ -119,11 +127,18 @@ export default function ClientContactPanel({
             const res = await fetch(`/api/clients/${clientId}/dev-letter`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ request: botRequest }),
+                body: JSON.stringify({ request: botRequest, email: needEmail ? botEmail : undefined }),
             });
             const data = await res.json().catch(() => null);
-            if (!res.ok) throw new Error(data?.error || 'Письмо не ушло');
-            setBotNote(data.duplicate
+            if (!res.ok) {
+                setNeedEmail(data?.code === 'need_email');
+                throw new Error(data?.error || 'Письмо не ушло');
+            }
+            setNeedEmail(false);
+            setBotEmail('');
+            setBotNote(data.queued
+                ? 'Заявка принята. Разговор ещё не пришёл из телефонии — письмо уйдёт само, когда он придёт.'
+                : data.duplicate
                 ? `По этому разговору письмо уже ушло на ${data.to}.`
                 : `ИИ ОКК отправил письмо «${data.subject}» на ${data.to}${data.items ? `, товаров в подборке: ${data.items}` : ''}.`);
             setBotRequest('');
@@ -136,6 +151,62 @@ export default function ClientContactPanel({
     };
 
     const [callNote, setCallNote] = useState<string | null>(null);
+    const [callProblem, setCallProblem] = useState<string | null>(null);
+    /**
+     * Чем кончился набор. «Позвонить» — обратный вызов: сначала звонит телефон
+     * менеджера. Не ответил он — клиенту не звонили, и об этом надо сказать, а
+     * не молчать (15.12.2026, 29 попыток подряд). Спрашиваем раз в 15 секунд,
+     * не дольше двух минут и только на открытой вкладке.
+     */
+    const [watched, setWatched] = useState<string | null>(null);
+    useEffect(() => {
+        if (!watched) return;
+        let tries = 0;
+        const timer = setInterval(async () => {
+            if (document.hidden) return;
+            tries += 1;
+            const data = await fetch(`/api/calls/${watched}/status`).then((r) => r.json()).catch(() => null);
+            if (data?.state === 'own_phone') {
+                setCallNote(null);
+                setCallProblem(data.message);
+            }
+            if ((data?.state && data.state !== 'waiting') || tries >= 8) {
+                setWatched(null);
+                if (data?.state !== 'waiting') onChangedRef.current();
+            }
+        }, 15_000);
+        return () => clearInterval(timer);
+    }, [watched]);
+    const onChangedRef = useRef(onChanged);
+    onChangedRef.current = onChanged;
+
+    // «Не тот номер» — по последнему номеру, на который звонили сегодня.
+    const [marking, setMarking] = useState(false);
+    const lastCall = log.find((event) => event.kind === 'call' && event.phone);
+    const samePhone = (a: string, b: string) => a.replace(/\D/g, '').slice(-10) === b.replace(/\D/g, '').slice(-10);
+    const lastDialed = lastCall?.phone
+        && new Date(lastCall.at).toDateString() === new Date().toDateString()
+        && phones.some((p) => samePhone(p.value, lastCall.phone!))
+        ? lastCall.phone
+        : null;
+    const markPhone = async (phone: string, wrong: boolean) => {
+        setMarking(true);
+        setNoteError(null);
+        try {
+            const res = await fetch(`/api/clients/${clientId}/wrong-phone`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone, wrong }),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(data?.error || 'Отметка не записалась');
+            onChanged();
+        } catch (e: any) {
+            setNoteError(e?.message || 'Отметка не записалась');
+        } finally {
+            setMarking(false);
+        }
+    };
     // Телефоны — в одну строку (живые первыми, порядок задаёт карточка);
     // не влезли — кнопка «все N» разворачивает.
     const [allPhones, setAllPhones] = useState(false);
@@ -270,7 +341,12 @@ export default function ClientContactPanel({
                             {/* Одна строка; остальное — разворотом (Андрей 11.12.2026). */}
                             <div ref={phonesRow} className={`flex min-w-0 flex-1 gap-1 ${allPhones ? 'flex-wrap' : 'flex-nowrap overflow-hidden'}`}>
                                 {phones.map((p) => (
-                                    <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={(note) => { setCallNote(note); onChanged(); }} />
+                                    <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={(note, callId) => {
+                                        setCallNote(callId || note.startsWith('Демо') ? note : null);
+                                        setCallProblem(callId || note.startsWith('Демо') ? null : note);
+                                        setWatched(callId ?? null);
+                                        onChanged();
+                                    }} />
                                 ))}
                             </div>
                             {(phonesOverflow || allPhones) && (
@@ -289,6 +365,15 @@ export default function ClientContactPanel({
                         <div className="mt-1 text-[11px] text-red-700">Ваша учётная запись не связана с менеджером — звонить нечем. Скажите администратору.</div>
                     )}
                     {callNote && <div className="mt-2 text-[11px] text-gray-700">{callNote}</div>}
+                    {callProblem && <FormError>{callProblem}</FormError>}
+                    {wrongPhones.map((p) => (
+                        <div key={p.value} className="mt-1 text-[11px] text-gray-500">
+                            Не тот номер: <span className="tabular-nums line-through">{p.value}</span>{' '}
+                            <button type="button" disabled={marking} onClick={() => markPhone(p.value, false)} className="font-semibold text-blue-700 hover:underline">
+                                вернуть
+                            </button>
+                        </div>
+                    ))}
                 </div>
 
                 {/* Заявка на письмо — пишет и отправляет ИИ ОКК */}
@@ -304,10 +389,20 @@ export default function ClientContactPanel({
                         aria-label="Что прислать клиенту"
                         className="w-full border border-gray-300 px-2 py-1"
                     />
+                    {needEmail && (
+                        <input
+                            type="email"
+                            value={botEmail}
+                            onChange={(e) => setBotEmail(e.target.value)}
+                            placeholder="Почта клиента"
+                            aria-label="Почта клиента"
+                            className="mt-1 w-full border border-gray-300 px-2 py-1"
+                        />
+                    )}
                     <button
                         type="button"
                         onClick={sendBotLetter}
-                        disabled={botBusy || botRequest.trim().length < 3}
+                        disabled={botBusy || botRequest.trim().length < 3 || (needEmail && !botEmail.includes('@'))}
                         className="mt-1 flex items-center gap-1 border border-gray-900 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-gray-900 hover:bg-gray-900 hover:text-white disabled:opacity-40"
                     >
                         {botBusy ? <><Loader size={12} className="animate-spin" /> ИИ готовит…</> : <><Mail size={12} /> Передать ИИ ОКК</>}
@@ -426,6 +521,17 @@ export default function ClientContactPanel({
                             {saving ? 'Сохраняем…' : 'Записать итог'}
                         </button>
                     </div>
+                    {lastDialed && (
+                        <button
+                            type="button"
+                            disabled={marking}
+                            onClick={() => markPhone(lastDialed, true)}
+                            title="Ответила другая компания или человек. Номер останется в карточке с отметкой, но в «Позвонить» его не будет."
+                            className="mt-1 border border-gray-300 px-2 py-0.5 text-[11px] font-semibold text-gray-700 hover:border-gray-900 disabled:opacity-40"
+                        >
+                            Не тот номер: <span className="tabular-nums">{lastDialed}</span>
+                        </button>
+                    )}
                     {noteMsg && <div className="mt-2 flex items-center gap-1 text-[11px] text-green-800"><Check size={12} /> {noteMsg}</div>}
                     {noteError && <FormError>{noteError}</FormError>}
                 </div>

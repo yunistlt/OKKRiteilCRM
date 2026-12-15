@@ -60,7 +60,7 @@ async function loadRaw(ids: string[]) {
 }
 
 /** Забрать звонки из Телфина сейчас, если никто этого только что не делал. */
-async function syncNow(): Promise<boolean> {
+export async function syncNow(): Promise<boolean> {
     const holder = `telphin-on-demand:${Date.now()}`;
     // Замок-ограничитель не отпускаем: он сам истечёт через 15 секунд.
     if (!(await tryAcquireRuntimeSyncLock({ lockKey: 'sync.telphin_on_demand', holder, ttlSeconds: SYNC_THROTTLE_SECONDS }))) return false;

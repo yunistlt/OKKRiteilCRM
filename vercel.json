@@ -189,6 +189,10 @@
       "schedule": "*/2 * * * *"
     },
     {
+      "path": "/api/cron/system-jobs/dev-letter",
+      "schedule": "*/2 * * * *"
+    },
+    {
       "path": "/api/cron/system-jobs/email-scheduled-send",
       "schedule": "* * * * *"
     },

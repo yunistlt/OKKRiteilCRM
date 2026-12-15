@@ -1,4 +1,5 @@
 // ОТВЕТСТВЕННЫЙ: СЕМЁН (Архивариус) — Техническая интеграция с API Телфин и генерация токенов.
+import { OwnPhoneProblem } from '@/lib/calls/own-phone';
 import { supabase } from '@/utils/supabase';
 
 const TELPHIN_FETCH_TIMEOUT_MS = 15000;
@@ -256,7 +257,7 @@ export async function initiateManagerOutgoingCall(params: {
         .single();
 
     if (error || !manager?.telphin_extension) {
-        throw new Error('У менеджера не указан добавочный номер в Телфине — позвонить нельзя');
+        throw new OwnPhoneProblem('У менеджера не указан добавочный номер в Телфине — позвонить нельзя', null);
     }
 
     const managerExtension = manager.telphin_extension;
@@ -264,9 +265,10 @@ export async function initiateManagerOutgoingCall(params: {
     // Аппарат не в сети — звонок уйдёт в пустоту. Честно говорим об этом,
     // вместо того чтобы показывать «набираем номер».
     if (!(await isExtensionOnline(managerExtension))) {
-        throw new Error(
+        throw new OwnPhoneProblem(
             `Ваш телефон (добавочный ${managerExtension}) не в сети — звонок не дойдёт. `
             + 'Запустите Linphone и дождитесь, пока он подключится.',
+            String(managerExtension),
         );
     }
 

@@ -5,6 +5,7 @@
  * теперь помечаем алерт `openai_quota`, и общий layout показывает красную полоску, пока не пополнят.
  */
 import { supabase } from '@/utils/supabase';
+import { OWN_PHONE_ALERT_PREFIX } from '@/lib/calls/own-phone';
 
 const OPENAI_QUOTA_KEY = 'openai_quota';
 const QUOTA_MESSAGE =
@@ -52,7 +53,9 @@ export async function getActiveSystemAlerts(): Promise<SystemAlert[]> {
         const { data } = await supabase
             .from('system_alerts')
             .select('key, message, severity')
-            .eq('active', true);
+            .eq('active', true)
+            // Чей-то телефон не отвечает — это владельцу и самому менеджеру, не всему отделу.
+            .not('key', 'like', `${OWN_PHONE_ALERT_PREFIX}%`);
         return (data as SystemAlert[]) || [];
     } catch {
         return [];

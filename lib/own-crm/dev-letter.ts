@@ -34,16 +34,61 @@ import { enrichWithLivePrice } from '@/lib/webasyst';
 import { managerSignature, withSignature } from '@/lib/templates/signature';
 import { clientContacts } from './client-activity';
 import { ClientLetterProblem, sendClientLetter } from '@/lib/client-contact';
+import { writeClientHistory } from '@/lib/own-crm/client-history';
+import { enqueueSystemJob } from '@/lib/system-jobs';
 
 /** За сколько дней ищем разговор: письмо обещают в разговоре, шлют в тот же день. */
 const TALK_DAYS = 3;
+/** Столько после набора ждём сам звонок из Телфина: он приходит подкачкой, раз в две минуты. */
+const CALL_WAIT_MINUTES = 15;
 const MODEL = 'gpt-4o-mini';
 const SITE_URL = 'https://zmktlt.ru/';
 export const DEV_LETTER_REQUEST_MAX = 500;
 
 export type DevLetterResult =
     | { ok: true; to: string; subject: string; items: number; duplicate: boolean }
-    | { ok: false; reason: string };
+    /** need_email — спросить почту в этом же окне; wait — разговор ещё не пришёл из Телфина. */
+    | { ok: false; reason: string; code?: 'need_email' | 'wait'; callKey?: string };
+
+export type DevLetterJob = {
+    clientId: number;
+    managerId: number;
+    sentBy: string | null;
+    request: string;
+    callKey: string;
+};
+
+const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/;
+
+/**
+ * Почта из окна заявки: сначала в карточку клиента, потом письмо. Правило «на
+ * чужие адреса бот не пишет» остаётся — пишет он только на адрес из карточки.
+ */
+export async function saveClientEmail(clientId: number, email: string, actor: { name: string | null; role?: string | null }): Promise<string | null> {
+    const value = email.trim();
+    if (!EMAIL.test(value)) return 'Проверьте почту: нужен один адрес вида name@company.ru.';
+    const { data: before, error: readError } = await supabase.from('clients').select('email').eq('id', clientId).maybeSingle();
+    if (readError || !before) return 'Почта не сохранилась — попробуйте ещё раз.';
+    const old = String((before as any).email ?? '').trim();
+    if (old) return null; // Адрес уже есть — чужой работой не перетираем.
+    const { error } = await supabase.from('clients')
+        .update({ email: value, updated_at: new Date().toISOString() }).eq('id', clientId);
+    if (error) return 'Почта не сохранилась — попробуйте ещё раз.';
+    await writeClientHistory(clientId, [{ field: 'Почта', oldValue: null, newValue: value }], actor);
+    return null;
+}
+
+/** Заявка принята, письмо уйдёт само, когда разговор придёт из Телфина. */
+export async function queueDevLetter(job: DevLetterJob): Promise<void> {
+    await enqueueSystemJob({
+        jobType: 'dev_letter',
+        payload: job,
+        priority: 30,
+        idempotencyKey: `dev_letter:${job.callKey}`,
+        availableAt: new Date(Date.now() + 2 * 60_000).toISOString(),
+        maxAttempts: 10,
+    });
+}
 
 type Product = { name: string; url: string; price: number; priceSource: 'live' | 'cache' | 'none' };
 
@@ -114,7 +159,7 @@ export async function lastTalk(clientId: number, managerId: number) {
 
     const { data: calls } = await supabase
         .from('raw_telphin_calls')
-        .select('telphin_call_id, started_at, recording_url, transcript')
+        .select('telphin_call_id, started_at, recording_url, transcript, cdr:raw_payload->cdr')
         .in('telphin_call_id', list.flatMap((b) => [b.call_key, b.call_key.toLowerCase()]));
     const byKey = new Map(((calls ?? []) as any[]).map((c) => [String(c.telphin_call_id).toUpperCase(), c]));
 
@@ -126,6 +171,14 @@ export async function lastTalk(clientId: number, managerId: number) {
         if (transcript.length >= 40) return { callKey: b.call_key, phone: b.phone, transcript } as const;
         // Запись есть, расшифровки ещё нет: что прислать, сказано в заявке.
         if (call.recording_url) return { callKey: b.call_key, phone: b.phone, transcript: '' } as const;
+    }
+
+    // Только что говорили, а Телфин звонок или запись ещё не отдал — ждём, а не отказываем.
+    const fresh = list[0];
+    const cdr = byKey.get(fresh.call_key)?.cdr;
+    const noResult = !Array.isArray(cdr) || cdr.some((leg: any) => Number(leg?.duration ?? 0) > 0);
+    if (noResult && Date.now() - Date.parse(fresh.bound_at) < CALL_WAIT_MINUTES * 60_000) {
+        return { problem: 'Разговор ещё не пришёл из телефонии.', waitFor: fresh.call_key } as const;
     }
     return { problem: 'За последние дни разговора с клиентом не было: дозвонитесь, потом оставляйте заявку на письмо.' } as const;
 }
@@ -202,10 +255,13 @@ export async function sendDevLetter(params: {
     if (!isOpenAIConfigured()) return { ok: false, reason: 'ИИ ОКК сейчас не работает — письмо не отправлено.' };
 
     const talk = await lastTalk(params.clientId, params.managerId);
-    if ('problem' in talk) return { ok: false, reason: talk.problem ?? 'Разговора нет' };
+    if ('problem' in talk) {
+        const waitFor = 'waitFor' in talk ? talk.waitFor : undefined;
+        return { ok: false, reason: talk.problem ?? 'Разговора нет', ...(waitFor ? { code: 'wait' as const, callKey: waitFor } : {}) };
+    }
 
     const to = await recipient(params.clientId, talk.phone);
-    if (!to) return { ok: false, reason: 'В карточке клиента нет почты. Внесите адрес в карточку и нажмите снова.' };
+    if (!to) return { ok: false, code: 'need_email', reason: 'В карточке клиента нет почты. Впишите адрес здесь — он сохранится в карточке, и письмо уйдёт на него.' };
 
     const read = await ask(
         READ_REQUEST,

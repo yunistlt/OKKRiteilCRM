@@ -211,6 +211,8 @@ export default function ClientCard({ clientId }: { clientId: string }) {
     const [phonesNote, setPhonesNote] = useState<string | null>(null);
     const [contacts, setContacts] = useState<ContactRow[]>([]);
     const [phoneLastTalk, setPhoneLastTalk] = useState<Record<string, string>>({});
+    // Отмечены «не тот номер»: в «Позвонить» их не предлагаем.
+    const [wrongPhones, setWrongPhones] = useState<string[]>([]);
     // Правка человека: открыт один контакт за раз.
     const [personEditId, setPersonEditId] = useState<number | null>(null);
     const [personDraft, setPersonDraft] = useState<PersonDraft | null>(null);
@@ -490,6 +492,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
             setPhones(Array.isArray(payload.client?.phones) ? payload.client.phones.filter(Boolean) : []);
             setContacts(payload.contacts || []);
             setPhoneLastTalk(payload.phoneLastTalk || {});
+            setWrongPhones(payload.wrongPhones || []);
             setError(null);
         } catch (err: any) {
             setError(err.message);
@@ -524,6 +527,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
             .sort((a, b) => (a.at === b.at ? a.index - b.index : a.at < b.at ? 1 : -1))
             .map((row) => row.item);
     })();
+    const isWrongPhone = (value: string) => wrongPhones.includes(value.replace(/\D/g, '').slice(-10));
     const contactEmails = (() => {
         const seen = new Set<string>();
         const list: Array<{ value: string; label: string }> = [];
@@ -594,7 +598,8 @@ export default function ClientCard({ clientId }: { clientId: string }) {
             <ClientContactPanel
                 clientId={String(clientId)}
                 clientName={client?.company_name || 'клиента'}
-                phones={contactPhones}
+                phones={contactPhones.filter((p) => !isWrongPhone(p.value))}
+                wrongPhones={contactPhones.filter((p) => isWrongPhone(p.value))}
                 emails={contactEmails}
                 log={contactLog}
                 onChanged={() => void load()}

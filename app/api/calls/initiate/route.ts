@@ -6,6 +6,7 @@ import { broadcastCallEvent } from '@/lib/call-broadcast';
 import { actorName, bindCallToClient } from '@/lib/client-contact';
 import { bindCallToOrder, chooseOrderForCall } from '@/lib/call-binding';
 import { getSession } from '@/lib/auth';
+import { OwnPhoneProblem, recordRefusedCall } from '@/lib/calls/own-phone';
 import { clientDevCallOnlyFromClient } from '@/lib/own-crm/client-dev-guard';
 
 export const dynamic = 'force-dynamic';
@@ -178,6 +179,18 @@ export async function POST(req: NextRequest) {
       trackingWarning,
     });
   } catch (error) {
+    /**
+     * Телефон менеджера не в сети — это не сбой ОКК, а понятный отказ. До
+     * 15.12.2026 он уходил кодом 500 без причины в журнале, и пять таких
+     * отказов за утро нельзя было разобрать.
+     */
+    if (error instanceof OwnPhoneProblem) {
+      await recordRefusedCall(error.extension, error.message).catch((e) => {
+        console.error('[calls] отказ телефона не записан:', e?.message);
+      });
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
+
     console.error('Call initiation error:', error);
 
     let errorMessage = 'Failed to initiate call';

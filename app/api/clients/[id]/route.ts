@@ -12,6 +12,7 @@ import { loadClientRequisites } from '@/lib/own-crm/client-requisites';
 import { clientCalls, clientEmails, clientPhone, clientContacts, phonesLastTalk } from '@/lib/own-crm/client-activity';
 import { loadClientHistory, writeClientHistory } from '@/lib/own-crm/client-history';
 import { loadClientContactLog } from '@/lib/client-contact';
+import { loadWrongPhones } from '@/lib/own-crm/wrong-phone';
 
 export const dynamic = 'force-dynamic';
 
@@ -101,7 +102,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
 
     // Звонки, письма и телефон — отдельным шагом: они не мешают открыть
     // карточку, если какой-то источник подведёт.
-    const [calls, emails, phone, contacts, history, contactLog] = await Promise.all([
+    const [calls, emails, phone, contacts, history, contactLog, wrongPhones] = await Promise.all([
         clientCalls(id).catch(() => []),
         clientEmails([(client as any).email, (client as any).contact_email]).catch(() => []),
         clientPhone(id).catch(() => null),
@@ -109,6 +110,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
         loadClientHistory(id).catch(() => []),
         // Звонки, письма и итоги из самой карточки (Андрей 11.12.2026).
         loadClientContactLog(Number(id)).catch(() => []),
+        loadWrongPhones(id).catch(() => [] as string[]),
     ]);
 
     // Живость номеров: живые — первыми в «Связаться с клиентом».
@@ -150,6 +152,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
         phone,
         contacts,
         phoneLastTalk,
+        wrongPhones,
         orders: orders.map((o) => ({
             orderId: o.order_id,
             number: o.number,
