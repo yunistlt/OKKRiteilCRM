@@ -7,7 +7,8 @@ import { generateEmbedding, formatExampleForEmbedding } from './embeddings';
 import { ANNA_INSIGHT_PROMPT } from './prompts';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { cachedAiResult } from '@/lib/ai-cache';
-import { INSIGHT_SOURCE } from './insight-source';
+import { INSIGHT_RULES, INSIGHT_SOURCE } from './insight-source';
+import { insightSkippedByStatus } from './insight-skip';
 import { getOpenAIClient } from '@/utils/openai';
 import { leadSummary, type DealControl } from '@/lib/sales-rop/focus-rules';
 
@@ -62,10 +63,12 @@ export interface BusinessInsights {
     last_processed_event_id?: string;
     /** Чем собрана сводка; см. INSIGHT_SOURCE. */
     source?: string;
+    /** По каким правилам сделана; см. INSIGHT_RULES. */
+    rules?: string;
 }
 
 export interface InsightAnalysisResult {
-    status: 'updated' | 'skipped_no_metrics' | 'failed';
+    status: 'updated' | 'skipped_no_metrics' | 'skipped_status' | 'failed';
     insights: BusinessInsights | null;
     errorMessage?: string;
 }
@@ -74,6 +77,9 @@ export interface InsightAnalysisResult {
  * Runs deep analysis on an order to extract structured business insights.
  */
 export async function runInsightAnalysisDetailed(orderId: number): Promise<InsightAnalysisResult> {
+    // Тендеры Анна не читает — проверка здесь, в единственной двери к платной модели.
+    if (await insightSkippedByStatus(orderId)) return { status: 'skipped_status', insights: null };
+
     await logAgentActivity('anna', 'working', `Изучаю детали заказа #${orderId}...`);
 
     try {
@@ -174,6 +180,7 @@ export async function runInsightAnalysisDetailed(orderId: number): Promise<Insig
         insights.summary = leadSummary(insights.summary, insights.deal_control);
 
         insights.source = INSIGHT_SOURCE;
+        insights.rules = INSIGHT_RULES;
 
         // 4. Save to Database
         await supabase

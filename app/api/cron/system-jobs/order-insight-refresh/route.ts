@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
         results.push({
           job_id: job.id,
           order_id: orderId,
-          status: insightResult.status === 'updated' ? 'completed' : 'skipped_no_metrics',
+          status: insightResult.status === 'updated' ? 'completed' : insightResult.status,
         });
       } catch (error: any) {
         const retry = getAdaptiveSystemJobRetry({

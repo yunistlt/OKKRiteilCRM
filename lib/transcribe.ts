@@ -213,7 +213,7 @@ async function downloadAudio(recordingUrl: string): Promise<File> {
 /**
  * Classifies if the transcript sounds like an answering machine
  */
-async function analyzeAnsweringMachine(transcript: string): Promise<{ isAnsweringMachine: boolean; reason: string }> {
+async function analyzeAnsweringMachine(transcript: string): Promise<{ isAnsweringMachine: boolean | null; reason: string }> {
     try {
         const openai = getOpenAI();
         const response = await openai.chat.completions.create({
@@ -249,7 +249,8 @@ async function analyzeAnsweringMachine(transcript: string): Promise<{ isAnswerin
         };
     } catch (e) {
         console.error('[AMD] Classification failed:', e);
-        return { isAnsweringMachine: false, reason: 'Analysis failed' };
+        // Сбой — это «не знаем», а не «ответил человек».
+        return { isAnsweringMachine: null, reason: 'Определить не удалось' };
     }
 }
 
@@ -444,12 +445,7 @@ export async function writeFinalTranscript(callId: string, transcription: string
     }
 
     const tryUpdate = async (col: string, val: any, p: any) => {
-        const { data, error } = await supabase.from('raw_telphin_calls').update(p).eq(col, val).select();
-        if (error && (error.code === '42703' || error.message?.includes('column'))) {
-            // Старая схема без новых колонок — повторяем без них
-            const { is_answering_machine, am_detection_result, stt_job_id, ...fallback } = p;
-            return supabase.from('raw_telphin_calls').update(fallback).eq(col, val).select();
-        }
+        const { data, error } = await supabase.from('raw_telphin_calls').update(p).eq(col, val).select('telphin_call_id');
         return { data, error };
     };
 

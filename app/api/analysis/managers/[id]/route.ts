@@ -78,7 +78,7 @@ export async function GET(
         for (let i = 0; i < callIds.length; i += 300) {
             const { data } = await supabase
                 .from('raw_telphin_calls')
-                .select('telphin_call_id, started_at, duration_sec, recording_url, raw_payload, transcript')
+                .select('telphin_call_id, started_at, duration_sec, recording_url, raw_payload, transcript, is_answering_machine')
                 .in('telphin_call_id', callIds.slice(i, i + 300));
             for (const c of ((data ?? []) as any[])) rawById.set(String(c.telphin_call_id), c);
         }
@@ -95,7 +95,7 @@ export async function GET(
                     record_url: raw.recording_url ?? null,
                     raw_payload: raw.raw_payload ?? null,
                     transcript: raw.transcript ?? (raw.raw_payload as any)?.transcript,
-                    is_answering_machine: (raw.raw_payload as any)?.is_answering_machine,
+                    is_answering_machine: raw.is_answering_machine ?? null,
                     call_order_matches: [
                         {
                             orders: {

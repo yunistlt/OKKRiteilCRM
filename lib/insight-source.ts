@@ -8,6 +8,18 @@
  */
 export const INSIGHT_SOURCE = 'own_db_2026_12';
 
+/**
+ * По каким правилам Анна писала сводку. Поменяли правила по существу — меняем
+ * метку: старые сводки остаются на экране, а Анна по очереди переделывает их,
+ * когда заказ встаёт в «Мой день» (lib/sales-rop/anna-day.ts).
+ */
+export const INSIGHT_RULES = '2026-12-15';
+
+/** Сводка есть и сделана по нынешним правилам. */
+export function isFreshInsight(insights: unknown): boolean {
+    return isCurrentInsight(insights) && (insights as { rules?: unknown }).rules === INSIGHT_RULES;
+}
+
 export function isCurrentInsight(insights: unknown): boolean {
     return Boolean(
         insights &&
