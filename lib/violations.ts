@@ -70,7 +70,7 @@ export async function detectViolations(startDate: string, endDate: string) {
             duration: duration_sec,
             timestamp: started_at,
             flow: direction,
-            raw_payload
+            is_answering_machine
         `)
         .gte('started_at', startDate)
         .lte('started_at', endDate);
@@ -141,8 +141,7 @@ export async function detectViolations(startDate: string, endDate: string) {
 
     // --- CALL-BASED RULES (NOW DYNAMIC) ---
     for (const call of callData) {
-        // Map raw_payload fields
-        const isAnsweringMachine = (call.raw_payload as any)?.is_answering_machine === true;
+        const isAnsweringMachine = (call as any).is_answering_machine === true;
         const match = callOrderLink.get(String(call.id));
 
         // Звонок, не привязанный ни к одному заказу, в нарушения не идёт:
@@ -254,7 +253,7 @@ export async function detectViolations(startDate: string, endDate: string) {
                     const orderCalls = callData.filter(c => callOrderLink.get(String(c.id))?.orderId === orderId);
                     const hasValidCall = orderCalls.some(c =>
                         (c.duration || 0) > 20 &&
-                        (c.raw_payload as any)?.is_answering_machine !== true && // Must NOT be an AM
+                        (c as any).is_answering_machine !== true && // Must NOT be an AM
                         new Date(c.timestamp).getTime() < new Date(current.created_at).getTime()
                     );
 

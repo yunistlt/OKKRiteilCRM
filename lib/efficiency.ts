@@ -23,7 +23,7 @@ type CallMatchRow = {
 
 type RawCallRow = {
     id?: string;
-    raw_payload?: unknown;
+    is_answering_machine?: boolean | null;
 };
 
 type ManagerRow = {
@@ -120,13 +120,13 @@ export async function calculateEfficiency(startDate: string, endDate: string) {
     // To do this strictly, we need to know which orders had at least one "REAL" (non-AM) call
     const { data: allCallsInPeriod } = await supabase
         .from('raw_telphin_calls')
-        .select('id: telphin_call_id, raw_payload')
+        .select('id: telphin_call_id, is_answering_machine')
         .gte('started_at', startDate)
         .lte('started_at', endDate);
 
     // Автоответчик разговором не считается: заказ, по которому «дозвонились» до
     // робота, обработанным не стал.
-    const realCalls = ((allCallsInPeriod || []) as RawCallRow[]).filter((c) => (c.raw_payload as any)?.is_answering_machine !== true);
+    const realCalls = ((allCallsInPeriod || []) as RawCallRow[]).filter((c) => c.is_answering_machine !== true);
 
     // Заказ звонка — через общую связь: привязка из RetailCRM основная, наш
     // матчинг по телефону запасной. Раньше здесь стоял джойн матчинга, и заказ
