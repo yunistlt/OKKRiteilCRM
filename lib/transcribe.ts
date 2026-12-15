@@ -6,7 +6,7 @@ import { supabase } from '@/utils/supabase';
 import { syncRecordingToStorage } from './telphin-storage';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getOpenAIClient } from '@/utils/openai';
-import { channelByWords, channelPrior, recordedLeg, type Channel, type ChannelPrior } from '@/lib/stereo-roles';
+import { channelByWords, channelHabit, channelPrior, recordedLeg, splitByPauses, type Channel, type ChannelPrior, type OutgoingKind } from '@/lib/stereo-roles';
 
 let _openai: OpenAI | null = null;
 function getOpenAI() {
@@ -480,7 +480,7 @@ export async function writeFinalTranscript(callId: string, transcription: string
 }
 
 // ── Детерминированные роли по стерео-каналам ───────────────────────────────────
-export type ChannelSegment = { start: number; end?: number; text: string; channel: number };
+export type ChannelSegment = { start: number; end?: number; text: string; channel: number; words?: Array<{ start: number; end: number; word: string }> };
 
 function textsNearlyIdentical(a: string, b: string): boolean {
     const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -525,11 +525,11 @@ async function determineOperatorChannel(text0: string, text1: string, fallback: 
 /**
  * Строит размеченный транскрипт из сегментов двух каналов (роли по каналу, детерминированно).
  * Канал сотрудника: по устройству звонка из карточки Телфина (prior), иначе по нашим словам,
- * иначе ИИ. Один канал пуст — весь текст одному говорящему, если ясно, кто он.
+ * иначе по прошлым звонкам этого добавочного, иначе ИИ. Один канал пуст — весь текст одному говорящему, если ясно, кто он.
  * Возвращает null, если каналы непригодны (пусто/псевдо-стерео/не понять, кто говорит) — тогда моно-fallback.
  */
 export async function buildTranscriptFromChannels(segments: ChannelSegment[], prior: ChannelPrior | null = null): Promise<string | null> {
-    const segs = (segments || []).filter(s =>
+    const segs = splitByPauses(segments || []).filter(s =>
         s && typeof s.text === 'string' && s.text.trim() && typeof s.start === 'number' && (s.channel === 0 || s.channel === 1));
     if (!segs.length) return null;
 
@@ -537,7 +537,9 @@ export async function buildTranscriptFromChannels(segments: ChannelSegment[], pr
     const t1 = segs.filter(s => s.channel === 1).sort((a, b) => a.start - b.start).map(s => s.text.trim()).join(' ').trim();
     if (t0 && t1 && textsNearlyIdentical(t0, t1)) return null; // псевдо-стерео (дубль моно) → моно-fallback
 
-    let operatorChannel: Channel | null = prior?.sure ? prior.channel : channelByWords(t0, t1);
+    let operatorChannel: Channel | null = prior?.sure ? prior.channel : channelByWords(t0, t1) ?? prior?.habit ?? null;
+    // Исходящий из ОКК без наших слов: обычный канал надёжнее догадки ИИ (39 из 39 вне 143-го).
+    if (operatorChannel == null && prior?.outgoing === 'okk') operatorChannel = prior.channel;
     if (operatorChannel == null) {
         // Один канал пуст и по словам не понять, сотрудник это или абонент — пусть делит текст ИИ.
         if (!t0 || !t1) return null;
@@ -563,16 +565,46 @@ async function loadChannelPrior(callId: string): Promise<ChannelPrior | null> {
     try {
         const { data } = await supabase
             .from('raw_telphin_calls')
-            .select('raw_payload, recording_url, record_uuids')
+            .select('raw_payload, recording_url, record_uuids, manager_extension')
             .eq('telphin_call_id', callId)
             .limit(1)
             .maybeSingle();
         if (!data) return null;
-        return channelPrior(recordedLeg(data.raw_payload, data.recording_url, data.record_uuids));
+        const prior = channelPrior(recordedLeg(data.raw_payload, data.recording_url, data.record_uuids));
+        if (!prior?.outgoing || !data.manager_extension) return prior;
+        return { ...prior, habit: await loadChannelHabit(data.manager_extension, prior.outgoing) };
     } catch (e) {
         console.warn('[Channels] карточка звонка не прочитана:', e);
         return null;
     }
+}
+
+/** В каком канале этот добавочный опознан по словам в последних звонках того же вида. */
+async function loadChannelHabit(extension: string, kind: OutgoingKind): Promise<Channel | null> {
+    const { data, error } = await supabase
+        .from('raw_telphin_calls')
+        .select('operator_channel, raw_payload, recording_url, record_uuids')
+        .eq('manager_extension', extension)
+        .not('operator_channel', 'is', null)
+        .gte('started_at', new Date(Date.now() - 30 * 86400_000).toISOString())
+        .order('started_at', { ascending: false })
+        .limit(20);
+    if (error) {
+        console.warn('[Channels] прошлые звонки добавочного не прочитаны:', error.message);
+        return null;
+    }
+    return channelHabit(((data ?? []) as any[])
+        .filter((r) => channelPrior(recordedLeg(r.raw_payload, r.recording_url, r.record_uuids))?.outgoing === kind)
+        .map((r) => r.operator_channel));
+}
+
+/** Запомнить канал исходящего, если сотрудник опознан по словам: по нему решаем звонки без слов. */
+async function saveChannelByWords(callId: string, segments: ChannelSegment[]): Promise<void> {
+    const text = (channel: Channel) => segments.filter((s) => s?.channel === channel).map((s) => s.text ?? '').join(' ');
+    const channel = channelByWords(text(0), text(1));
+    if (channel == null) return;
+    const { error } = await supabase.from('raw_telphin_calls').update({ operator_channel: channel }).eq('telphin_call_id', callId);
+    if (error) console.warn('[Channels] канал сотрудника не записан:', error.message);
 }
 
 /**
@@ -580,8 +612,10 @@ async function loadChannelPrior(callId: string): Promise<ChannelPrior | null> {
  * каналах откатывается на обычную текстовую диаризацию (моно-fallback).
  */
 export async function finalizeTranscriptFromChannels(callId: string, segments: ChannelSegment[]): Promise<string> {
-    const diarized = await buildTranscriptFromChannels(segments, await loadChannelPrior(callId));
+    const prior = await loadChannelPrior(callId);
+    const diarized = await buildTranscriptFromChannels(segments, prior);
     if (diarized != null) {
+        if (prior?.outgoing) await saveChannelByWords(callId, segments);
         return await writeFinalTranscript(callId, diarized);
     }
     const plain = (segments || [])

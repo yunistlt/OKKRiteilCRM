@@ -447,6 +447,8 @@ export async function editOwnOrder(
         history.push({ field: 'delivery_type', oldValue: before.delivery?.code, newValue: edit.delivery.code as any });
     }
 
+    history.push(...contactHistory(before, edit), ...deliveryHistory(before, edit), ...discountHistory(before, edit));
+
     await writeOwnHistory(
         rowId,
         history,
@@ -461,6 +463,59 @@ export async function editOwnOrder(
         Number(edit.customerId ?? before.customer?.id ?? 0),
         Number(edit.managerId ?? before.managerId ?? 0),
     );
+}
+
+/** Поля контакта и как они называются в истории — теми же именами, что в записях RetailCRM. */
+const CONTACT_HISTORY: Record<string, string> = {
+    firstName: 'first_name',
+    lastName: 'last_name',
+    patronymic: 'patronymic',
+    phone: 'phone',
+    additionalPhone: 'additional_phone',
+    email: 'email',
+};
+
+/**
+ * Правка контакта, доставки и скидки — тоже в историю. До 15.12.2026 они менялись
+ * без следа: было не узнать, кто и когда исправил телефон клиента.
+ */
+export function contactHistory(before: any, edit: { contact?: Record<string, unknown> }): HistoryEntry[] {
+    return Object.entries(CONTACT_HISTORY).flatMap(([key, field]) => {
+        const next = edit.contact?.[key];
+        if (next === undefined) return [];
+        return changed(field, before?.[key], next);
+    });
+}
+
+export function deliveryHistory(before: any, edit: { delivery?: Record<string, unknown> }): HistoryEntry[] {
+    const d = edit.delivery ?? {};
+    const was = before?.delivery ?? {};
+    return [
+        ...(d.address !== undefined ? changed('delivery_address', was.address?.text, d.address) : []),
+        ...(d.region !== undefined ? changed('delivery_address.region', was.address?.region, d.region) : []),
+        ...(d.city !== undefined ? changed('delivery_address.city', was.address?.city, d.city) : []),
+        ...(d.index !== undefined ? changed('delivery_address.index', was.address?.index, d.index) : []),
+        ...(d.cost !== undefined ? changed('delivery_cost', Number(was.cost) || 0, Number(d.cost) || 0) : []),
+    ];
+}
+
+export function discountHistory(
+    before: any,
+    edit: { discountAmount?: number | null; discountPercent?: number | null },
+): HistoryEntry[] {
+    return [
+        ...(edit.discountAmount !== undefined
+            ? changed('discount_manual_amount', Number(before?.discountManualAmount) || 0, Number(edit.discountAmount) || 0) : []),
+        ...(edit.discountPercent !== undefined
+            ? changed('discount_manual_percent', Number(before?.discountManualPercent) || 0, Number(edit.discountPercent) || 0) : []),
+    ];
+}
+
+/** Запись, только если значение правда изменилось: карточка шлёт поля и без правки. */
+function changed(field: string, was: unknown, now: unknown): HistoryEntry[] {
+    const a = String(was ?? '').trim();
+    const b = String(now ?? '').trim();
+    return a === b ? [] : [{ field, oldValue: a || null, newValue: b || null }];
 }
 
 /**
