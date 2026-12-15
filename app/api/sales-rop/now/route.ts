@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { addNowEvent, isEventKind, loadNow, moscowDate, resetPreview } from '@/lib/sales-rop/now';
-import { callLaterTimeError, missingParts, moscowMinutes, parseClock } from '@/lib/sales-rop/now-rules';
+import { callLaterTimeError, MAIL_LATER_MINUTES, missingParts, moscowMinutes, parseClock } from '@/lib/sales-rop/now-rules';
 
 export const dynamic = 'force-dynamic';
 
@@ -165,6 +165,22 @@ export async function POST(request: Request) {
             });
             return NextResponse.json({ ok: true });
         }
+        if (b.kind === 'call_later' && b.key?.startsWith('mail:')) {
+            // «Отвечу позже» у письма клиента: для ответа нужен расчёт или
+            // документ — письмо возвращается само, задача остаётся открытой.
+            const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, peek: true });
+            if (day.current?.key !== b.key) return NextResponse.json({ error: 'Карточка на экране уже сменилась — обновите страницу' }, { status: 400 });
+            await addNowEvent({
+                managerId: who.managerId,
+                preview: who.preview,
+                kind: 'call_later',
+                orderId: null,
+                payload: { key: b.key, at: new Date(who.now.getTime() + MAIL_LATER_MINUTES * 60e3).toISOString() },
+                actor: who.actor,
+                now: who.now,
+            });
+            return NextResponse.json({ ok: true });
+        }
         if (b.kind !== 'plan_read' && !b.orderId) return NextResponse.json({ error: 'Не указан заказ' }, { status: 400 });
         if (b.kind === 'cant_now' && !b.reason) return NextResponse.json({ error: 'Напишите причину' }, { status: 400 });
         if (b.kind === 'doc_needed' && !b.what) return NextResponse.json({ error: 'Какой документ?' }, { status: 400 });
@@ -177,7 +193,7 @@ export async function POST(request: Request) {
             // Только после попыток дозвониться по всем номерам клиента и только
             // в рабочее время — наше и клиента (владелец 11.12.2026).
             const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, peek: true });
-            const card = [day.current, ...day.queue].find((c) => c && c.orderId === b.orderId && c.kind === 'call');
+            const card = [day.current, ...day.queue].find((c) => c && c.orderId === b.orderId && c.kind === 'call' && !c.mail);
             if (card?.callLater && !card.callLater.allowed) {
                 return NextResponse.json({ error: card.callLater.hint ?? 'Сначала позвоните клиенту' }, { status: 400 });
             }

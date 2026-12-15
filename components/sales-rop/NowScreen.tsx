@@ -21,14 +21,14 @@ import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import { DuplicatesBar, useDuplicates } from '@/components/orders/DuplicatesBar';
 import type { NowCard, NowDay, NowTask } from '@/lib/sales-rop/now';
 import { publishNowDay } from '@/lib/sales-rop/now-day-store';
-import { doneChecklist } from '@/lib/sales-rop/now-rules';
+import { doneChecklist, MAIL_LATER_MINUTES } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
 import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
 import MyDayClient, { type DayTender } from '@/app/analytics/MyDayClient';
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
-const BLOCK_ORDER = ['missed', 'hot', 'new', 'work', 'postponed', 'tender', 'development'] as const;
+const BLOCK_ORDER = ['missed', 'mail', 'hot', 'new', 'work', 'postponed', 'tender', 'development'] as const;
 
 function NowScreen() {
     const params = useSearchParams();
@@ -584,7 +584,7 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
                 )}
                 <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
                     {/* Пропущенный звонок «Перезвонить позже» не откладывается: дозвон идёт по шагам сам. */}
-                    {!card.ready && card.kind === 'call' && !card.missed && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
+                    {!card.ready && card.kind === 'call' && !card.missed && !card.mail && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
                     {card.ready && (
                         <button type="button" data-train="now-next" disabled={busy} onClick={() => { void act({ kind: 'next', key: card.key }).then(setNextError); }} className="bg-blue-700 px-8 py-2 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
                             Дальше
@@ -602,7 +602,12 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
                 <TaskPanel key={card.key} card={card} date={date} preview={preview} onChanged={onRefresh} />
             )}
             {card.byMail && !card.ready && (
-                <div className="mb-2 flex justify-end">
+                <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+                    {card.mail && (
+                        <button type="button" disabled={busy} title={`Письмо вернётся через ${MAIL_LATER_MINUTES} минут`} onClick={() => { void act({ kind: 'call_later', key: card.key }).then(setNextError); }} className="border border-blue-700 bg-white px-4 py-1.5 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
+                            Отвечу позже
+                        </button>
+                    )}
                     <button type="button" onClick={() => setShowOrder((v) => !v)} className="border border-blue-700 bg-white px-4 py-1.5 text-sm font-bold text-blue-800 hover:bg-blue-50">
                         {showOrder ? 'К письму клиента' : 'Открыть заказ'}
                     </button>
