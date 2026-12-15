@@ -358,6 +358,40 @@ export function takenTodayOrderIds(ev: NowEventLite[], dayOrderIds: Set<number>)
     return Array.from(ids);
 }
 
+/** Правка заказа из истории: поле и новое значение (JSON строкой). */
+export type SelfEdit = { orderId: number; field: string; newValue: string | null };
+
+/**
+ * Чем менеджер сам закрыл взятый сегодня заказ, который после этого ушёл из
+ * его дня: отменил (дубль, согласование отмены, отказ) или передал коллеге.
+ * null — закрыл не он, в «Сделано» не идёт.
+ *
+ * Лена 15.12.2026: одну заявку передала, вторую после звонка отправила на
+ * отмену, а в «Моём дне» стояло «сделано 0». Смотрим на новое значение, а не
+ * просто на поле: при заведении заявки история тоже пишет статус и менеджера
+ * от имени того, кому она досталась.
+ */
+export function closedBySelf(
+    edits: SelfEdit[],
+    orderId: number,
+    managerId: number,
+    isOff: (statusCode: string) => boolean,
+): 'status' | 'handover' | null {
+    const value = (e: SelfEdit): any => {
+        try { return JSON.parse(String(e.newValue ?? '')); } catch { return null; }
+    };
+    const own = edits.filter((e) => e.orderId === orderId);
+    if (own.some((e) => {
+        const id = Number(e.field === 'manager' ? value(e)?.id : 0);
+        return id > 0 && id !== managerId;
+    })) return 'handover';
+    if (own.some((e) => {
+        const code = e.field === 'status' ? value(e)?.code : null;
+        return Boolean(code) && isOff(String(code));
+    })) return 'status';
+    return null;
+}
+
 /** Отработан ли заказ. */
 /**
  * Переносить ли несделанную задачу на новый день. Дата следующего контакта

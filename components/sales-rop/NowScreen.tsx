@@ -309,6 +309,8 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
                                         {c.kind === 'doc' ? `${c.docWhat} · ` : ''}№{c.orderNumber} — {c.client}
                                     </p>
                                     <p className="text-xs text-gray-600">{c.statusName}{c.reason ? ` · ${c.reason.split('\n')[0]}` : ''}</p>
+                                    {/* Совет ИИ-РОПа — на самой карточке: в списке он занимал бы весь экран. */}
+                                    {(c.origin ?? []).filter((line) => !line.startsWith('ИИ-РОП:')).map((line) => <p key={line} className="text-xs text-gray-600">{line}</p>)}
                                 </div>
                                 <span className="shrink-0 text-sm tabular-nums text-gray-800">{formatRub(c.amount)}</span>
                             </li>
@@ -457,6 +459,24 @@ function ToNext({ card, noAnswer }: { card: NowCard; noAnswer?: ReactNode }) {
 }
 
 /**
+ * Почему задача поставлена — всегда видно над карточкой, даже со свёрнутыми
+ * подсказками (владелец 15.12.2026: «чтобы девочки понимали»).
+ */
+function WhyInPlan({ card }: { card: NowCard }) {
+    const lines = [...card.reason.split('\n'), ...(card.origin ?? [])].filter(Boolean)
+        .map((line) => line.charAt(0).toUpperCase() + line.slice(1));
+    if (!lines.length) return null;
+    return (
+        <div data-train="now-why" className="mb-2 border-l-4 border-amber-500 bg-amber-50 px-3 py-1.5 text-sm text-gray-900">
+            <span className="font-bold">Почему в плане: </span>
+            {lines.map((line, i) => (
+                <span key={line}>{i > 0 && <span className="text-gray-500"> · </span>}{line}</span>
+            ))}
+        </div>
+    );
+}
+
+/**
  * Подсказки над карточкой можно свернуть в одну строку — они занимали пол
  * экрана (Гордеева, заказ 900901, 11.12.2026). Выбор помнит браузер.
  */
@@ -546,10 +566,11 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
         fit();
         window.addEventListener('resize', fit);
         return () => window.removeEventListener('resize', fit);
-    }, [card.ready, card.key, duplicates.length, folded]);
+    }, [card.ready, card.key, duplicates.length, folded, card.reason, card.origin?.length]);
 
     return (
         <div>
+            <WhyInPlan card={card} />
             {/* Подсказки и кнопки — одним рядом, а не друг под другом: сверху
                 уходило пол экрана (Гордеева, заказ 900901, 11.12.2026). */}
             <div data-train="now-hints" className="mb-2 flex flex-wrap items-stretch gap-2 lg:flex-nowrap">

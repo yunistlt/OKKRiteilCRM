@@ -20,6 +20,7 @@ import { catchUpFreshCalls } from '@/lib/calls/fresh-calls';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/sales-rop/missed-calls-rules';
 import { botSummary } from '@/lib/sales-rop/voicebot-rules';
+import { attachOrigins, datedReason } from '@/lib/sales-rop/now-reasons';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
     BLOCK_TITLES,
@@ -38,6 +39,7 @@ import {
     dayProgressOf,
     heldOrderId,
     takenTodayOrderIds,
+    closedBySelf,
     carriesOver,
     isDone,
     missingParts,
@@ -70,6 +72,8 @@ export type NowCard = QueueItem & {
     statusName: string;
     blockTitle: string;
     reason: string;
+    /** Откуда взялась задача: кто назначил, кто передал, последняя запись, совет ИИ-РОПа. */
+    origin?: string[];
     advice: { action: string; why: string | null; offer: string | null } | null;
     phone: string | null;
     contactDate: string | null;
@@ -360,6 +364,44 @@ export async function loadNow(params: {
         .filter((o) => Number(o.order_id) === heldId || Number(o.manager_id) === params.managerId)
         .filter((o) => blockFor({ statusCode: o.status, map: blocks }) !== 'off');
 
+    /**
+     * Взятые сегодня заказы, которые менеджер сам отменил или передал коллеге:
+     * из дня они уходят, но работа сделана — место им в «Сделано» (Лена
+     * 15.12.2026: две разобранные заявки, а на экране «сделано 0»). Взятый
+     * сейчас и переданный держит на экране общее правило, см. handedOver.
+     */
+    const takenToday = new Set(takenTodayOrderIds(ev, new Set()));
+    const isOffStatus = (code: string) => blockFor({ statusCode: code, map: blocks }) === 'off';
+    const closedRows = new Map<number, OrderRow>();
+    const closedHow = new Map<number, 'status' | 'handover'>();
+    const collectClosed = async (rows: any[]) => {
+        const candidates = new Map<number, OrderRow>();
+        for (const o of rows) {
+            const id = Number(o.order_id);
+            if (!takenToday.has(id)) continue;
+            const foreign = id !== heldId && Number(o.manager_id) !== params.managerId;
+            if (isOffStatus(String(o.status ?? '')) || foreign) candidates.set(id, o as OrderRow);
+        }
+        if (!candidates.size) return;
+        const { data: edits } = await supabase
+            .from('order_history_log')
+            .select('retailcrm_order_id, field, new_value')
+            .in('retailcrm_order_id', Array.from(candidates.keys()))
+            .in('field', ['status', 'manager'])
+            .eq('user_data->>id', String(params.managerId))
+            .gte('occurred_at', from)
+            .lte('occurred_at', to);
+        const own = ((edits ?? []) as any[]).map((h) => ({
+            orderId: Number(h.retailcrm_order_id), field: String(h.field), newValue: h.new_value ?? null,
+        }));
+        for (const [id, o] of Array.from(candidates)) {
+            const how = closedBySelf(own, id, params.managerId, isOffStatus);
+            if (!how) continue;
+            closedRows.set(id, o);
+            closedHow.set(id, how);
+        }
+    };
+
     // Все заказы дня одной выборкой: живой статус, телефон, регион, дата контакта.
     const taskRows = ((tasks ?? []) as any[]);
     const taskOrderIds = taskRows.map((t) => Number(t.order_id)).filter(Boolean);
@@ -380,6 +422,10 @@ export async function loadNow(params: {
     const { data: taskOrders } = lookupIds.length
         ? await supabase.from('orders').select(ORDER_COLUMNS).in('order_id', lookupIds)
         : { data: [] as any[] };
+
+    await collectClosed([
+        ...((taskOrders ?? []) as any[]), ...datedRows, ...((taskedOrders ?? []) as any[]), ...((heldRows ?? []) as any[]),
+    ]);
 
     const orderById = new Map<number, OrderRow>();
     for (const row of [...((taskOrders ?? []) as any[]), ...datedRows, ...((taskedOrders ?? []) as any[]), ...held]) {
@@ -557,6 +603,41 @@ export async function loadNow(params: {
     // Заказ ждёт звонка Василисы — менеджеру его пока нет совсем (владелец
     // 13.12.2026: «новые номера — менеджеру только после Василисы»).
     for (const id of awaitingOrderIds) seen.add(id);
+
+    for (const [orderId, o] of Array.from(closedRows)) {
+        if (seen.has(orderId)) continue;
+        seen.add(orderId);
+        const sName = statusName.get(String(o.status)) || '';
+        cards.push({
+            key: `order:${orderId}`,
+            kind: 'call',
+            block: 'work',
+            blockTitle: 'Закрытые и переданные',
+            amount: Number(o.totalsumm ?? 0),
+            parts: { action: true, note: true, step: true },
+            noAnswers: 0,
+            lastNoAnswerAt: null,
+            deferred: false,
+            deferReason: null,
+            callBackAt: null,
+            createdDate: o.created_at ? String(o.created_at).slice(0, 10) : null,
+            clock: clockFor(o),
+            orderId,
+            orderNumber: String(o.number ?? orderId),
+            client: clientOf(o),
+            clientCardId: null,
+            statusName: sName,
+            reason: closedHow.get(orderId) === 'handover' ? 'Передан другому менеджеру' : `Закрыт: ${sName}`,
+            advice: null,
+            phone: o.phone ? String(o.phone) : null,
+            contactDate: o.contact_date ? String(o.contact_date).slice(0, 10) : null,
+            why: null,
+            docWhat: null,
+            byMail: false,
+            done: true,
+            doneBy: closedHow.get(orderId) === 'handover' ? 'передан другому менеджеру' : `статус «${sName}»`,
+        });
+    }
 
     const callCard = (p: {
         orderId: number;
@@ -747,8 +828,6 @@ export async function loadNow(params: {
         seen.add(orderId);
         const due = dueByNumber.get(String(o.number)) ?? [];
         const contact = String(o.contact_date ?? '').slice(0, 10);
-        const isDated = contact === date;
-        const overdue = Boolean(contact) && contact < date;
         if (isTaskOnly(o)) {
             const rows = tasksByNumber.get(String(o.number)) ?? [];
             const touched = rows.some((t) => taskTouchedToday(t, from)) || evBy('sim_step', orderId).length > 0;
@@ -809,12 +888,13 @@ export async function loadNow(params: {
             clientCardId: null,
             amount: Number(o.totalsumm ?? 0),
             reasonCode: null,
-            reason: [
-                isDated ? 'Дата следующего контакта — сегодня' : null,
-                overdue ? `Дата следующего контакта прошла: ${contact.split('-').reverse().join('.')} — не связались` : null,
-                due.length ? `Задача в карточке: ${due.join('; ')}` : null,
-                !isDated && !overdue && !due.length ? 'Заказ взят в работу — доведите до конца' : null,
-            ].filter(Boolean).join('. '),
+            reason: datedReason({
+                block: blockFor({ statusCode: o.status, map: blocks }),
+                createdDate: o.created_at ? moscowDate(new Date(String(o.created_at))) : null,
+                contactDate: contact || null,
+                date,
+                dueTasks: due,
+            }),
             fallbackStatusName: '',
         });
     }
@@ -968,7 +1048,8 @@ export async function loadNow(params: {
      * владельца 10.12.2026). Поэтому взятый заказ, который уже отработан или
      * получил недозвон, остаётся на экране, пока человек не нажал «Дальше».
      */
-    const taken = takenKey ? dayCards.find((c) => c.key === takenKey) ?? null : null;
+    // Закрытый статусом или переданный раньше уже посчитан — на экран не возвращаем.
+    const taken = takenKey ? dayCards.find((c) => c.key === takenKey && !closedRows.has(c.orderId)) ?? null : null;
     let current: NowCard | null = null;
     if (planRead) {
         // Недозвон делает заказ готовым к «Дальше», только если звонили после
@@ -1027,6 +1108,9 @@ export async function loadNow(params: {
         }
         current = { ...current, noAnswerGate: noAnswerGate({ phones, calls: dialed, since }) };
     }
+
+    // «Почему это в плане»: утром — всему списку, дальше — только карточке на экране.
+    await attachOrigins(planRead ? (current ? [current] : []) : ordered, params.managerId, date);
 
     // Взятый заказ запоминаем: карточка не должна прыгать при обновлении.
     if (!params.peek && current && takenKey !== current.key) {

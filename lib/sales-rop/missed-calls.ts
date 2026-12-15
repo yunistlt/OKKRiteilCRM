@@ -63,7 +63,7 @@ import {
     type RetryStep,
     type WorkHours,
 } from '@/lib/sales-rop/missed-calls-rules';
-import { awaitingBot, isBotTask, withoutBotCalls, type BotCallInfo, type BotFacts, type BotOutcome, type ServiceKind } from '@/lib/sales-rop/voicebot-rules';
+import { awaitingBot, isBotTask, transferTalk, withoutBotCalls, type BotCallInfo, type BotFacts, type BotOutcome, type ServiceKind } from '@/lib/sales-rop/voicebot-rules';
 
 export type MissedSettings = {
     enabled: boolean;
@@ -765,7 +765,8 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
     let closed = 0;
     const tasks: MissedTask[] = [];
     for (const t of list) {
-        const bot = bots.get(t.id) ?? null;
+        const called = bots.get(t.id) ?? null;
+        const bot = called && { ...called, talk: transferTalk(called, calls.get(t.phoneKey) ?? [], now) };
         // Бот звонит с добавочного менеджера — его разговор задачу не закрывает.
         const own = withoutBotCalls(calls.get(t.phoneKey) ?? [], bot ? [bot] : []);
         const missed = missedFromClient(own, t.firstMissedAt);
@@ -790,6 +791,15 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
                 if (closedOrder.spam) {
                     await markPhoneSpam({ key: t.phoneKey, phone: t.phone, source: 'manager', reason: `менеджер перевёл заявку №${t.orderNumber ?? t.orderId} в «Спам-заявку»`, orderId: t.orderId, taskId: t.id });
                 }
+                closed += 1;
+            }
+        } else if (state === 'open' && bot?.talk === 'talked') {
+            // Василиса соединила, и менеджер с клиентом поговорили.
+            state = 'talked';
+            closedAt = iso(bot.endedAt ?? now.toISOString());
+            closeReason = 'Василиса соединила с менеджером';
+            if (write) {
+                await closeTask(t, 'talked', closeReason, closedAt);
                 closed += 1;
             }
         } else if (state === 'open' && ev.state !== 'open') {
