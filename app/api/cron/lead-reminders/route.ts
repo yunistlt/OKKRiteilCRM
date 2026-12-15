@@ -2,6 +2,7 @@ import { isCronHeaderAuthorized } from '@/lib/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/utils/supabase';
 import nodemailer from 'nodemailer';
+import { withOpenMarks } from '@/lib/email/open-marks';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,8 +40,8 @@ async function sendEmail(to: string, subject: string, html: string): Promise<boo
 }
 
 // Атомарно «столбит» напоминание через UNIQUE (session_id, type) с ON CONFLICT DO NOTHING.
-// Возвращает true ТОЛЬКО если запись создали мы — значит письмо можно отправлять.
-// false — напоминание уже существует ИЛИ вставка не удалась (нет таблицы, ошибка БД):
+// Возвращает номер записи ТОЛЬКО если создали её мы — значит письмо можно отправлять.
+// null — напоминание уже существует ИЛИ вставка не удалась (нет таблицы, ошибка БД):
 // в обоих случаях НЕ отправляем. Это единственный дедуп — select-then-insert убран,
 // он давал гонку и молча слал заново, если запись не проходила.
 async function claimReminder(row: {
@@ -48,16 +49,16 @@ async function claimReminder(row: {
     type: 'abandoned_cart' | 'no_manager_reply' | 'reactivation';
     recipient_email?: string | null;
     manager_email?: string | null;
-}): Promise<boolean> {
+}): Promise<string | null> {
     const { data, error } = await supabase
         .from('lead_reminders')
         .upsert({ ...row, status: 'pending' }, { onConflict: 'session_id,type', ignoreDuplicates: true })
         .select('id');
     if (error) {
         console.error('[lead-reminders] claim failed, skip send:', error.message);
-        return false;
+        return null;
     }
-    return (data?.length ?? 0) > 0;
+    return data?.[0]?.id ?? null;
 }
 
 // ── Шаблон письма реактивации ─────────────────────────────────────────────
@@ -280,12 +281,13 @@ export async function GET(req: NextRequest) {
             const sent = await sendEmail(
                 session.contact_email,
                 'Мы всё ещё здесь — ЗМК',
-                buildReactivationEmail(products)
+                withOpenMarks(buildReactivationEmail(products), claimed)
             );
 
             await supabase.from('lead_reminders').update({
                 status: sent ? 'sent' : 'failed',
                 sent_at: sent ? new Date().toISOString() : null,
+                tracked: sent,
             }).eq('session_id', session.id).eq('type', 'reactivation');
 
             if (sent) results.reactivation++;

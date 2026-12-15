@@ -5,6 +5,10 @@ import { supabase } from '@/utils/supabase';
 import { formatIntRu, formatRub } from '@/lib/format';
 import { useAsyncAction } from '@/components/ui/useAsyncAction';
 import Spinner from '@/components/ui/Spinner';
+import LetterMarksLine from '@/components/LetterMarksLine';
+import type { LetterMarks } from '@/lib/email/letter-marks';
+
+type ElenaLetter = { id: string; title: string; to: string | null; at: string | null; marks: LetterMarks | null };
 
 interface Session {
     id: string;
@@ -79,6 +83,7 @@ export default function LeadCatcherPage() {
     const [sessions, setSessions] = useState<Session[]>([]);
     const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
+    const [letters, setLetters] = useState<ElenaLetter[]>([]);
     const [events, setEvents] = useState<Event[]>([]);
     const [input, setInput] = useState('');
     const [loading, setLoading] = useState(true);
@@ -215,6 +220,18 @@ export default function LeadCatcherPage() {
     useEffect(() => {
         fetchAnalytics();
     }, [selectedRange]);
+
+    // Письма открытого диалога: один запрос при выборе, без опроса.
+    useEffect(() => {
+        setLetters([]);
+        if (!selectedSessionId) return;
+        let alive = true;
+        fetch(`/api/lead-catcher/letters?session=${selectedSessionId}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => { if (alive && d) setLetters(d.letters ?? []); })
+            .catch(() => undefined);
+        return () => { alive = false; };
+    }, [selectedSessionId]);
 
     useEffect(() => {
         if (!selectedSessionId) return;
@@ -628,6 +645,24 @@ export default function LeadCatcherPage() {
                                                 {!selectedSession.contact_name && !selectedSession.contact_phone && !selectedSession.contact_email && !selectedSession.contact_company && (
                                                     <p className="text-xs font-medium text-green-800 italic">Контакт определен, но данные еще не структурированы.</p>
                                                 )}
+                                            </div>
+                                        </section>
+                                    )}
+
+                                    {/* Письма Елены этому посетителю */}
+                                    {letters.length > 0 && (
+                                        <section>
+                                            <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-4">Письма клиенту</h3>
+                                            <div className="space-y-3">
+                                                {letters.map((l) => (
+                                                    <div key={l.id}>
+                                                        <p className="text-xs font-bold text-gray-800">{l.title}</p>
+                                                        <p className="text-[10px] text-gray-500">
+                                                            {[l.to, l.at && new Date(l.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ')}
+                                                        </p>
+                                                        {l.marks && <LetterMarksLine marks={l.marks} />}
+                                                    </div>
+                                                ))}
                                             </div>
                                         </section>
                                     )}

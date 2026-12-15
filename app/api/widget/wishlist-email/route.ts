@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { reopenSessionForLead, shouldReopenSessionForLead } from '@/lib/leads/reopen-session';
 import { supabase } from '@/utils/supabase';
 import nodemailer from 'nodemailer';
+import { withOpenMarks } from '@/lib/email/open-marks';
 import { checkRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
@@ -167,13 +168,13 @@ export async function POST(req: Request) {
         }
 
         // Save the request to DB
-        await supabase.from('widget_wishlist_requests').insert({
+        const { data: request } = await supabase.from('widget_wishlist_requests').insert({
             visitor_id: visitorId ?? null,
             session_id: sessionId,
             email: safeEmail,
             products: safeProducts,
             status: 'pending',
-        });
+        }).select('id').single();
 
         // Передаём email в чат и помечаем сессию — Семён-Архивариус создаст лид в RetailCRM
         if (sessionId) {
@@ -202,7 +203,8 @@ export async function POST(req: Request) {
                 from: `"Елена (ЗМК)" <${smtpUser}>`,
                 to: safeEmail,
                 subject: 'Ваш список просмотренных товаров ЗМК',
-                html: buildEmailHtml(safeProducts),
+                // Запись не создалась — письмо всё равно уходит, просто без отметки об открытии.
+                html: request ? withOpenMarks(buildEmailHtml(safeProducts), request.id) : buildEmailHtml(safeProducts),
             });
 
             await supabase
@@ -210,6 +212,7 @@ export async function POST(req: Request) {
                 .update({ status: 'sent' })
                 .eq('email', safeEmail)
                 .eq('status', 'pending');
+            if (request) await supabase.from('widget_wishlist_requests').update({ tracked: true }).eq('id', request.id);
         }
 
         return NextResponse.json({ success: true }, { headers: CORS_HEADERS });

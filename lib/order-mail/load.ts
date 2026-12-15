@@ -1,6 +1,7 @@
 import { supabase } from '@/utils/supabase';
 import { htmlToPlainText } from '@/lib/email/html-text';
 import { letterMarks } from '@/lib/email/letter-marks';
+import { loadElenaLettersByOrder } from '@/lib/leads/elena-letters';
 import { buildThreads, parseReferences, type MailMessage, type MailThread } from './thread';
 
 /**
@@ -69,7 +70,7 @@ export async function loadOrderThreads(params: {
         `subject.ilike.%/${number}]%`,
     ].filter(Boolean) as string[];
 
-    const [incomingRes, sentRes, mailboxRes, readsRes, threadsRes] = await Promise.all([
+    const [incomingRes, sentRes, mailboxRes, readsRes, threadsRes, elenaLetters] = await Promise.all([
         supabase
             .from('incoming_emails')
             .select('id, message_id, in_reply_to, email_refs, subject, from_email, from_name, to_email, to_emails, cc_emails, received_at, body_text, body_html, attachments_meta')
@@ -97,6 +98,7 @@ export async function loadOrderThreads(params: {
             .from('order_mail_threads')
             .select('thread_key, state')
             .eq('order_number', number),
+        loadElenaLettersByOrder(orderId),
     ]);
 
     const readKeys = new Set(((readsRes.data ?? []) as any[]).map((row) => String(row.message_key)));
@@ -182,6 +184,29 @@ export async function loadOrderThreads(params: {
             attachments: attachmentsOf(row.attachments_meta),
             sourceId: String(row.id),
             read: true,
+        });
+    }
+
+    // Письма Елены с сайта: текст она не хранит, показываем сам факт и отметки.
+    for (const letter of elenaLetters) {
+        messages.push({
+            key: `elena:${letter.id}`,
+            direction: 'out',
+            messageId: null,
+            inReplyTo: null,
+            references: [],
+            subject: letter.subject,
+            from: null,
+            fromName: 'Елена',
+            to: letter.to,
+            toAll: addressList(null, letter.to),
+            cc: [],
+            at: letter.at,
+            body: `Елена отправила письмо с сайта: ${letter.title.toLowerCase()}.`,
+            attachments: [],
+            sourceId: letter.id,
+            read: true,
+            marks: letter.marks,
         });
     }
 

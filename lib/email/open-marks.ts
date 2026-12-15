@@ -26,5 +26,7 @@ export function withOpenMarks(html: string, token: string): string {
         /(href="https?:\/\/[^"/]+\/katalog)(?:\?[^"]*)?"/g,
         (_whole, link: string) => `${link}?p=${token}"`,
     );
-    return `${marked}<img src="${APP_URL}/api/public/mail-open/${token}" width="1" height="1" alt="" border="0">`;
+    const pixel = `<img src="${APP_URL}/api/public/mail-open/${token}" width="1" height="1" alt="" border="0">`;
+    // Письма Елены — целая страница: картинка должна стоять внутри неё.
+    return /<\/body>/i.test(marked) ? marked.replace(/<\/body>/i, `${pixel}</body>`) : marked + pixel;
 }

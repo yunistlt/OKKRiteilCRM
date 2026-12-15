@@ -42,6 +42,20 @@ describe('отметки в письме', () => {
         expect(out).toContain(`/api/public/mail-open/${T}"`);
     });
 
+    it('в письме-странице (письма Елены) картинка стоит внутри страницы', () => {
+        expect(withOpenMarks('<html><body><p>Привет</p></body></html>', T)).toMatch(/<img [^>]+><\/body><\/html>$/);
+    });
+
+    it('каждое место, откуда уходит письмо клиенту, ставит отметку', async () => {
+        const { readFileSync } = await import('node:fs');
+        for (const file of ['lib/email.ts', 'app/api/cron/lead-reminders/route.ts', 'app/api/widget/wishlist-email/route.ts']) {
+            expect(readFileSync(file, 'utf8'), file).toContain('withOpenMarks(');
+        }
+        for (const file of ['lib/assistant/run-action.ts', 'lib/sales-bot/outreach.ts', 'lib/orders/deliver-letter.ts']) {
+            expect(readFileSync(file, 'utf8'), file).toContain('recordOrderEmailSend(');
+        }
+    });
+
     it('клиенту — с отметкой, в «Отправленные» — без неё, номер письма один', async () => {
         vi.stubEnv('SMTP_USER', 'rop@zmktlt.ru');
         vi.stubEnv('SMTP_PASS', 'test');
@@ -69,9 +83,13 @@ describe('запись отметки', () => {
     it('пишем только первый раз; каталог заодно значит «открыто»', async () => {
         await markLetter(T, 'catalog_at');
         expect(h.updates.map((u) => `${u.table}:${u.onlyEmpty}`).sort()).toEqual([
-            'client_email_sends:catalog_at', 'client_email_sends:opened_at', 'order_email_sends:catalog_at', 'order_email_sends:opened_at',
+            'client_email_sends:catalog_at', 'client_email_sends:opened_at',
+            'lead_reminders:catalog_at', 'lead_reminders:opened_at',
+            'order_email_sends:catalog_at', 'order_email_sends:opened_at',
+            'widget_wishlist_requests:catalog_at', 'widget_wishlist_requests:opened_at',
         ]);
-        expect(h.updates.every((u) => u.message_id === `<${T}@zmktlt.ru>` && u.tracked === true)).toBe(true);
+        // Письма Елены ищем по номеру записи, остальные — по Message-ID.
+        expect(h.updates.every((u) => (u.id === T || u.message_id === `<${T}@zmktlt.ru>`) && u.tracked === true)).toBe(true);
     });
 
     it('HEAD от проверяльщика ссылок — не открытие', async () => {

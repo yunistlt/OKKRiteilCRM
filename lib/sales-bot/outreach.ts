@@ -14,6 +14,7 @@
 import { supabase } from '@/utils/supabase';
 import { editOrder, appendOrderNote } from '@/lib/own-crm/edit-order';
 import { sendOrderEmail } from '@/lib/email';
+import { recordOrderEmailSend } from '@/lib/order-email-log';
 import { getAssignmentContext, resolveAssignment } from '@/lib/email/assign';
 
 export interface OutreachSettings {
@@ -281,6 +282,17 @@ export async function runOutreachBatch(opts?: { dryRun?: boolean; limit?: number
                 res.details.push({ order: orderId, outcome: 'failed', reason: sendResult.error });
                 continue;
             }
+
+            await recordOrderEmailSend({
+                orderNumber: String(o.number),
+                orderId,
+                toEmail: email,
+                subject: sendResult.subject,
+                messageId: sendResult.messageId,
+                appendedToSent: sendResult.appendedToSent || Boolean(sendResult.appendQueued),
+                sentBy: 'Бот: приглашение',
+                bodyHtml: html,
+            });
 
             // 2) Письмо ушло — переназначаем заказ на бота-квалификатора.
             await editOrder(orderId, { managerId: settings.bot_manager_id });
