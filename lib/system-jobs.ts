@@ -26,7 +26,8 @@ export type SystemJobType =
   | 'telphin_callback'
   | 'salary_estimate_classify'
   | 'email_sent_append'
-  | 'email_scheduled_send';
+  | 'email_scheduled_send'
+  | 'vasilisa_letter';
 
 /**
  * Классификация заказа по диалогу: смета ли это (запрос цены под бюджет далёкого

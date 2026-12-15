@@ -7,7 +7,7 @@ Asterisk отдаёт звук звонка по AudioSocket (TCP, 8 кГц, 16 
 Клиент может перебить бота — бот замолкает и слушает.
 Итог пишется в calls/<время>-<id>.json (+ .wav входящего звука).
 """
-import asyncio, base64, hashlib, json, os, re, struct, threading, time, urllib.request, uuid as uuidlib, wave
+import asyncio, base64, hashlib, json, os, random, re, struct, threading, time, urllib.request, uuid as uuidlib, wave
 from pathlib import Path
 
 import numpy as np
@@ -32,13 +32,18 @@ VAD_BYTES = 512  # VAD на 8 кГц ест по 256 отсчётов (32 мс)
 YANDEX_MODEL = os.environ.get("BOT_TTS_MODEL", "livetts")
 YANDEX_VOICE = os.environ.get("BOT_VOICE", "irina")
 # Темп речи: 1.0 — обычный. Владелец просил +30 % (13.12.2026), у LiveTTS потолок 1.2.
+# Манера голоса: neutral (обычная), sales, support, narrator, formal. Пусто — как отдаёт Яндекс по умолчанию.
+YANDEX_ROLE = os.environ.get("BOT_ROLE", "")
+ROLES = {"neutral", "sales", "support", "narrator", "formal"}
 YANDEX_SPEED = float(os.environ.get("BOT_SPEED", "1.2"))
 LLM_MODEL = os.environ.get("BOT_LLM", "yandexgpt-5.1/latest")  # 0,3–0,4 с на ответ (замер 13.12.2026)
 MAX_TURNS = 10
 
 # Пауза, после которой фраза клиента считается законченной, и порог перебивания.
 END_SILENCE = float(os.environ.get("BOT_END_SILENCE", "0.6"))
-BARGE_IN = float(os.environ.get("BOT_BARGE_IN", "0.3"))
+# 15.12.2026: при 0.3 с любое «алло» или «угу» обрывало Василису на полуслове, и клиент её не слышал.
+BARGE_IN = float(os.environ.get("BOT_BARGE_IN", "0.9"))
+PICKUP_WAIT = 1.5  # снял трубку — даём сказать «алло», потом здороваемся; молчит — здороваемся сами
 
 # Как начинают менеджеры в перезвонах: имя, ЗМК, «вы звонили, слушаю вас». Правки владельца 13.12.2026.
 GREETING = ("Добрый день, компания ЗМК, меня зовут Василиса, вы звонили нам. "
@@ -126,10 +131,23 @@ def yandex_post(url: str, body: dict, timeout=20):
 
 # ---------- голос ----------
 
-def tts_stream(text: str):
+PAUSE = "[пауза]"  # так паузу пишет ИИ; голосу уходит разметкой, в запись разговора не попадает
+
+
+def for_voice(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace(PAUSE, " sil<[500]> ")).strip()
+
+
+def for_log(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace(PAUSE, " ")).strip()
+
+
+def tts_stream(text: str, role: str = ""):
     """Яндекс SpeechKit v3 отдаёт звук кусками — отдаём их по мере прихода."""
+    role = role or YANDEX_ROLE
+    hints = [{"voice": YANDEX_VOICE}, {"speed": YANDEX_SPEED}] + ([{"role": role}] if role else [])
     with yandex_post("https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis", {
-        "model": YANDEX_MODEL, "text": text, "hints": [{"voice": YANDEX_VOICE}, {"speed": YANDEX_SPEED}],
+        "model": YANDEX_MODEL, "text": for_voice(text), "hints": hints,
         "outputAudioSpec": {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": SR}},
     }) as resp:
         for raw in resp:
@@ -141,8 +159,10 @@ def tts_stream(text: str):
                 yield base64.b64decode(data)
 
 
-def tts_cache_file(text: str) -> Path:
-    return TTS_CACHE / (hashlib.sha1(f"{YANDEX_MODEL}|{YANDEX_VOICE}|{YANDEX_SPEED}|{text}".encode()).hexdigest() + ".pcm")
+def tts_cache_file(text: str, role: str = "") -> Path:
+    role = role or YANDEX_ROLE
+    key = f"{YANDEX_MODEL}|{YANDEX_VOICE}|{YANDEX_SPEED}|{role + '|' if role else ''}{text}"
+    return TTS_CACHE / (hashlib.sha1(key.encode()).hexdigest() + ".pcm")
 
 
 # ---------- слух ----------
@@ -231,13 +251,13 @@ def dial_string(exts: list[str]) -> str:
     return "&".join(f"Local/{e}@vb-mgr/n" for e in exts if re.fullmatch(r"\d{2,6}|sim|busy", e))
 
 
-def llm_facts(dialog: list[dict]) -> dict:
+def llm_facts(dialog: list[dict], prompt: str = FACTS_PROMPT) -> dict:
     """Заявка для менеджера — один раз после звонка, на задержку разговора не влияет."""
     text = "\n".join(f"{'Помощник' if d['who'] == 'bot' else 'Клиент'}: {d['text']}"
                      for d in dialog if d.get("who") in ("bot", "client") and d.get("text"))
     if "Клиент:" not in text:
         return {}
-    return llm_json([{"role": "system", "content": FACTS_PROMPT}, {"role": "user", "content": text}], 300)
+    return llm_json([{"role": "system", "content": prompt}, {"role": "user", "content": text}], 300)
 
 
 # ---------- звонок ----------
@@ -247,13 +267,18 @@ class Call:
         self.r, self.w = reader, writer
         self.id = "?"
         self.transfer = False       # ИИ решил соединить с менеджером
+        self.end_silence = END_SILENCE
+        self.lead = "Клиент с пропущенного звонка"  # с чего начинается подсказка менеджеру
+        self.role = ""              # манера голоса — одна на весь разговор
         self.route = "sales"        # куда: sales / complaint / shipping
         self.transferring = False   # файлы для Asterisk готовы
         self.task_info: dict = {}
+        self.facts_prompt = FACTS_PROMPT  # у развития клиентов свой разбор итога
         self.facts: dict = {}
         self.inbox: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.log: list[dict] = []
         self.rec_in = bytearray()
+        self.rec_bot: list[tuple[int, bytes]] = []  # (место в записи клиента, кадр) — чтобы слышать обоих
         self.started = time.time()
         self.closed = False
         self.facts: dict = {}
@@ -282,10 +307,11 @@ class Call:
 
     async def speak(self, text: str) -> bytes | None:
         """Говорит фразу. Если клиент перебил — замолкает и отдаёт начало его речи."""
-        self.log.append({"who": "bot", "text": text, "t": self.t()})
+        self.log.append({"who": "bot", "text": for_log(text), "t": self.t()})
+        role = self.role
         loop = asyncio.get_running_loop()
         audio: asyncio.Queue[bytes | None] = asyncio.Queue()
-        cache = tts_cache_file(text)
+        cache = tts_cache_file(text, role)
 
         if cache.exists():
             audio.put_nowait(cache.read_bytes())
@@ -294,7 +320,7 @@ class Call:
             def produce():
                 got = bytearray()
                 try:
-                    for chunk in tts_stream(text):
+                    for chunk in tts_stream(text, role):
                         got += chunk
                         loop.call_soon_threadsafe(audio.put_nowait, chunk)
                     cache.write_bytes(bytes(got))
@@ -329,6 +355,8 @@ class Call:
             if out:
                 frame, out = bytes(out[:FRAME]).ljust(FRAME, b"\x00"), out[FRAME:]
                 self.w.write(b"\x10" + struct.pack(">H", FRAME) + frame)
+                at = max(len(self.rec_in), self.rec_bot[-1][0] + FRAME if self.rec_bot else 0)
+                self.rec_bot.append((at, frame))
                 await self.w.drain()
                 sent += 1
                 await asyncio.sleep(max(0, t0 + sent * 0.02 - time.monotonic()))
@@ -347,9 +375,36 @@ class Call:
                         if speech >= BARGE_IN:
                             self.log.append({"who": "bot", "event": "перебили", "t": self.t()})
                             return bytes(heard)
-                    else:
-                        speech = 0.0
-        return None
+                    else:  # пауза между слогами — не конец речи, а короткое «угу» быстро забывается
+                        speech = max(0.0, speech - 256 / SR)
+        # Договорила, а клиент как раз заговорил — его начало не теряем.
+        return bytes(heard) if speech >= 0.2 else None
+
+    async def pickup(self):
+        """Ждёт «алло» и его конец, чтобы не здороваться поверх клиента."""
+        with VAD_LOCK:
+            VAD.reset_states()
+        pending, spoke, silence, waited = bytearray(), False, 0.0, 0.0
+        while waited < (3.0 if spoke else PICKUP_WAIT):
+            try:
+                chunk = await asyncio.wait_for(self.inbox.get(), timeout=0.5)
+            except asyncio.TimeoutError:
+                waited += 0.5
+                continue
+            if chunk is None:
+                await self.inbox.put(None)
+                return
+            pending += chunk
+            while len(pending) >= VAD_BYTES:
+                piece, pending = bytes(pending[:VAD_BYTES]), pending[VAD_BYTES:]
+                waited += 256 / SR
+                p = vad_prob(piece)
+                if p > 0.6:
+                    spoke, silence = True, 0.0
+                elif spoke:
+                    silence += 256 / SR
+                    if silence >= 0.35:
+                        return
 
     async def listen(self, prefix: bytes | None = None, max_wait=7.0, max_len=25.0) -> str | None:
         """Ждёт фразу клиента: начало по VAD, конец — пауза END_SILENCE."""
@@ -358,6 +413,7 @@ class Call:
         speaking = bool(prefix)
         buf, pending = bytearray(prefix or b""), bytearray()
         silence = waited = heard = 0.0
+        before = bytearray()  # полсекунды до начала речи: иначе теряется первый звук («снаб» → «ап»)
         while True:
             try:
                 chunk = await asyncio.wait_for(self.inbox.get(), timeout=1.0)
@@ -379,14 +435,15 @@ class Call:
                     buf += piece
                     heard += dt
                     silence = silence + dt if p < 0.35 else 0.0
-                    if silence >= END_SILENCE or heard >= max_len:
+                    if silence >= self.end_silence or heard >= max_len:
                         t = time.monotonic()
                         text = await asyncio.to_thread(transcribe, bytes(buf))
                         self.log.append({"who": "asr_ms", "v": int((time.monotonic() - t) * 1000)})
                         return text
                 elif p > 0.6:
-                    speaking, buf = True, bytearray(piece)
+                    speaking, buf = True, before + piece
                 else:
+                    before = (before + piece)[-SR:]
                     waited += dt
                     if waited >= max_wait:
                         return None
@@ -412,26 +469,43 @@ class Call:
         routing = (texts.get("routing") or "").strip()
         if routing:
             self.system = self.system + "\n\n" + routing
+        self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
         if task:
             (TASKS / f"{self.id}.started").write_text(str(time.time()))
+        self.end_silence = float(texts.get("pause") or END_SILENCE)
+        follow = (texts.get("next") or "").strip()  # что сказать, если на приветствие промолчали
+        self.lead = (texts.get("lead") or "").strip() or self.lead
+        roles = [r for r in texts.get("roles") or [] if r in ROLES]
+        if roles:
+            self.role = random.choice(roles)
+            self.log.append({"who": "voice", "role": self.role})
+        # Длинный вопрос второй раз не зачитываем: {вопрос: короткая замена}.
+        short = {q: s for q, s in (texts.get("short") or {}).items() if q and s}
+        asked: set[str] = set()
         outcome = "done"
         history: list[dict] = [{"role": "assistant", "content": json.dumps({"say": greeting, "end": False}, ensure_ascii=False)}]
         try:
+            await self.pickup()
             barge = await self.speak(greeting)
             silent = 0
             for _ in range(MAX_TURNS):
                 if self.closed:
                     outcome = "hung_up"
                     break
-                answer = await self.listen(prefix=barge)
+                answer = await self.listen(prefix=barge, max_wait=2.5 if follow else 7.0)
                 barge = None
                 if self.closed and not answer:
                     outcome = "hung_up"
                     break
+                if not answer and follow:
+                    history.append({"role": "assistant", "content": json.dumps({"say": follow, "end": False}, ensure_ascii=False)})
+                    barge, follow = await self.speak(follow), ""
+                    continue
+                follow = ""
                 if not answer:
                     silent += 1
                     if silent >= 2:
-                        await self.speak(GOODBYE_SILENT)
+                        await self.speak((texts.get("silent") or "").strip() or GOODBYE_SILENT)
                         outcome = "silent"
                         break
                     barge = await self.speak(NOT_HEARD)
@@ -452,8 +526,17 @@ class Call:
                     turn = {"say": FALLBACK, "end": False}
                 self.log.append({"who": "llm_ms", "v": int((time.monotonic() - t) * 1000)})
                 say = turn["say"] or FALLBACK
+                for q in asked:
+                    say = say.replace(q, short[q])
+                for a in texts.get("alone") or []:
+                    if say.startswith(a) and len(say) > len(a):  # поздоровалась — замолчи и послушай
+                        say = a
+                        turn["end"] = turn["transfer"] = False
+                turn["say"] = say
                 history.append({"role": "assistant", "content": json.dumps(turn, ensure_ascii=False)})
                 barge = await self.speak(say)
+                if barge is None:  # перебили — клиент мог не дослушать, вопрос можно повторить целиком
+                    asked |= {q for q in short if q in say}
                 # Решила закончить — заканчивает, даже если её перебили: иначе повторяет
                 # прощание по кругу (разбор 14.12.2026: «Ой, извините…» трижды).
                 if turn["end"]:
@@ -476,7 +559,7 @@ class Call:
             pump.cancel()
             if not self.facts:
                 try:
-                    self.facts = await asyncio.to_thread(llm_facts, self.log)
+                    self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
                 except Exception as e:  # noqa: BLE001
                     print("заявка не собралась:", e, flush=True)
             self.save(outcome)
@@ -498,13 +581,13 @@ class Call:
                 await self.speak(BUSY)
             return
         try:
-            self.facts = await asyncio.to_thread(llm_facts, self.log)
+            self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
         except Exception as e:  # noqa: BLE001
             print("заявка не собралась:", e, flush=True)
         what = (self.facts or {}).get("summary") or (self.facts or {}).get("product") or "клиент хочет поговорить"
         order = self.task_info.get("orderNumber")
         head = {"complaint": f"Звонок по рекламации{f' заказа {order}' if order else ''}",
-                "shipping": f"Вопрос по сроку и отгрузке{f' заказа {order}' if order else ''}"}.get(self.route, "Клиент с пропущенного звонка")
+                "shipping": f"Вопрос по сроку и отгрузке{f' заказа {order}' if order else ''}"}.get(self.route, self.lead)
         whisper = f"{head}. {what}. Соединяю."
         try:
             pcm = await asyncio.to_thread(lambda: b"".join(tts_stream(whisper)))
@@ -514,10 +597,22 @@ class Call:
         except Exception as e:  # noqa: BLE001
             print("перевод не подготовлен:", e, flush=True)
 
+    def save_both(self, path: Path):
+        """Запись разговора целиком: клиент и Василиса в одном файле."""
+        size = max(len(self.rec_in), self.rec_bot[-1][0] + FRAME if self.rec_bot else 0) // 2
+        mix = np.zeros(size, dtype=np.int32)
+        mix[:len(self.rec_in) // 2] += np.frombuffer(bytes(self.rec_in[:len(self.rec_in) // 2 * 2]), "<i2")
+        for at, frame in self.rec_bot:
+            mix[at // 2:at // 2 + FRAME // 2] += np.frombuffer(frame, "<i2")
+        with wave.open(str(path), "wb") as f:
+            f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR)
+            f.writeframes(np.clip(mix, -32768, 32767).astype("<i2").tobytes())
+
     def save(self, outcome: str):
         name = time.strftime("%Y%m%d-%H%M%S") + "-" + self.id[:8]
         with wave.open(str(CALLS / f"{name}.wav"), "wb") as f:
             f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes(bytes(self.rec_in))
+        self.save_both(CALLS / f"{name}-оба.wav")
         data = {"call": self.id, "outcome": outcome, "seconds": self.t(), "facts": self.facts,
                 "dialog": self.log, "meta": json.loads(os.environ.get("BOT_META", "{}")),
                 "transfer": self.transferring, "route": self.route}
@@ -527,8 +622,141 @@ class Call:
         print("звонок", name, outcome, flush=True)
 
 
+WARM: dict[str, dict] = {}  # id звонка → подключение, сделанное заранее
+WARM_FOR = 75    # гудки длятся до 45 с; не сняли трубку — закрываем
+WARM_FRESH = 20  # без звука OpenAI закрывает сессию через 30 с (замер 15.12.2026) — раньше открываем новую
+
+
+def live_for(conf: dict):
+    from live import Live
+    return Live((ROOT / "openai.key").read_text().strip(), conf["prompt"], conf["opening"], conf.get("voice") or "", first=True)
+
+
+async def warmer():
+    """Подключается к GPT, пока телефон клиента звонит: после «алло» отвечаем сразу, а не через секунду."""
+    async def connect(conf):
+        live = live_for(conf)
+        await live.start()
+        return live
+
+    async def drop(job):
+        try:
+            await (await job).stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+    seen = {f.stem for f in TASKS.glob("*.json")}
+    while True:
+        await asyncio.sleep(0.3)
+        try:
+            for f in TASKS.glob("*.json"):
+                if f.stem in seen or f.name.endswith(".result.json"):
+                    continue
+                conf = (json.loads(f.read_text()).get("texts") or {}).get("live")
+                seen.add(f.stem)
+                if conf and (ROOT / "openai.key").exists():
+                    now = time.monotonic()
+                    WARM[f.stem] = {"from": now, "at": now, "conf": conf, "job": asyncio.create_task(connect(conf))}
+        except (OSError, ValueError):
+            pass  # файл ещё дописывается — прочитаем в следующий раз
+        now = time.monotonic()
+        for cid, w in list(WARM.items()):
+            if now - w["from"] > WARM_FOR:
+                asyncio.create_task(drop(WARM.pop(cid)["job"]))
+            elif "next" in w:
+                if w["next"].done():  # новая готова — старую закрываем
+                    asyncio.create_task(drop(w["job"]))
+                    w["job"] = w.pop("next")
+            elif now - w["at"] > WARM_FRESH:
+                w["at"], w["next"] = now, asyncio.create_task(connect(w["conf"]))
+
+
+class LiveCall(Call):
+    """Звонок живым голосом GPT-Live (live.py). Запись, итоги и перевод на менеджера — те же, что у обычного."""
+
+    async def run(self):
+        head = await self.r.readexactly(3)  # первым кадром Asterisk присылает id звонка
+        self.id = str(uuidlib.UUID(bytes=await self.r.readexactly(struct.unpack(">H", head[1:])[0])))
+        task = self.task()
+        texts = task.get("texts") or {}
+        conf = texts.get("live")
+        if not conf:
+            return await super().run()
+        warm = WARM.pop(self.id, None)
+        try:
+            live = None
+            if warm:
+                try:
+                    live = await warm["job"]
+                except Exception as e:  # noqa: BLE001
+                    print("заранее не подключился:", type(e).__name__, flush=True)
+                if "next" in warm:
+                    warm["next"].add_done_callback(lambda j: None if j.cancelled() or j.exception() else asyncio.ensure_future(j.result().stop()))
+            if live and not live.reader.done():
+                live.answered()
+            else:
+                live = live_for(conf)
+                await live.start()
+        except Exception as e:  # noqa: BLE001
+            print("GPT-Live не подключился, говорит обычный голос:", type(e).__name__, e, flush=True)
+            return await super().run()
+        self.task_info = task.get("task") or {}
+        self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
+        self.lead = (texts.get("lead") or "").strip() or self.lead
+        (TASKS / f"{self.id}.started").write_text(str(time.time()))
+        pump = asyncio.create_task(self.pump())
+        t0, n, warned = time.monotonic(), 0, False
+        try:
+            while not self.closed:
+                while not self.inbox.empty():
+                    chunk = self.inbox.get_nowait()
+                    if chunk is None:
+                        self.closed = True
+                        break
+                    await live.feed(chunk)
+                frame = live.frame()
+                self.w.write(b"\x10" + struct.pack(">H", FRAME) + frame)
+                self.rec_bot.append((max(len(self.rec_in), self.rec_bot[-1][0] + FRAME if self.rec_bot else 0), frame))
+                await self.w.drain()
+                await live.tick()
+                if live.outcome:
+                    if live.transfer and not warned and not await asyncio.to_thread(free_extensions, self.transfer_exts()):
+                        warned = True
+                        await live.no_managers()
+                        continue
+                    break
+                n += 1
+                await asyncio.sleep(max(0, t0 + n * 0.02 - time.monotonic()))
+        except ConnectionError:
+            self.closed = True
+        outcome = live.outcome or "hung_up"
+        self.log = [{"who": "voice", "role": "gpt-live"}] + [{**x, "text": x["text"].strip()} for x in live.log]
+        self.transfer = live.transfer and not self.closed
+        self.route = "complaint" if self.transfer and re.search(r"рекламац|брак|слома|жалоб|претензи|плох\S* качеств", " ".join(
+            x["text"] for x in live.log if x["who"] == "client"), re.I) else "sales"
+        closing = asyncio.create_task(live.stop())
+        try:
+            if self.transfer and self.transfer_exts():
+                await self.prepare_transfer()
+            if not self.closed:
+                self.w.write(b"\x00\x00\x00")
+                await self.w.drain()
+        except ConnectionError:
+            pass
+        self.w.close()
+        pump.cancel()
+        if not self.facts:
+            try:
+                self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
+            except Exception as e:  # noqa: BLE001
+                print("заявка не собралась:", e, flush=True)
+        await closing
+        self.log.append({"who": "usage", "v": live.usage})
+        self.save(outcome)
+
+
 async def handle(reader, writer):
-    await Call(reader, writer).run()
+    await LiveCall(reader, writer).run()
 
 
 async def main():
@@ -537,6 +765,7 @@ async def main():
             tts_cache_file(phrase).write_bytes(b"".join(tts_stream(phrase)))
     SPOOL.mkdir(parents=True, exist_ok=True)
     (SPOOL / "busy.sln").write_bytes(tts_cache_file(BUSY).read_bytes())  # «менеджер занят» для Asterisk
+    warm = asyncio.create_task(warmer())  # noqa: F841 — держим ссылку, чтобы задачу не убрал сборщик мусора
     server = await asyncio.start_server(handle, HOST, PORT)
     print(f"слушаю {HOST}:{PORT}", flush=True)
     async with server:

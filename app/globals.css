@@ -73,3 +73,25 @@ body {
     scrollbar-width: none;
   }
 }
+
+/*
+ * Карточка только на просмотр (менеджер по развитию клиентов в заказе,
+ * владелец 15.12.2026). Запрет по умолчанию: видны только кнопки просмотра с
+ * пометкой `data-view` — вкладки, разделы, «открыть файл», «закрыть».
+ * Новая кнопка без пометки скрыта сама. Запись на сервере закрыта отдельно
+ * (lib/own-crm/client-dev-guard.ts, lib/own-crm/edit-order.ts).
+ */
+[data-view-only] button:not([data-view]),
+[data-view-only] label:has(input[type='file']),
+[data-view-only] [data-action] {
+  display: none !important;
+}
+
+[data-view-only] :is(input, select, textarea):not([data-view]) {
+  pointer-events: none;
+  background-color: #f9fafb;
+}
+
+[data-view-only] label {
+  pointer-events: none;
+}

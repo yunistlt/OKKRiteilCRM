@@ -77,6 +77,22 @@ async function orderOfLetter(letter: any): Promise<string | null> {
     return linked ? linked.number : null;
 }
 
+/**
+ * Логотип нашей подписи. В нашем письме он вшит в текст и отсеивается как
+ * картинка подписи, а в ответе клиента почтовая программа превращает его в
+ * обычное вложение `zmk.jpg` / `image001.jpg` — и он ложился в файлы заказа
+ * (доработка 111, заказ 53865). Сравниваем по содержимому: имя меняется, а
+ * картинка та же. Сменили логотип в подписи — добавьте сюда его сумму.
+ */
+const OUR_SIGNATURE_IMAGES = new Set<string>([
+    '4236126e426c27d45ee99437ca16a6a143827732055c3f7ae7199107e273d860',
+]);
+
+/** Это картинка нашей подписи, а не файл клиента. */
+export function isOurSignatureImage(bytes: Uint8Array | Buffer): boolean {
+    return OUR_SIGNATURE_IMAGES.has(fileSha256(bytes));
+}
+
 /** Контрольная сумма содержимого файла: по ней отличаем новую версию от повтора. */
 export function fileSha256(bytes: Uint8Array | Buffer): string {
     return createHash('sha256').update(bytes).digest('hex');
@@ -231,7 +247,7 @@ export async function storePendingAttachments(limit = 10): Promise<SaveResult> {
              * список файлов: из тридцати проверенных писем вложения есть у
              * двадцати девяти, и у большинства это подпись.
              */
-            const worth = content.attachments.filter((a) => !a.related);
+            const worth = content.attachments.filter((a) => !a.related && !(a.content && isOurSignatureImage(a.content)));
 
             for (const attachment of worth) {
                 const fileName = String(attachment.filename ?? '').trim() || 'Без имени';
@@ -363,7 +379,7 @@ async function storeOutgoing(limit: number, session: Awaited<ReturnType<typeof o
         }
 
         // Картинки подписи файлами заказа не делаем — их в наших письмах больше всего.
-        for (const attachment of content.attachments.filter((a) => !a.related)) {
+        for (const attachment of content.attachments.filter((a) => !a.related && !(a.content && isOurSignatureImage(a.content)))) {
             const fileName = String(attachment.filename ?? '').trim() || 'Без имени';
             const bytes = attachment.content;
 

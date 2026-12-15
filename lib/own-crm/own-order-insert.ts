@@ -154,7 +154,7 @@ async function existingClientId(id: number): Promise<number | null> {
  * RetailCRM: колонки и позиции из него разложит тот же триггер, что и для
  * приехавших заказов.
  */
-export async function insertOwnOrder(orderData: any): Promise<CrmLikeOrderResult> {
+export async function insertOwnOrder(orderData: any, opts: { authorId?: number | null } = {}): Promise<CrmLikeOrderResult> {
     const { number, seq } = await nextOwnOrderNumber();
     // Юрлицо выбрал менеджер в форме заказа; не выбрал — то, что отмечено
     // в настройках юрлиц.
@@ -312,7 +312,7 @@ export async function insertOwnOrder(orderData: any): Promise<CrmLikeOrderResult
             })),
             { field: 'summ', newValue: moneyValue(payload.totalSumm ?? total) },
         ],
-        managerId,
+        opts.authorId ?? managerId,
     );
 
     return { success: true, id, number, order: { id, number, site: payload.site }, own: true };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { awaitingBot, botSummary, clientWorkHour, dialNumber, isBotTask, pickBotTask, withoutBotCalls, type BotCandidate } from '@/lib/sales-rop/voicebot-rules';
+import { awaitingBot, botSummary, clientWorkHour, dialNumber, isBotTask, pickBotTask, transferTalk, withoutBotCalls, type BotCandidate } from '@/lib/sales-rop/voicebot-rules';
 
 const now = new Date('2026-12-14T08:00:00Z'); // 11:00 МСК
 const base: BotCandidate = {
@@ -112,5 +112,32 @@ describe('awaitingBot — новый номер менеджеру только 
     });
     it('старый пропущенный — тоже ждёт Василису', () => {
         expect(awaitingBot({ ...t, lastMissedAt: '2026-11-23T08:00:00Z' }, now, o)).toBe(true);
+    });
+});
+
+describe('transferTalk — соединила ещё не значит поговорили', () => {
+    // 14.12.2026: №900920 — клиент отключился через 8 секунд; в тот же день по другому номеру говорили три минуты.
+    const bot = { claimedAt: '2026-12-14T06:01:30Z', endedAt: '2026-12-14T06:02:26Z', outcome: 'transferred' as const };
+    const leg = (start: string, sec: number) => ({ telphin_call_id: start, direction: 'outgoing', started_at: start, duration_sec: sec });
+    const later = new Date('2026-12-14T06:10:00Z');
+    it('связь оборвалась сразу — не разговор, задача видна менеджеру', () => {
+        expect(transferTalk(bot, [leg('2026-12-14T06:01:45Z', 49)], later)).toBe('dropped');
+        expect(awaitingBot({ ...base, bot: { ...bot, talk: 'dropped' } }, later, { enabled: true })).toBe(false);
+        expect(botSummary({ taskId: 1, ...bot, facts: {}, seconds: 41, talk: 'dropped' })).toContain('связь сразу оборвалась');
+    });
+    it('поговорили — разговор', () => {
+        expect(transferTalk(bot, [leg('2026-12-14T06:01:45Z', 240)], later)).toBe('talked');
+    });
+    it('звонок ещё не подкачан — ждём полчаса, потом показываем', () => {
+        expect(transferTalk(bot, [], later)).toBe('pending');
+        expect(awaitingBot({ ...base, bot: { ...bot, talk: 'pending' } }, later, { enabled: true })).toBe(true);
+        expect(transferTalk(bot, [], new Date('2026-12-14T06:40:00Z'))).toBe('dropped');
+    });
+    it('не соединяла — не про это', () => {
+        expect(transferTalk({ ...bot, outcome: 'no_answer' }, [], later)).toBeNull();
+    });
+    it('менеджер перезвонил сразу после обрыва — это его звонок, не Василисы', () => {
+        const own = leg('2026-12-14T06:03:00Z', 120);
+        expect(withoutBotCalls([leg('2026-12-14T06:01:45Z', 49), own], [bot])).toEqual([own]);
     });
 });

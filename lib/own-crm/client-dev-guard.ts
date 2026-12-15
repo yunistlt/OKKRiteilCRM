@@ -1,38 +1,38 @@
 /**
- * Менеджеру по развитию клиентов отдают клиентов, а не заказы (владелец
- * 13.12.2026): в чужих заказах он ничего не правит и не пишет — ни полей, ни
- * задач, ни файлов, ни писем, ни оплат. Итог разговора — в карточке клиента.
- * Свой заказ (заведённый под потребность клиента до передачи в работу) — может.
+ * Менеджер по развитию работает с клиентом, а не с заказом (владелец
+ * 13.12.2026, 15.12.2026): заказ для него — только просмотр, и чужой, и
+ * заведённый им. Звонок, итог разговора и новый заказ — в карточке клиента.
  *
- * Правки полей защищает editOrder; здесь — остальные пишущие маршруты заказа.
+ * Правки полей защищает editOrder; здесь — остальные пишущие маршруты заказа и
+ * звонок.
  */
 import { NextResponse } from 'next/server';
-import { supabase } from '@/utils/supabase';
 import { isClientDevRole } from '@/lib/sales-roles';
 
-export const CLIENT_DEV_FOREIGN_ORDER = 'Менеджер по развитию правит только заказ, который завёл сам. Итог разговора — в карточке клиента';
+export const CLIENT_DEV_ORDER_READ_ONLY = 'Заказ для менеджера по развитию — только просмотр. Итог разговора и новый заказ — в карточке клиента';
 
 type SessionLike = { user?: { role?: unknown; retail_crm_manager_id?: unknown } | null } | null | undefined;
 
-/** Ответ 403, если менеджер развития пишет в чужой заказ; иначе null. */
-export async function clientDevForeignOrder(session: SessionLike, orderKey: unknown): Promise<NextResponse | null> {
-    if (!isClientDevRole(session?.user?.role)) return null;
-    const me = Number(session?.user?.retail_crm_manager_id);
-    const key = Number(orderKey);
-    if (!me || !Number.isFinite(key) || key <= 0) {
-        return NextResponse.json({ error: CLIENT_DEV_FOREIGN_ORDER }, { status: 403 });
-    }
-    const { data } = await supabase
-        .from('orders')
-        .select('manager_id')
-        .or(`order_id.eq.${key},id.eq.${key}`)
-        .limit(1)
-        .maybeSingle();
-    if (data && Number((data as any).manager_id) === me) return null;
-    return NextResponse.json({ error: CLIENT_DEV_FOREIGN_ORDER }, { status: 403 });
+/** Ответ 403 на любую запись менеджера развития в заказ; другим ролям — null. */
+export function clientDevOrderReadOnly(session: SessionLike): NextResponse | null {
+    return isClientDevRole(session?.user?.role)
+        ? NextResponse.json({ error: CLIENT_DEV_ORDER_READ_ONLY }, { status: 403 })
+        : null;
 }
 
-export const CLIENT_DEV_NO_MAIL = 'Менеджер по развитию работает звонками: писем клиентам он не пишет';
+export const CLIENT_DEV_CALL = 'Менеджер по развитию звонит только из карточки клиента — кнопка «Позвонить» там';
+
+/** Звонок менеджера развития — только с указанным клиентом и без заказа. */
+export function clientDevCallOnlyFromClient(
+    session: SessionLike,
+    call: { orderId?: unknown; clientId?: unknown },
+): NextResponse | null {
+    if (!isClientDevRole(session?.user?.role)) return null;
+    if (Number(call.clientId) > 0 && !call.orderId) return null;
+    return NextResponse.json({ error: CLIENT_DEV_CALL }, { status: 403 });
+}
+
+export const CLIENT_DEV_NO_MAIL = 'Менеджер по развитию только звонит. Нужно письмо — оставьте заявку в карточке клиента, его отправит ИИ ОКК';
 
 /**
  * Писем менеджер по развитию не пишет совсем — только звонит (владелец

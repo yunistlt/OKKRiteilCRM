@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('@/utils/supabase', () => ({ supabase: {} }));
 vi.mock('@/utils/openai', () => ({ getOpenAIClient: () => null, isOpenAIConfigured: () => false }));
 
-const { stable, snapshotOf } = await import('@/lib/sales-rop/anna-client-dev');
+const { stable, snapshotOf, keepContactOrder } = await import('@/lib/sales-rop/anna-client-dev');
 
 describe('Анна: очередь клиентов развития', () => {
     it('снимок из базы с другим порядком полей не считается изменённым', () => {
@@ -22,5 +22,13 @@ describe('Анна: очередь клиентов развития', () => {
         expect(snap.last_purchase_on).toBe('2026-12-04');
         expect('days_since' in snap).toBe(false);
         expect(snapshotOf({ client_key: 'k', days_since: null } as any, new Date()).last_purchase_on).toBeNull();
+    });
+
+    it('обновление снимка не меняет заказ, по которому решили звонить', () => {
+        const next = keepContactOrder(
+            { client_key: 'k', total_summ: 20, last_order_id: 2, last_order_number: '2' } as any,
+            { client_key: 'k', total_summ: 10, last_order_id: 1, last_order_number: '1' } as any,
+        );
+        expect(next).toMatchObject({ total_summ: 20, last_order_id: 1, last_order_number: '1' });
     });
 });

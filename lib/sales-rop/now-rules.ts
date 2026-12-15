@@ -19,7 +19,7 @@
  * решения отсюда.
  */
 
-export type NowBlock = 'missed' | 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
+export type NowBlock = 'missed' | 'mail' | 'hot' | 'work' | 'new' | 'postponed' | 'development' | 'tender' | 'off';
 
 /** Блоки по порядку. «off» — не работа менеджера, в очередь не попадает. */
 /**
@@ -28,10 +28,11 @@ export type NowBlock = 'missed' | 'hot' | 'work' | 'new' | 'postponed' | 'develo
  * самая горячая задача»). Тендеры — перед развитием клиентов (владелец
  * 13.12.2026: «они же отмечены как рабочие»), как и остальные: дата сегодня или просрочена.
  */
-export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['missed', 'hot', 'new', 'work', 'postponed', 'tender', 'development'];
+export const BLOCK_ORDER: Exclude<NowBlock, 'off'>[] = ['missed', 'mail', 'hot', 'new', 'work', 'postponed', 'tender', 'development'];
 
 export const BLOCK_TITLES: Record<NowBlock, string> = {
     missed: 'Пропущенные звонки — перезвонить',
+    mail: 'Письма клиентов — ответить',
     hot: 'Горячие — ближе всего к деньгам',
     work: 'Заявки в работе',
     new: 'Новые заявки',
@@ -262,6 +263,11 @@ export type QueueItem = {
      */
     rework?: boolean;
     /**
+     * Клиент прислал письмо по заказу — ответить сразу (Гордеева, 15.12.2026).
+     * Закрывает только письмо клиенту; «Отвечу позже» ставит `callBackAt`.
+     */
+    mail?: { receivedAt: string };
+    /**
      * Задача «перезвонить» по пропущенному звонку (владелец 13.12.2026). Своя
      * отработка: закрывается сама разговором с номером или исчерпанием попыток
      * дозвона; ждёт следующей попытки через `callBackAt`.
@@ -358,6 +364,40 @@ export function takenTodayOrderIds(ev: NowEventLite[], dayOrderIds: Set<number>)
     return Array.from(ids);
 }
 
+/** Правка заказа из истории: поле и новое значение (JSON строкой). */
+export type SelfEdit = { orderId: number; field: string; newValue: string | null };
+
+/**
+ * Чем менеджер сам закрыл взятый сегодня заказ, который после этого ушёл из
+ * его дня: отменил (дубль, согласование отмены, отказ) или передал коллеге.
+ * null — закрыл не он, в «Сделано» не идёт.
+ *
+ * Лена 15.12.2026: одну заявку передала, вторую после звонка отправила на
+ * отмену, а в «Моём дне» стояло «сделано 0». Смотрим на новое значение, а не
+ * просто на поле: при заведении заявки история тоже пишет статус и менеджера
+ * от имени того, кому она досталась.
+ */
+export function closedBySelf(
+    edits: SelfEdit[],
+    orderId: number,
+    managerId: number,
+    isOff: (statusCode: string) => boolean,
+): 'status' | 'handover' | null {
+    const value = (e: SelfEdit): any => {
+        try { return JSON.parse(String(e.newValue ?? '')); } catch { return null; }
+    };
+    const own = edits.filter((e) => e.orderId === orderId);
+    if (own.some((e) => {
+        const id = Number(e.field === 'manager' ? value(e)?.id : 0);
+        return id > 0 && id !== managerId;
+    })) return 'handover';
+    if (own.some((e) => {
+        const code = e.field === 'status' ? value(e)?.code : null;
+        return Boolean(code) && isOff(String(code));
+    })) return 'status';
+    return null;
+}
+
 /** Отработан ли заказ. */
 /**
  * Переносить ли несделанную задачу на новый день. Дата следующего контакта
@@ -369,8 +409,9 @@ export function carriesOver(contactDate: string | null | undefined, day: string)
     return !/^\d{4}-\d{2}-\d{2}$/.test(d) || d < day;
 }
 
-export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers' | 'missed'>, s: NowSettings): boolean {
+export function isDone(item: Pick<QueueItem, 'kind' | 'parts' | 'noAnswers' | 'missed' | 'mail'>, s: NowSettings): boolean {
     if (item.missed) return item.missed.state !== 'open';
+    if (item.mail) return item.parts.action;
     if (item.kind === 'doc' || item.kind === 'task') return item.parts.action;
     if (item.noAnswers >= s.noAnswerLimit) return true;
     return item.parts.action && item.parts.note && item.parts.step;
@@ -393,11 +434,12 @@ export function mailCountsAsAction(block: NowBlock): boolean {
  * (11.12.2026: менеджер «застряла», не зная, что не хватает комментария).
  */
 export function doneChecklist(
-    item: Pick<QueueItem, 'kind' | 'block' | 'parts' | 'missed'> & { byMail?: boolean },
+    item: Pick<QueueItem, 'kind' | 'block' | 'parts' | 'missed' | 'mail'> & { byMail?: boolean },
 ): Array<{ label: string; ok: boolean }> {
     if (item.missed) {
         return [{ label: `Перезвонить на ${item.missed.phone} — задача закроется сама после разговора`, ok: item.parts.action }];
     }
+    if (item.mail) return [{ label: 'Ответ клиенту письмом', ok: item.parts.action }];
     if (item.kind === 'doc') return [{ label: 'Документ отправлен клиенту', ok: item.parts.action }];
     if (item.kind === 'task') return [{ label: TASK_ACTION_LABEL, ok: item.parts.action }];
     const action = {
@@ -454,10 +496,10 @@ export function missingParts(parts: DoneParts): Array<keyof DoneParts> {
  * закрываются своими правилами.
  */
 export function partialNext(
-    item: Pick<QueueItem, 'kind' | 'block' | 'parts' | 'noAnswers' | 'missed' | 'rework'>,
+    item: Pick<QueueItem, 'kind' | 'block' | 'parts' | 'noAnswers' | 'missed' | 'mail' | 'rework'>,
     s: Pick<NowSettings, 'partialNextMin' | 'noAnswerLimit'>,
 ): boolean {
-    if (item.missed || item.kind !== 'call' || item.block === 'development' || item.rework) return false;
+    if (item.missed || item.mail || item.kind !== 'call' || item.block === 'development' || item.rework) return false;
     if (s.partialNextMin >= 3) return false;
     if (isDone({ ...item, missed: undefined }, s as NowSettings)) return false;
     return 3 - missingParts(item.parts).length >= s.partialNextMin;
@@ -493,6 +535,7 @@ export function callBackDue(item: Pick<QueueItem, 'callBackAt'>, now: Date): boo
  *  −2 — пропущенный звонок: перезвонить следующим делом (владелец 13.12.2026),
  *       в любое время и при любом поясе клиента — он сам только что звонил;
  *  −1 — пришло время перезвона, который менеджер назначил сам (обещан клиенту);
+ *  −0,5 — письмо клиента без ответа: раньше плановой работы, в любые часы клиента;
  *   0 — счёт на типовой товар (сразу, в любое время);
  *   1 — основная работа текущей части дня (до обеда звонки, после — документы);
  *   2 — вторая часть (после обеда звонки, до обеда документы);
@@ -506,6 +549,7 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
     const tier = (x: T): number => {
         if (x.missed) return waitingCallBack(x, now) ? 5 : -2;
         if (waitingAfterNoAnswer(x, now, s) || waitingCallBack(x, now)) return 5;
+        if (x.mail) return -0.5;
         if (callBackDue(x, now)) return -1;
         if (x.deferred) return 4;
         // Возврат на доработку — после всей работы дня.
@@ -526,6 +570,8 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
             tier(a) - tier(b)
             // Несколько пропущенных — по времени звонка, свежий первым.
             || String(b.missed?.missedAt ?? '').localeCompare(String(a.missed?.missedAt ?? ''))
+            // Письма — кто написал раньше, тому раньше и отвечаем.
+            || String(a.mail?.receivedAt ?? '').localeCompare(String(b.mail?.receivedAt ?? ''))
             // Перезвоны — по назначенному времени: раньше обещали — раньше звоним.
             || String(a.callBackAt ?? '').localeCompare(String(b.callBackAt ?? ''))
             || blockRank(a) - blockRank(b)
@@ -592,6 +638,11 @@ export function whyHere(item: QueueItem, now: Date, s: NowSettings): string | nu
         }
         return 'Пропущенный звонок — перезвонить следующим делом';
     }
+    if (item.mail) {
+        return waitingCallBack(item, now)
+            ? `Ответите позже — письмо вернётся в ${formatClock(moscowMinutes(new Date(item.callBackAt as string)))} по Москве`
+            : 'Клиент написал письмо — ответьте';
+    }
     if (waitingAfterNoAnswer(item, now, s)) {
         const back = new Date(new Date(item.lastNoAnswerAt as string).getTime() + s.noAnswerReturnMinutes * 60e3);
         return `Недозвон — вернётся в ${formatClock(moscowMinutes(back))}`;
@@ -616,6 +667,7 @@ export const NOW_DONE_RULE =
     + 'вместо разговора можно письмо по заказу), итог записан в заказ и стоит следующий шаг: '
     + 'дата следующего контакта, смена статуса или отказ с причиной. '
     + 'Три недозвона за день тоже закрывают заказ. '
+    + 'Письмо клиента закрывает только ответ письмом. '
     + 'Заказ, вставший в день только из-за задачи в его карточке, закрывает любое действие с этой задачей: '
     + 'выполнена, перенесена на другой срок или изменена.';
 
@@ -709,3 +761,6 @@ export function noAnswerGate(p: { phones: string[]; calls: DialedCall[]; since: 
     if (!mine.length) return { allowed: false, hint: 'Станет активной после звонка клиенту. Звонок доходит из Телфина за 1–3 минуты' };
     return { allowed: true, hint: null };
 }
+
+/** Через сколько минут возвращается письмо клиента после «Отвечу позже». */
+export const MAIL_LATER_MINUTES = 60;

@@ -1,5 +1,6 @@
 'use client';
 
+import { createLatestRequest } from '@/lib/ui/latest-request';
 import { uploadOrderFile } from '@/lib/orders/upload-order-file';
 
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -348,14 +349,14 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         || null;
     const [data, setData] = useState<OrderDetails | null>(null);
     /**
-     * Чужой заказ у менеджера по развитию — только просмотр (владелец
-     * 13.12.2026, 14.12.2026): ему отдают клиентов, а не заказы. Сервер правку
-     * и так отклонит (editOrder, client-dev-guard) — здесь не показываем кнопок,
-     * которые всё равно не сработают.
+     * У менеджера по развитию карточка заказа — только просмотр, и чужая, и
+     * заведённая им (владелец 15.12.2026): он работает с клиентом — звонит и
+     * пишет итог в карточке клиента. Сервер правку и так отклонит (editOrder,
+     * client-dev-guard), а здесь действует запрет по умолчанию: внутри
+     * `data-view-only` не видно ни одной кнопки без пометки `data-view`
+     * (app/globals.css). Новая кнопка карточки закрыта для него сама собой.
      */
-    const devReadOnly = isClientDevRole(user?.role)
-        && data?.order != null
-        && Number((data.order as any).manager_id) !== Number(user?.retail_crm_manager_id);
+    const devReadOnly = isClientDevRole(user?.role);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [replyOpen, setReplyOpen] = useState(false);
@@ -575,6 +576,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
     // Молчать нельзя — пустой список человек читает как «товара нет».
     const [catalogNote, setCatalogNote] = useState<string | null>(null);
     const catalogTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const catalogLatest = useRef(createLatestRequest());
+    const [catalogSearching, setCatalogSearching] = useState(false);
     const [panel, setPanel] = useState<PanelKind | null>(initialPanel ?? null);
     /** Сколько писем клиента менеджер ещё не читал — цифра на кнопке «Переписка». */
     const [mailUnread, setMailUnread] = useState(0);
@@ -963,22 +966,74 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         setDirty(true);
     };
 
+    /** Строка пуста или товар выбран: список убираем, ответ в пути не ждём. */
+    const resetCatalogSearch = () => {
+        if (catalogTimer.current) clearTimeout(catalogTimer.current);
+        catalogLatest.current.cancel();
+        setCatalogSearching(false);
+        setCatalogQuery('');
+        setCatalogFound([]);
+        setTsehFound([]);
+        setCatalogNote(null);
+    };
+
+    /** Товар сайта или запчасть ЦУ: на экран попадает ответ только на последний запрос. */
+    const searchCatalog = async (raw: string) => {
+        const text = raw.trim();
+        if (text.length < 3) {
+            catalogLatest.current.cancel();
+            setCatalogSearching(false);
+            setCatalogFound([]);
+            setTsehFound([]);
+            setCatalogNote(null);
+            return;
+        }
+        const parts = catalogSource === 'tseh';
+        setCatalogSearching(true);
+        try {
+            const answer = await catalogLatest.current.run(async (signal) => {
+                const res = await fetch(`/api/catalog/${parts ? 'tseh-parts' : 'search'}?q=${encodeURIComponent(text)}`, { signal });
+                return res.json();
+            });
+            if (!answer) return;
+            const payload = answer.value;
+            const items = payload.items || [];
+            if (parts) {
+                setTsehFound(items);
+                setCatalogNote(payload.unavailable ? `ЦехУспех недоступен: ${payload.note || 'нет связи'}` : payload.note || null);
+            } else {
+                setCatalogFound(items);
+                setCatalogNote(
+                    payload.unavailable
+                        ? `Каталог сайта не подключён: ${payload.note || 'нет доступа'}. Позицию можно вписать руками.`
+                        : items.length === 0
+                            ? 'На сайте ничего не нашлось — впишите позицию руками.'
+                            : payload.note || null,
+                );
+            }
+        } catch {
+            setTsehFound([]);
+            setCatalogFound([]);
+            setCatalogNote(parts
+                ? 'ЦехУспех не ответил. Попробуйте ещё раз.'
+                : 'Каталог сайта не ответил. Позицию можно вписать руками.');
+        }
+        setCatalogSearching(false);
+    };
+
     const addItem = (item?: { id: string; name: string; price: number; article?: string | null }) => {
         if (!item) return; // товары только из каталога: руками названия не вводим
         // id из каталога — это id товара на сайте: он же ключ к его карточке.
         setDraftItems((prev) => [...prev, { id: null, name: item.name, quantity: 1, price: item.price, discount: 0, discountPercent: 0, article: item.article ?? null, siteId: item.id, xmlId: item.id }]);
         setDirty(true);
-        setCatalogQuery('');
-        setCatalogFound([]);
+        resetCatalogSearch();
     };
 
     /** Запчасть из ЦУ: цены нет — ставим 0, менеджер впишет; подсказка уже была в списке. */
     const addTsehPart = (part: { id: number; name: string; price: number | null }) => {
         setDraftItems((prev) => [...prev, { id: null, name: part.name, quantity: 1, price: part.price ?? 0, discount: 0, discountPercent: 0, article: null, siteId: null, xmlId: tsehItemXmlId(part.id) }]);
         setDirty(true);
-        setCatalogQuery('');
-        setTsehFound([]);
-        setCatalogNote(null);
+        resetCatalogSearch();
     };
 
     /** Сохранить правку заказа в CRM. Пока обе системы живые, заказ меняется там. */
@@ -1319,11 +1374,10 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                 locked={isClientDevRole(user?.role)}
                                 onDone={() => void fetchDetails()}
                             />
-                            {/* Клиент развития: передать в работу / принять / оспорить
+                            {/* Клиент развития: потребность и решение менеджера ОП
                                 (решение владельца 13.12.2026). */}
                             <DevHandoffPanel
                                 orderKey={orderId}
-                                orderManagerId={order.manager_id}
                                 viewerRole={user?.role ?? null}
                                 viewerManagerId={user?.retail_crm_manager_id ?? null}
                                 onDone={() => void fetchDetails()}
@@ -1585,7 +1639,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                     </h4>
                                     <div className="flex items-baseline gap-3">
                                         <span className="text-xs text-gray-500">по номеру заказа {data?.order?.number ?? orderId}</span>
-                                        <button
+                                        <button data-view
                                             type="button"
                                             onClick={toggleCalc}
                                             className="text-xs font-semibold text-blue-700 hover:underline"
@@ -1669,10 +1723,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                         type="button"
                                         onClick={() => {
                                             setCatalogSource(key);
-                                            setCatalogQuery('');
-                                            setCatalogFound([]);
-                                            setTsehFound([]);
-                                            setCatalogNote(null);
+                                            resetCatalogSearch();
                                         }}
                                         className={`px-3 py-1 ${catalogSource === key ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
                                     >
@@ -1686,42 +1737,18 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                     const text = e.target.value;
                                     setCatalogQuery(text);
                                     if (catalogTimer.current) clearTimeout(catalogTimer.current);
-                                    if (text.trim().length < 3) { setCatalogFound([]); setTsehFound([]); setCatalogNote(null); return; }
-                                    if (catalogSource === 'tseh') {
-                                        // Номенклатура завода — живой запрос в базу ЦУ,
-                                        // тоже с задержкой, а не на каждую букву.
-                                        catalogTimer.current = setTimeout(async () => {
-                                            try {
-                                                const res = await fetch(`/api/catalog/tseh-parts?q=${encodeURIComponent(text.trim())}`);
-                                                const payload = await res.json();
-                                                setTsehFound(payload.items || []);
-                                                setCatalogNote(payload.unavailable ? `ЦехУспех недоступен: ${payload.note || 'нет связи'}` : payload.note || null);
-                                            } catch {
-                                                setTsehFound([]);
-                                                setCatalogNote('ЦехУспех не ответил. Попробуйте ещё раз.');
-                                            }
-                                        }, 300);
-                                        return;
-                                    }
-                                    // Запрос не на каждую букву: каталог живёт в соседнем
-                                    // проекте, а цену уточняет сайт.
-                                    catalogTimer.current = setTimeout(async () => {
-                                        try {
-                                            const res = await fetch(`/api/catalog/search?q=${encodeURIComponent(text.trim())}`);
-                                            const payload = await res.json();
-                                            setCatalogFound(payload.items || []);
-                                            setCatalogNote(
-                                                payload.unavailable
-                                                    ? `Каталог сайта не подключён: ${payload.note || 'нет доступа'}. Позицию можно вписать руками.`
-                                                    : (payload.items || []).length === 0
-                                                        ? 'На сайте ничего не нашлось — впишите позицию руками.'
-                                                        : payload.note || null,
-                                            );
-                                        } catch {
-                                            setCatalogFound([]);
-                                            setCatalogNote('Каталог сайта не ответил. Позицию можно вписать руками.');
-                                        }
-                                    }, 300);
+                                    // Запрос не на каждую букву: каталог и номенклатура
+                                    // живут в соседних системах.
+                                    catalogTimer.current = setTimeout(() => searchCatalog(text), 300);
+                                }}
+                                onKeyDown={(e) => {
+                                    // Enter ищет сразу, как в программе завода, и не
+                                    // доходит до окна: там он сохраняет заказ.
+                                    if (e.key !== 'Enter') return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (catalogTimer.current) clearTimeout(catalogTimer.current);
+                                    searchCatalog(catalogQuery);
                                 }}
                                 placeholder={catalogSource === 'tseh'
                                     ? 'Найти запчасть в номенклатуре ЦУ: «вентилятор 360», «нагреватель 1500»'
@@ -1746,7 +1773,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                     ))}
                                 </div>
                             )}
-                            {catalogNote && (
+                            {catalogSearching && <p className="mt-1 text-xs text-gray-500">Ищу «{catalogQuery.trim()}»…</p>}
+                            {catalogNote && !catalogSearching && (
                                 <p className="mt-1 text-xs text-amber-800">{catalogNote}</p>
                             )}
                             {catalogFound.length > 0 && (
@@ -2124,14 +2152,14 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                 ставит система, а запись ложится наверх ленты
                                 (решение владельца 05.10.2026). Раньше менеджер
                                 писал «05.10» руками и терялся, где свежее. */}
-                            <textarea
+                            <textarea data-action
                                 value={newComment}
                                 onChange={(e) => { setNewComment(e.target.value); setDirty(true); }}
                                 rows={3}
                                 placeholder="Новая запись: что сделали, о чём договорились"
                                 className="w-full border border-gray-300 bg-white p-3 text-sm text-gray-800"
                             />
-                            <div className="mt-2 text-[11px] text-gray-500">
+                            <div data-action className="mt-2 text-[11px] text-gray-500">
                                 Запись ляжет наверх по кнопке «Сохранить». Дату, время и фамилию подставит система — писать их не нужно.
                             </div>
                             <textarea
@@ -2324,7 +2352,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
 
                         {/* Письмо пишется в отдельном окне поверх карточки: так менеджер
                             видит только письмо и не теряет место в заказе. */}
-                        {replyOpen && (
+                        {replyOpen && !devReadOnly && (
                             <div
                                 className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/40 p-6"
                                 onClick={() => setReplyOpen(false)}
@@ -2659,7 +2687,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                                     20.10.2026). Внизу она осталась — кто дочитал
                                                     письмо до конца, свернёт там. */}
                                                 {open && (
-                                                    <button
+                                                    <button data-view
                                                         type="button"
                                                         onClick={() => setOpenedEmails((prev) => {
                                                             const next = new Set(prev);
@@ -2690,7 +2718,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                             {/* Письмо открывается целиком: до этого была видна одна
                                                 тема, и внутрь попасть было нельзя (замечание Евгении
                                                 02.10.2026). */}
-                                            <button
+                                            <button data-view
                                                 type="button"
                                                 onClick={() => setOpenedEmails((prev) => {
                                                     const next = new Set(prev);
@@ -2739,7 +2767,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                                         </p>
                                                     ) : null}
                                                     <div className="mt-2 flex items-center gap-3">
-                                                        <button
+                                                        <button data-view
                                                             type="button"
                                                             onClick={() => setOpenedEmails((prev) => {
                                                                 const next = new Set(prev);
@@ -3156,19 +3184,19 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                 ) : (
                     <div className="flex flex-col min-h-[560px] bg-slate-50/60">
                         <div className="flex md:hidden border-b bg-white text-[10px] font-black uppercase tracking-widest text-gray-500">
-                            <button
+                            <button data-view
                                 onClick={() => setQualityMobileTab('calls')}
                                 className={`flex-1 py-3 text-center border-b-2 ${qualityMobileTab === 'calls' ? 'border-blue-600 text-blue-600 bg-blue-50/30' : 'border-transparent'}`}
                             >
                                 Звонки
                             </button>
-                            <button
+                            <button data-view
                                 onClick={() => setQualityMobileTab('transcript')}
                                 className={`flex-1 py-3 text-center border-b-2 ${qualityMobileTab === 'transcript' ? 'border-blue-600 text-blue-600 bg-blue-50/30' : 'border-transparent'}`}
                             >
                                 Текст
                             </button>
-                            <button
+                            <button data-view
                                 onClick={() => setQualityMobileTab('analysis')}
                                 className={`flex-1 py-3 text-center border-b-2 ${qualityMobileTab === 'analysis' ? 'border-blue-600 text-blue-600 bg-blue-50/30' : 'border-transparent'}`}
                             >
@@ -3190,7 +3218,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                 ) : (
                                     <div className="divide-y divide-gray-100">
                                         {qualityCalls.map((call, idx) => (
-                                            <button
+                                            <button data-view
                                                 key={`${call.telphin_call_id || call.started_at || idx}`}
                                                 onClick={() => {
                                                     setSelectedCallIndex(idx);
@@ -3267,7 +3295,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                                         </a>
                                                     </div>
                                                 )}
-                                                <div className="flex flex-col gap-1 w-full md:w-auto">
+                                                <div data-action className="flex flex-col gap-1 w-full md:w-auto">
                                                     <span className="text-[9px] text-gray-400 uppercase font-black">Позвонить клиенту</span>
                                                     {managerIdString ? (
                                                         callNumbers.length > 0 ? (
@@ -3415,6 +3443,17 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
             role="dialog"
             aria-modal="true"
             data-ui-audit="order-modal"
+            data-view-only={devReadOnly || undefined}
+            // Мышкой поля не нажимаются (globals.css); сюда приходят по Tab —
+            // печатать и переключать не даём, уйти дальше по Tab можно.
+            onKeyDownCapture={devReadOnly ? (event) => {
+                const field = event.target as HTMLElement;
+                if (event.key !== 'Tab' && field.matches('input, select, textarea') && !field.hasAttribute('data-view')) event.preventDefault();
+            } : undefined}
+            // Ввод мимо клавиш (диктовка, вставка, подстановка) — тоже нет.
+            onBeforeInputCapture={devReadOnly ? (event) => {
+                if (!(event.target as HTMLElement).hasAttribute('data-view')) event.preventDefault();
+            } : undefined}
             /**
              * Enter сохраняет карточку, кнопка «Сохранить» остаётся на месте
              * (просьба Ирины Гордеевой 12.10.2026).
@@ -3495,7 +3534,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                             {/* КП и счёт собираются из самого заказа: позиции, плательщик из
                                 контрагента, продавец из реквизитов магазина в RetailCRM.
                                 Ничего не вводится руками — документ всегда совпадает с заказом. */}
-                            <a
+                            <a data-action
                                 href={`/api/orders/${orderId}/document?kind=proposal`}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -3503,7 +3542,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                             >
                                 Коммерческое предложение
                             </a>
-                            <a
+                            <a data-action
                                 href={`/api/orders/${orderId}/document?kind=invoice`}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -3536,25 +3575,25 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                             {/* Переписка по заказу тредами: раздел «Переписка»
                                 (docs/order-mail/TZ.md). Счётчик — непрочитанные
                                 письма клиента. */}
-                            <button
+                            <button data-view
                                 onClick={() => setPanel(panel === 'mail' ? null : 'mail')}
                                 className={`shrink-0 whitespace-nowrap border ${panel === 'mail' ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}
                             >
                                 Переписка{mailUnread ? ` · ${mailUnread}` : ''}
                             </button>
-                            <button
+                            <button data-view
                                 onClick={() => setPanel(panel === 'tasks' ? null : 'tasks')}
                                 className={`shrink-0 whitespace-nowrap border ${panel === 'tasks' ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}
                             >
                                 Задачи {taskCount ? `${taskCount.done}/${taskCount.total}` : ''}
                             </button>
-                            <button
+                            <button data-view
                                 onClick={() => setPanel(panel === 'files' ? null : 'files')}
                                 className={`shrink-0 whitespace-nowrap border ${panel === 'files' ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}
                             >
                                 Файлы
                             </button>
-                            <button
+                            <button data-view
                                 onClick={() => setPanel(panel === 'history' ? null : 'history')}
                                 className={`shrink-0 whitespace-nowrap border ${panel === 'history' ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}
                             >
@@ -3580,7 +3619,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                 }}
                             />
                             )}
-                            <button onClick={onClose} className="shrink-0 border border-gray-300 text-gray-500 hover:bg-gray-50">✕</button>
+                            <button data-view onClick={onClose} className="shrink-0 border border-gray-300 text-gray-500 hover:bg-gray-50">✕</button>
                         </div>
                     </div>
                     {/* Пометки клиента — рядом со статусом, одной строкой. */}
@@ -3617,7 +3656,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                 <nav className="border-b bg-white px-6">
                     <div className="flex overflow-x-auto text-sm">
                         {viewTabs.map((tab) => (
-                            <button
+                            <button data-view
                                 key={tab.id}
                                 onClick={() => setViewTab(tab.id)}
                                 className={`${compactHeader ? 'py-1 text-[13px]' : 'py-2.5 text-sm'} px-4 border-b-2 -mb-px transition-colors ${viewTab === tab.id ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
@@ -3649,7 +3688,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                     <>
                                         <div className="bg-white border border-gray-200 px-4 py-2 flex flex-wrap gap-2 text-sm">
                                             {sectionNavItems.map((item) => (
-                                                <button
+                                                <button data-view
                                                     key={item.id}
                                                     type="button"
                                                     onClick={() => handleSectionNavClick(item.id)}
@@ -3681,7 +3720,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                 >
                     {devReadOnly ? (
                         <div className="flex items-center gap-2 text-xs font-semibold text-gray-700">
-                            Чужой заказ — только просмотр. Итог разговора пишите в карточке клиента.
+                            Заказ — только просмотр. Звонок, итог разговора и новый заказ — в карточке клиента.
                         </div>
                     ) : (
                     <div className="flex items-center gap-2">
@@ -3711,11 +3750,11 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                         <span className="text-[11px] text-gray-500">Enter тоже сохраняет; в комментарии — Ctrl + Enter</span>
                     </div>
                     )}
-                    <button onClick={onClose} className="border border-gray-300 px-3 py-1 text-xs text-gray-600 hover:bg-gray-50">Закрыть</button>
+                    <button data-view onClick={onClose} className="border border-gray-300 px-3 py-1 text-xs text-gray-600 hover:bg-gray-50">Закрыть</button>
                 </footer>
             </div>
         </div>
-        {isOpen && filesReminder === 'open' && (
+        {isOpen && !devReadOnly && filesReminder === 'open' && (
             <ProductionFilesReminder
                 orderNumber={String(data?.order?.number ?? orderId)}
                 onAttach={() => { setFilesReminder('dismissed'); setViewTab('production'); }}

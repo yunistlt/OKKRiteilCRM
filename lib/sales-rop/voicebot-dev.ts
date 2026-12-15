@@ -8,7 +8,8 @@
  *   2. Сервер бота спрашивает «кому звонить» раз в 20 с. Пропущенных нет —
  *      получает следующего клиента списка (`claimDevBotCall`).
  *   3. Итог (`saveDevBotResult`): есть потребность — заводим заявку; соединить
- *      не вышло — сообщаем менеджеру; просил не звонить — снимаем с ритма.
+ *      не вышло — сообщаем менеджеру; просил не звонить — снимаем с ритма;
+ *      просил написать или ждёт каталог — письмо (`vasilisa-letter.ts`).
  *
  * Своих таблиц нет: отметки — в `sales_client_insight`, звонки — в журнале
  * `sales_rop_now_event`. Нагрузка: подбор — один запрос раз в утро; выдача
@@ -23,6 +24,8 @@ import { NO_REPEAT_DAYS } from '@/lib/sales-rop/client-dev-plan';
 import { localToday } from '@/lib/sales-rop/local-day';
 import { addEvent, loadMissedSettings, spamMarkOf } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isWorkTime } from '@/lib/sales-rop/missed-calls-rules';
+import { enqueueVasilisaLetter } from '@/lib/sales-rop/vasilisa-letter';
+import { letterKind } from '@/lib/sales-rop/vasilisa-letter-rules';
 import { botSummary, dialNumber } from '@/lib/sales-rop/voicebot-rules';
 import {
     freeExtensions,
@@ -211,6 +214,23 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
     const facts = input.facts ?? {};
     const endedAt = input.endedAt ?? now.toISOString();
     const clientManager = await activeManager(Number((call as any).manager_id));
+    // До записи итога: не встало в очередь — сервер бота пришлёт итог ещё раз, дважды письмо не заведётся.
+    const letter = letterKind(input.outcome, facts);
+    const clientId = Number(p.card_ids?.[0]);
+    if (letter && clientId > 0) {
+        await enqueueVasilisaLetter({
+            taskId: input.taskId,
+            clientId,
+            clientName: p.client_name ?? null,
+            managerId: clientManager,
+            kind: letter,
+            email: facts.email ?? null,
+            name: facts.name ?? null,
+            bought: facts.bought ?? null,
+            dialog: input.dialog.filter((d) => d.text).slice(0, 60).map((d) => ({ who: d.who, text: String(d.text).slice(0, 500) })),
+            calledAt: endedAt,
+        });
+    }
     await addEvent(EV_DEV_RESULT, clientManager, endedAt, null, {
         task_id: input.taskId,
         client_key: p.client_key,

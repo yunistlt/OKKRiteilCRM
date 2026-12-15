@@ -14,6 +14,7 @@
  * прежнему решению владельца их готовит помощник, а отправляет человек.
  */
 import { supabase } from '@/utils/supabase';
+import { clientIdsByText } from '@/lib/orders-customer-search';
 import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
 import { formatRub } from '@/lib/format';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
@@ -43,12 +44,14 @@ export const ASSISTANT_TOOLS = [
         function: {
             name: 'orders_find',
             description:
-                'Найти заказы: по номеру, названию клиента, статусу или периоду создания. Отдаёт номер, клиента, статус, сумму, менеджера и дату следующего контакта. Вызывай на просьбы «найди заказ», «какие у меня заказы в таком-то статусе», «покажи заказы клиента», «что у меня висит в просчёте». Менеджер получает только свои заказы.',
+                'Найти заказы: по номеру, названию клиента, городу доставки, почте, статусу или периоду создания. Отдаёт номер, клиента, статус, сумму, менеджера и дату следующего контакта. Вызывай на просьбы «найди заказ», «какие у меня заказы в таком-то статусе», «покажи заказы клиента», «что у меня висит в просчёте», «заказ в такой-то город», «чья это почта». Менеджер получает только свои заказы.',
             parameters: {
                 type: 'object',
                 properties: {
                     number: { type: 'string', description: 'Номер заказа целиком или его начало' },
                     client: { type: 'string', description: 'Название клиента, его часть или ИНН — как сказал человек: кавычки, АО/ООО, порядок слов и опечатки не мешают, ищется похожее' },
+                    city: { type: 'string', description: 'Город, область или часть адреса доставки в именительном падеже, например «Губаха»' },
+                    email: { type: 'string', description: 'Почта клиента целиком или только домен, например «sales@firma.ru» или «firma.ru»' },
                     status: { type: 'string', description: 'Название статуса по-русски, например «В просчёте»' },
                     created_from: { type: 'string', description: 'Создан не раньше этой даты, ГГГГ-ММ-ДД' },
                     created_to: { type: 'string', description: 'Создан не позже этой даты, ГГГГ-ММ-ДД' },
@@ -126,6 +129,11 @@ export function clientNameCore(value: string): string {
     return core || cleaned;
 }
 
+/** Текст для поиска по строке заказа: она в нижнем регистре, знаки шаблона и условия убираем. */
+function plainSearch(value: unknown): string {
+    return String(value ?? '').toLowerCase().replace(/[%,()"\\]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /** Менеджер работает только со своими заказами; ОКК, РОП и владелец видят весь отдел. */
 function seesWholeTeam(role?: string | null): boolean {
     return role === 'admin' || role === 'okk' || role === 'rop';
@@ -163,6 +171,21 @@ async function findOrders(args: any, ctx: AssistantToolContext): Promise<any> {
             similarOnly: found.similarOnly,
             otherVariants: found.otherVariants.length ? found.otherVariants.map(cardLabel) : undefined,
         };
+    }
+    /**
+     * Город и почта лежат в поисковой строке заказа — той же, по которой ищет
+     * раздел «Заказы» (триграммный индекс, без перебора таблицы). Почта бывает
+     * записана только в карточке клиента, поэтому смотрим и туда.
+     */
+    if (args?.city) query = query.ilike('search_text', `%${plainSearch(args.city)}%`);
+    if (args?.email) {
+        const mail = plainSearch(args.email).replace(/^@/, '');
+        if (mail.length < 4) return { available: false, reason: 'Назовите почту или домен целиком.' };
+        const cards = await clientIdsByText(mail);
+        query = query.or([
+            `search_text.ilike.%${mail}%`,
+            ...(cards.length ? [`customer_id.in.(${cards.filter((id) => /^\d+$/.test(id)).join(',')})`] : []),
+        ].join(','));
     }
     if (args?.created_from) query = query.gte('createdAt', String(args.created_from));
     if (args?.created_to) query = query.lte('createdAt', `${String(args.created_to)}T23:59:59`);

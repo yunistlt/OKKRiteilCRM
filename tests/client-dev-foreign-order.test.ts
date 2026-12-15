@@ -1,34 +1,31 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { clientDevCallOnlyFromClient, clientDevOrderReadOnly } from '@/lib/own-crm/client-dev-guard';
 
-// Заказ 501 ведёт Лена (98), заказ 900 завёл менеджер развития (139).
-const managerOf: Record<number, number> = { 501: 98, 900: 139 };
-vi.mock('@/utils/supabase', () => ({
-    supabase: {
-        from: () => {
-            let key = 0;
-            const q: any = {
-                select: () => q,
-                or: (expr: string) => { key = Number(/order_id\.eq\.(\d+)/.exec(expr)?.[1]); return q; },
-                limit: () => q,
-                maybeSingle: async () => ({ data: managerOf[key] ? { manager_id: managerOf[key] } : null }),
-            };
-            return q;
-        },
-    },
-}));
-
-const { clientDevForeignOrder } = await import('@/lib/own-crm/client-dev-guard');
+/** Владелец 15.12.2026: Ярослав работает с клиентом — заказ только просмотр, звонок только из карточки клиента. */
 const dev = { user: { role: 'client_dev', retail_crm_manager_id: 139 } };
+const op = { user: { role: 'manager', retail_crm_manager_id: 10 } };
 
-describe('менеджер развития не пишет в чужие заказы', () => {
-    it('чужой заказ — отказ', async () => {
-        const res = await clientDevForeignOrder(dev, 501);
-        expect(res?.status).toBe(403);
+describe('менеджер развития: заказ — только просмотр', () => {
+    it('запись в любой заказ — отказ', () => {
+        expect(clientDevOrderReadOnly(dev)?.status).toBe(403);
     });
-    it('свой заказ — можно', async () => {
-        expect(await clientDevForeignOrder(dev, 900)).toBeNull();
+    it('менеджера ОП запрет не касается', () => {
+        expect(clientDevOrderReadOnly(op)).toBeNull();
     });
-    it('менеджера ОП проверка не касается', async () => {
-        expect(await clientDevForeignOrder({ user: { role: 'manager', retail_crm_manager_id: 10 } }, 501)).toBeNull();
+});
+
+describe('менеджер развития: звонок — только из карточки клиента', () => {
+    it('из карточки клиента — можно', () => {
+        expect(clientDevCallOnlyFromClient(dev, { clientId: 43091 })).toBeNull();
+    });
+    it('из заказа, даже с клиентом, — отказ', () => {
+        expect(clientDevCallOnlyFromClient(dev, { orderId: 40615 })?.status).toBe(403);
+        expect(clientDevCallOnlyFromClient(dev, { orderId: 40615, clientId: 43091 })?.status).toBe(403);
+    });
+    it('с панели «Телефон» и из реестра звонков — отказ', () => {
+        expect(clientDevCallOnlyFromClient(dev, {})?.status).toBe(403);
+    });
+    it('менеджер ОП звонит откуда угодно', () => {
+        expect(clientDevCallOnlyFromClient(op, { orderId: 1 })).toBeNull();
     });
 });

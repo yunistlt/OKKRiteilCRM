@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { Phone, X } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { isClientDevRole } from '@/lib/sales-roles';
 import { useCallNotifications } from '@/lib/hooks/useCallNotifications';
 import { DialPad } from './DialPad';
 import { ActiveCall } from './ActiveCall';
@@ -32,6 +33,8 @@ type DialOrder = { orderId: number; number: string; status: string | null };
 export function PhonePanel() {
   const { user } = useAuth();
   const managerId = user?.retail_crm_manager_id ?? null;
+  /** Менеджер по развитию звонит только из карточки клиента (владелец 15.12.2026). */
+  const onlyFromClient = isClientDevRole(user?.role);
 
   const pathname = usePathname();
 
@@ -262,8 +265,8 @@ export function PhonePanel() {
 
         <DialPad
           onInitiateCall={handleInitiateCall}
-          disabled={!managerId}
-          disabledReason="К вашей учётной записи не привязан менеджер RetailCRM — позвонить нельзя."
+          disabled={!managerId || onlyFromClient}
+          disabledReason={onlyFromClient ? 'Звоните из карточки клиента — кнопка «Позвонить».' : 'К вашей учётной записи не привязан менеджер RetailCRM — позвонить нельзя.'}
         />
 
         <CallHistory />

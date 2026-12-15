@@ -21,14 +21,14 @@ import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import { DuplicatesBar, useDuplicates } from '@/components/orders/DuplicatesBar';
 import type { NowCard, NowDay, NowTask } from '@/lib/sales-rop/now';
 import { publishNowDay } from '@/lib/sales-rop/now-day-store';
-import { doneChecklist } from '@/lib/sales-rop/now-rules';
+import { doneChecklist, MAIL_LATER_MINUTES } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
 import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
 import MyDayClient, { type DayTender } from '@/app/analytics/MyDayClient';
 
 type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
 
-const BLOCK_ORDER = ['missed', 'hot', 'new', 'work', 'postponed', 'tender', 'development'] as const;
+const BLOCK_ORDER = ['missed', 'mail', 'hot', 'new', 'work', 'postponed', 'tender', 'development'] as const;
 
 function NowScreen() {
     const params = useSearchParams();
@@ -309,6 +309,8 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
                                         {c.kind === 'doc' ? `${c.docWhat} · ` : ''}№{c.orderNumber} — {c.client}
                                     </p>
                                     <p className="text-xs text-gray-600">{c.statusName}{c.reason ? ` · ${c.reason.split('\n')[0]}` : ''}</p>
+                                    {/* Совет ИИ-РОПа — на самой карточке: в списке он занимал бы весь экран. */}
+                                    {(c.origin ?? []).filter((line) => !line.startsWith('ИИ-РОП:')).map((line) => <p key={line} className="text-xs text-gray-600">{line}</p>)}
                                 </div>
                                 <span className="shrink-0 text-sm tabular-nums text-gray-800">{formatRub(c.amount)}</span>
                             </li>
@@ -457,6 +459,24 @@ function ToNext({ card, noAnswer }: { card: NowCard; noAnswer?: ReactNode }) {
 }
 
 /**
+ * Почему задача поставлена — всегда видно над карточкой, даже со свёрнутыми
+ * подсказками (владелец 15.12.2026: «чтобы девочки понимали»).
+ */
+function WhyInPlan({ card }: { card: NowCard }) {
+    const lines = [...card.reason.split('\n'), ...(card.origin ?? [])].filter(Boolean)
+        .map((line) => line.charAt(0).toUpperCase() + line.slice(1));
+    if (!lines.length) return null;
+    return (
+        <div data-train="now-why" className="mb-2 border-l-4 border-amber-500 bg-amber-50 px-3 py-1.5 text-sm text-gray-900">
+            <span className="font-bold">Почему в плане: </span>
+            {lines.map((line, i) => (
+                <span key={line}>{i > 0 && <span className="text-gray-500"> · </span>}{line}</span>
+            ))}
+        </div>
+    );
+}
+
+/**
  * Подсказки над карточкой можно свернуть в одну строку — они занимали пол
  * экрана (Гордеева, заказ 900901, 11.12.2026). Выбор помнит браузер.
  */
@@ -546,10 +566,11 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
         fit();
         window.addEventListener('resize', fit);
         return () => window.removeEventListener('resize', fit);
-    }, [card.ready, card.key, duplicates.length, folded]);
+    }, [card.ready, card.key, duplicates.length, folded, card.reason, card.origin?.length]);
 
     return (
         <div>
+            <WhyInPlan card={card} />
             {/* Подсказки и кнопки — одним рядом, а не друг под другом: сверху
                 уходило пол экрана (Гордеева, заказ 900901, 11.12.2026). */}
             <div data-train="now-hints" className="mb-2 flex flex-wrap items-stretch gap-2 lg:flex-nowrap">
@@ -563,7 +584,7 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
                 )}
                 <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
                     {/* Пропущенный звонок «Перезвонить позже» не откладывается: дозвон идёт по шагам сам. */}
-                    {!card.ready && card.kind === 'call' && !card.missed && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
+                    {!card.ready && card.kind === 'call' && !card.missed && !card.mail && <CallLater key={card.key} card={card} date={date} busy={busy} act={act} />}
                     {card.ready && (
                         <button type="button" data-train="now-next" disabled={busy} onClick={() => { void act({ kind: 'next', key: card.key }).then(setNextError); }} className="bg-blue-700 px-8 py-2 text-base font-black text-white hover:bg-blue-800 disabled:opacity-50">
                             Дальше
@@ -581,7 +602,12 @@ function WorkArea({ card, date, busy, act, onRefresh, onSection, preview }: { ca
                 <TaskPanel key={card.key} card={card} date={date} preview={preview} onChanged={onRefresh} />
             )}
             {card.byMail && !card.ready && (
-                <div className="mb-2 flex justify-end">
+                <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+                    {card.mail && (
+                        <button type="button" disabled={busy} title={`Письмо вернётся через ${MAIL_LATER_MINUTES} минут`} onClick={() => { void act({ kind: 'call_later', key: card.key }).then(setNextError); }} className="border border-blue-700 bg-white px-4 py-1.5 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
+                            Отвечу позже
+                        </button>
+                    )}
                     <button type="button" onClick={() => setShowOrder((v) => !v)} className="border border-blue-700 bg-white px-4 py-1.5 text-sm font-bold text-blue-800 hover:bg-blue-50">
                         {showOrder ? 'К письму клиента' : 'Открыть заказ'}
                     </button>

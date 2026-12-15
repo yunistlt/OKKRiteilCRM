@@ -33,7 +33,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { sendNotification } from '@/lib/notify/send';
-import { findClientOrdersByPhone } from '@/lib/orders-by-phone';
+import { findClientOrdersByPhone, findOrdersByPhones, orderIdsByPastCalls, phoneKey10 } from '@/lib/orders-by-phone';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { isClientDevManager } from '@/lib/client-dev-managers';
 import { clientCardIdForOrder } from '@/lib/own-crm/clients';
@@ -63,7 +63,7 @@ import {
     type RetryStep,
     type WorkHours,
 } from '@/lib/sales-rop/missed-calls-rules';
-import { awaitingBot, isBotTask, withoutBotCalls, type BotCallInfo, type BotFacts, type BotOutcome, type ServiceKind } from '@/lib/sales-rop/voicebot-rules';
+import { awaitingBot, isBotTask, transferTalk, withoutBotCalls, type BotCallInfo, type BotFacts, type BotOutcome, type ServiceKind } from '@/lib/sales-rop/voicebot-rules';
 
 export type MissedSettings = {
     enabled: boolean;
@@ -333,27 +333,40 @@ export async function loadStoredTasks(by: { keys?: string[]; managerId?: number;
  * менеджерам не идут). Заказ не живой (отменён, выполнен) — задача остаётся
  * «перезвонить», но без заказа (владелец 14.12.2026). Иначе задача, заведённая
  * до правила или до смены статуса, так и висела бы с этим заказом.
+ * Задачи без заказа сверяем так же: разговор с номером могли привязать к
+ * заказу уже после звонка (Матвеева, 15.12.2026, 51834 → 54791).
  * Закрытые не трогаем — это история.
  */
 async function withCurrentService(list: StoredTask[]): Promise<StoredTask[]> {
-    const ids = Array.from(new Set(list.filter((t) => t.state === 'open' && t.clientKnown && t.orderId).map((t) => Number(t.orderId))));
-    if (!ids.length) return list;
-    const columns = 'id, number, status, created_at, customer_id';
-    const [{ data: own, error: ownError }, s] = await Promise.all([
-        supabase.from('orders').select(columns).in('id', ids),
+    const open = list.filter((t) => t.state === 'open');
+    if (!open.length) return list;
+    const columns = 'id, number, status, created_at, customer_id, phone_tail7, additional_phone_tail7, search_text';
+    const keyOf = (t: StoredTask) => phoneKey10(t.phone || t.phoneKey);
+    const keys = Array.from(new Set(open.map(keyOf).filter((k): k is string => Boolean(k))));
+    const [byPhone, byCalls, s] = await Promise.all([
+        findOrdersByPhones(keys, { columns, limit: 300 }),
+        orderIdsByPastCalls(keys),
         loadMissedSettings(),
     ]);
-    if (ownError) throw new Error(`заказы задач не загрузились: ${ownError.message}`);
+    const ids = Array.from(new Set([
+        ...open.map((t) => Number(t.orderId)).filter(Boolean),
+        ...Array.from(byCalls.values()).flat(),
+    ]));
+    let named: any[] = [];
+    if (ids.length) {
+        const { data, error } = await supabase.from('orders').select(columns).in('id', ids).is('crm_deleted_at', null);
+        if (error) throw new Error(`заказы задач не загрузились: ${error.message}`);
+        named = (data ?? []) as any[];
+    }
     // Статус смотрим по ВСЕМ заказам клиента, а не только по заказу задачи:
     // задача могла встать на старый отменённый заказ, а клиент звонит про
     // заказ в производстве (Матвеева, 14.12.2026, 47608 → 54791).
-    const ownRows = (own ?? []) as any[];
-    const customerIds = Array.from(new Set(ownRows.map((o) => o.customer_id).filter((v) => v != null)));
+    const customerIds = Array.from(new Set([...byPhone, ...named].map((o) => o.customer_id).filter((v) => v != null)));
     let siblings: any[] = [];
     if (customerIds.length) {
         const { data, error } = await supabase
             .from('orders')
-            .select(columns)
+            .select('id, number, status, created_at, customer_id')
             .in('customer_id', customerIds)
             .is('crm_deleted_at', null)
             .order('created_at', { ascending: false })
@@ -361,27 +374,36 @@ async function withCurrentService(list: StoredTask[]): Promise<StoredTask[]> {
         if (error) throw new Error(`заказы клиентов не загрузились: ${error.message}`);
         siblings = (data ?? []) as any[];
     }
-    const byId = new Map(ownRows.map((o) => [Number(o.id), o]));
     const sets = { working: s.workingStatuses, complaint: s.bot.complaintStatuses, shipping: s.bot.shippingStatuses };
     return list.map((t) => {
-        if (t.state !== 'open' || !t.clientKnown || !t.orderId || !byId.has(Number(t.orderId))) return t;
-        const mine = byId.get(Number(t.orderId));
-        const family = mergeClientOrders([mine], mine.customer_id == null ? [] : siblings.filter((o) => o.customer_id === mine.customer_id));
-        const picked = pickMissedOrder(family, sets);
+        if (t.state !== 'open') return t;
+        const key = keyOf(t);
+        const linked = new Set([Number(t.orderId) || 0, ...((key && byCalls.get(key)) || [])]);
+        const mine = mergeClientOrders(
+            key ? byPhone.filter((o) => orderHasPhone(o, key)) : [],
+            named.filter((o) => linked.has(Number(o.id))),
+        );
+        if (!mine.length) return t;
+        const owners = new Set(mine.map((o) => o.customer_id).filter((v) => v != null));
+        const picked = pickMissedOrder(mergeClientOrders(mine, siblings.filter((o) => owners.has(o.customer_id))), sets);
         if (!picked) return t;
         const service: ServiceKind | null = picked.service;
+        const onPicked = { orderId: Number(picked.order.id), orderNumber: String(picked.order.number ?? picked.order.id) };
         // Рекламация / производство — показываем тот заказ, о котором звонок.
-        if (service && Number(picked.order.id) !== Number(t.orderId)) {
-            return { ...t, service, orderId: Number(picked.order.id), orderNumber: String(picked.order.number ?? picked.order.id) };
-        }
-        if (service) return { ...t, service };
+        if (service) return { ...t, service, ...onPicked };
+        // Номер был новым — заказ к задаче привязывает Василиса или менеджер.
+        if (!t.clientKnown) return t;
         // Живой заказ — к нему. Живого нет (отмена, выполнен) — задача без
         // заказа, «Мой день» откроет карточку клиента (владелец 14.12.2026).
-        if (s.workingStatuses.has(String(picked.order.status ?? ''))) {
-            return { ...t, service: null, orderId: Number(picked.order.id), orderNumber: String(picked.order.number ?? picked.order.id) };
-        }
+        if (s.workingStatuses.has(String(picked.order.status ?? ''))) return { ...t, service: null, ...onPicked };
         return { ...t, service: null, orderId: null, orderNumber: null };
     });
+}
+
+/** Записан ли номер (10 цифр) в заказе: основной, дополнительный или «Доп. телефон (2)/(3)». */
+function orderHasPhone(o: any, key: string): boolean {
+    const tail = key.slice(-7);
+    return o.phone_tail7 === tail || o.additional_phone_tail7 === tail || String(o.search_text ?? '').includes(key);
 }
 
 async function openTaskFor(key: string): Promise<StoredTask | null> {
@@ -765,7 +787,8 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
     let closed = 0;
     const tasks: MissedTask[] = [];
     for (const t of list) {
-        const bot = bots.get(t.id) ?? null;
+        const called = bots.get(t.id) ?? null;
+        const bot = called && { ...called, talk: transferTalk(called, calls.get(t.phoneKey) ?? [], now) };
         // Бот звонит с добавочного менеджера — его разговор задачу не закрывает.
         const own = withoutBotCalls(calls.get(t.phoneKey) ?? [], bot ? [bot] : []);
         const missed = missedFromClient(own, t.firstMissedAt);
@@ -790,6 +813,15 @@ export async function evaluateStored(list: StoredTask[], s: MissedSettings, now:
                 if (closedOrder.spam) {
                     await markPhoneSpam({ key: t.phoneKey, phone: t.phone, source: 'manager', reason: `менеджер перевёл заявку №${t.orderNumber ?? t.orderId} в «Спам-заявку»`, orderId: t.orderId, taskId: t.id });
                 }
+                closed += 1;
+            }
+        } else if (state === 'open' && bot?.talk === 'talked') {
+            // Василиса соединила, и менеджер с клиентом поговорили.
+            state = 'talked';
+            closedAt = iso(bot.endedAt ?? now.toISOString());
+            closeReason = 'Василиса соединила с менеджером';
+            if (write) {
+                await closeTask(t, 'talked', closeReason, closedAt);
                 closed += 1;
             }
         } else if (state === 'open' && ev.state !== 'open') {

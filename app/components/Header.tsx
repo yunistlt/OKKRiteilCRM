@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useDayPlan } from '@/components/sales-rop/DayPlanContext';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { isClientDevRole } from '@/lib/sales-roles';
 import { resolvePageTitle } from '@/lib/nav';
 import { useBreadcrumbs } from '@/components/ui/BreadcrumbsContext';
 import DayProgressBar from '@/components/sales-rop/DayProgressBar';
@@ -14,7 +15,7 @@ export default function Header() {
     const pathname = usePathname();
     // План дня открывается сам утром; кнопка нужна, чтобы вернуть его после закрытия.
     const { open: planOpen, setOpen: setPlanOpen } = useDayPlan();
-    const { permissionRules } = useAuth();
+    const { permissionRules, user } = useAuth();
     const { crumbs } = useBreadcrumbs();
 
     // Название подраздела — из меню (`lib/nav.ts`), а не из списка в шапке:
@@ -66,7 +67,8 @@ export default function Header() {
                 {/* Завести заказ руками — рядом с названием раздела.
                     Справа нельзя: там кнопка телефона (right-16) и панель звонка
                     шириной 320px, они бы её перекрывали во время разговора. */}
-                {pathname === '/orders' && (
+                {/* Менеджер по развитию заводит заказ из карточки клиента. */}
+                {pathname === '/orders' && !isClientDevRole(user?.role) && (
                     <Link
                         href="/orders/new"
                         className="ml-4 shrink-0 bg-blue-600 px-3 py-1.5 md:py-0.5 text-xs font-black uppercase tracking-widest text-white hover:bg-blue-700"
