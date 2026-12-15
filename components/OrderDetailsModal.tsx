@@ -308,20 +308,6 @@ const pickValue = (...values: any[]) => {
     return null;
 };
 
-const formatCountryName = (iso?: string | null) => {
-    if (!iso) return 'Россия';
-    const upper = iso.toUpperCase();
-    const dictionary: Record<string, string> = {
-        RU: 'Россия',
-        KZ: 'Казахстан',
-        BY: 'Беларусь',
-        UA: 'Украина'
-    };
-    return dictionary[upper] || upper;
-};
-
-const formatBooleanYesNo = (value?: boolean | null) => (value ? 'Да' : 'Нет');
-
 const extractItemPrice = (item: any) => {
     const price = pickValue(item?.prices?.[0]?.price, item?.initialPrice, item?.price);
     if (price === null) return 0;
@@ -1265,7 +1251,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         const logisticBuyerType = pickValue(customFields.vy_dlya_sebya_ili_dlya_zakazchika_priobretaete);
         const logisticReceiver = pickValue(customFields.naimenovanie_gruzopoluchatelya);
         const dsDocument = pickValue(customFields.datacheta);
-        const marginValue = pickValue(customFields.marzha);
         const contractBasis = names.field('osnovanie_podpisi', pickValue(customFields.osnovanie_podpisi));
         const logisticAddress = pickValue(address.text, [address.region, address.city, address.street, address.house, address.building].filter(Boolean).join(', '));
         const logisticIndex = pickValue(address.index);
@@ -1290,10 +1275,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
          * заказы, переданные в производство, вернулись в «Счёт на оплате».
          */
         const orderStatusCode = pickValue(order.status, payload.status?.code, payload.status);
-        const countryValue = formatCountryName(pickValue(order.countryIso, address.countryIso));
-        const createdDate = formatDateTime(order.created_at);
         const statusUpdated = formatDateTime(pickValue(payload.statusUpdatedAt, order.updated_at));
-        const privilegeType = pickValue(order.privilegeType);
         // Имя контакта: сначала то, что стоит в самом заказе — его правит
         // менеджер в этой карточке. `contact` приезжает из RetailCRM и держит
         // латиницу («Belyaeva Irina»), поэтому он только запасной вариант:
@@ -1327,8 +1309,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                         (решение владельца 05.10.2026). */}
                     <CardSection id="order-common" title="Основное">
                         <div className="grid gap-2 md:grid-cols-2">
-                            <InfoField label="Страна" required value={countryValue} />
-                            <InfoField label="Тип заказа" value={names.resolve('orderType', order.orderType) || 'Не указан'} />
                             {/* Менеджер меняется прямо здесь, с причиной: раньше
                                 менеджер писал владельцу в Telegram, а тот переводил
                                 руками (решение владельца 05.10.2026). */}
@@ -3077,14 +3057,9 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         const customFields = payload.customFields ?? {};
 
         const order = json?.order ?? {};
-        const contact = payload.contact ?? {};
         const customer = payload.customer ?? {};
-        const createdDate = formatDateTime(order.created_at);
         const statusUpdated = formatDateTime(pickValue(payload.statusUpdatedAt, order.updated_at));
-        const privilegeType = pickValue(order.privilegeType);
-        const documentsViaEDO = formatBooleanYesNo(customFields.dokumentooborot_cherez_edo);
         const invoiceValidDays = pickValue(customFields.schiot_deistvitelen_v_techenie_dnei);
-        const selfCost = toNumber(pickValue(payload.delivery?.selfCost, customFields.sebestoimost2));
 
         return (
             <div className="bg-white border border-gray-200 p-4">
@@ -3097,30 +3072,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                         options={names.enumOptions('orderMethod')}
                         onChange={(v) => setField('orderMethod', v)}
                     />
-                    <InfoField label="VIP" value={formatBooleanYesNo(contact.vip || customer.vip)} />
-                    <InfoField label="BAD" value={formatBooleanYesNo(contact.bad || customer.bad)} />
-                    <InfoField label="Дата поступления" value={createdDate} />
                     <InfoField label="Обновлён" value={statusUpdated} />
-                    <InfoField label="Привилегия" value={privilegeType || '—'} />
-                    <InfoField label="Документооборот через ЭДО" value={documentsViaEDO} />
                     <InfoField label="Счёт действителен (дней)" value={invoiceValidDays || '—'} />
-                    {/* Перенесено с рабочего экрана по решению владельца
-                        06.10.2026. Поля настоящие, но в работе не нужны: маржа
-                        заполнена у 20 заказов из 1831, себестоимость — у 278, а
-                        статус и дата оплаты, диалоги и партнёр не приходят из
-                        RetailCRM ни по одному заказу (настоящие оплаты показаны
-                        списком в блоке «Оплата»). */}
-                    <EditField fieldKey="cf.marzha"
-                        label="Маржа, %"
-                        value={fieldValue('cf.marzha', customFields.marzha || '')}
-                        onChange={(v) => setField('cf.marzha', v)}
-                    />
-                    <InfoField label="Себестоимость" value={formatCurrency(selfCost)} />
-                    <InfoField label="Статус оплаты" value={names.resolve('paymentStatus', payload.payment?.status) || 'Не указан'} />
-                    <InfoField label="Дата оплаты" value={formatDate(payload.payment?.date)} />
-                    <InfoField label="Комментарий к оплате" value={payload.payment?.comment || '—'} />
-                    <InfoField label="Диалоги" value={payload.dialogsCount ? `${payload.dialogsCount} открыто` : 'Нет открытых диалогов'} />
-                    <InfoField label="Партнёр" value={customer.partner || '—'} />
                     {/* Тип клиента — в технические по решению владельца
                         06.10.2026: «у нас всегда один тип». Заказы на физлицо
                         всё же встречаются (79 из 1831 за полгода), поэтому поле
