@@ -33,20 +33,62 @@ export type BotCallInfo = {
     outcome: BotOutcome | null;
     facts: BotFacts;
     seconds: number | null;
+    /** Чем кончилось соединение с менеджером — по длине звонка клиенту (transferTalk). */
+    talk?: TransferTalk | null;
 };
+
+/** pending — звонок ещё идёт или не подкачан; dropped — связь оборвалась сразу. */
+export type TransferTalk = 'pending' | 'talked' | 'dropped';
+
+/**
+ * Сколько секунд после того, как менеджер снял трубку, считаем разговором.
+ * Первые 7–9 секунд он слушает подсказку Василисы, клиента ещё не слышит.
+ */
+export const TRANSFER_TALK_MIN_SECONDS = 20;
+/** Звонок клиенту не подкачался за это время — задачу показываем менеджеру. */
+export const TRANSFER_WAIT_MINUTES = 30;
 
 /** Сколько ждём итог от бота: дольше — считаем, что звонок сорвался. */
 export const BOT_CALL_MAX_MINUTES = 6;
 
+type BotCallSpan = Pick<BotCallInfo, 'claimedAt' | 'endedAt'> & { outcome?: BotOutcome | null };
+
 /** Окно, в котором исходящие на номер — это бот, а не менеджер. */
-export function botWindow(b: Pick<BotCallInfo, 'claimedAt' | 'endedAt'>): { from: number; to: number } {
+export function botWindow(b: BotCallSpan): { from: number; to: number } {
     const claimed = new Date(b.claimedAt).getTime();
     const ended = b.endedAt ? new Date(b.endedAt).getTime() : claimed + BOT_CALL_MAX_MINUTES * 60e3;
-    return { from: claimed - 30e3, to: ended + 90e3 };
+    // Соединила — итог приходит, когда менеджер снял трубку: всё, что набрано
+    // позже, набрал уже человек (связь оборвалась, перезвонил сразу).
+    const tail = b.outcome === 'transferred' ? 0 : 90e3;
+    return { from: claimed - 30e3, to: ended + tail };
+}
+
+/**
+ * Поговорил ли менеджер с клиентом после соединения. Итог «соединила» приходит
+ * в момент, когда менеджер снял трубку, — это ещё не разговор. 14.12.2026
+ * (№900920): клиент отключился через 8 секунд, а задача «перезвонить» уже была
+ * закрыта. Считаем по звонку клиенту: сколько он длился после снятой трубки.
+ * null — соединения не было.
+ */
+export function transferTalk(
+    b: Pick<BotCallInfo, 'claimedAt' | 'endedAt' | 'outcome'> | null | undefined,
+    calls: RawCallLite[],
+    now: Date,
+): TransferTalk | null {
+    if (!b || b.outcome !== 'transferred' || !b.endedAt) return null;
+    const answered = new Date(b.endedAt).getTime();
+    const w = botWindow(b);
+    const ends = calls
+        .filter((c) => String(c.direction ?? '') === 'outgoing' && c.started_at && Number(c.duration_sec ?? 0) > 0)
+        .map((c) => ({ start: new Date(String(c.started_at)).getTime(), dur: Number(c.duration_sec) * 1000 }))
+        .filter((c) => c.start >= w.from && c.start <= w.to)
+        .map((c) => c.start + c.dur);
+    if (ends.length) return Math.max(...ends) - answered >= TRANSFER_TALK_MIN_SECONDS * 1000 ? 'talked' : 'dropped';
+    return now.getTime() - answered < TRANSFER_WAIT_MINUTES * 60e3 ? 'pending' : 'dropped';
 }
 
 /** Убрать из звонков номера исходящие бота — иначе его разговор закроет задачу менеджера. */
-export function withoutBotCalls(calls: RawCallLite[], bots: Array<Pick<BotCallInfo, 'claimedAt' | 'endedAt'>>): RawCallLite[] {
+export function withoutBotCalls(calls: RawCallLite[], bots: BotCallSpan[]): RawCallLite[] {
     if (!bots.length) return calls;
     const windows = bots.map(botWindow);
     return calls.filter((c) => {
@@ -94,12 +136,14 @@ export function isBotTask(t: { orderCreated: boolean; clientKnown: boolean; serv
  * неизвестные она должна брать»).
  */
 export function awaitingBot(
-    t: Omit<BotCandidate, 'botCalled' | 'id'> & { bot?: Pick<BotCallInfo, 'claimedAt' | 'outcome'> | null },
+    t: Omit<BotCandidate, 'botCalled' | 'id'> & { bot?: Pick<BotCallInfo, 'claimedAt' | 'outcome' | 'talk'> | null },
     now: Date,
     opts: { enabled: boolean },
 ): boolean {
     if (!opts.enabled || t.state !== 'open' || !isBotTask(t) || t.attempts > 0) return false;
     if (t.bot) {
+        // Соединила, разговор ещё идёт — задачу не показываем: поговорят — закроется сама.
+        if (t.bot.talk === 'pending') return true;
         if (t.bot.outcome) return false;
         return now.getTime() - new Date(t.bot.claimedAt).getTime() < BOT_CALL_MAX_MINUTES * 60e3;
     }
@@ -183,6 +227,8 @@ export function botSummary(b: BotCallInfo | null | undefined): string | null {
         [f.name, f.company].filter(Boolean).join(', ') || null,
         f.transfer ? `соединить не вышло — ${f.transfer}` : null,
     ].filter(Boolean);
-    const head = `Василиса ${OUTCOME_TEXT[b.outcome] ?? b.outcome}`;
+    const head = b.talk === 'dropped'
+        ? 'Василиса соединила клиента с менеджером, но связь сразу оборвалась — поговорить не успели'
+        : `Василиса ${OUTCOME_TEXT[b.outcome] ?? b.outcome}`;
     return parts.length ? `${head}: ${parts.join('; ')}.` : `${head}.`;
 }
