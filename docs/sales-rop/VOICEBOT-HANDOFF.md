@@ -127,3 +127,24 @@
 
 15.12.2026 на сервер поставлен `bot.py` с правкой 14.12 (до этого там стоял старый), `voicebot_prompt` в базе обновлён.
 Прежние файлы — `*.before-1214`.
+
+### Правила ведения разговора (15.12.2026)
+
+Владелец: «поздоровалась, пауза, слушаем, потом уточняем, что это тот человек»; «возьмём отработанные правила, не будем выдумывать».
+
+| Правило | Откуда | Где у нас |
+|---|---|---|
+| Один вопрос за реплику, после вопроса молчим | Google, Vapi, Retell | `prompt.txt`, проверка в `check.py` |
+| Реплика — одна-две короткие фразы | Vapi | то же |
+| Ждать паузу клиента, прежде чем отвечать | Vapi (0,4 с по умолчанию) | `texts.pause` = 0,8 с: люди отвечают с раздумьем |
+| «Ага», «да» — не перебивание | Vapi, ElevenLabs | `BARGE_IN` = 0,9 с |
+| Молчание: ждём 5–10 с, один раз переспрашиваем, потом прощаемся | ElevenLabs, Vapi | `listen` 7 с, `NOT_HEARD` |
+| Не поняла — переспросить, после второго раза закончить | Vapi | `prompt.txt` |
+| Попросили подождать — молчим | Retell | `prompt.txt` |
+| Разговор 7–9 реплик | Vapi | `MAX_TURNS` = 10 |
+
+Уточнить имя до сути — порядок наших менеджеров: «Здравствуйте, это компания ЗМК. Марину можно услышать?»
+
+Источники: docs.vapi.ai/prompting-guide, docs.vapi.ai/customization/speech-configuration,
+elevenlabs.io/docs/agents-platform/customization/conversation-flow, docs.retellai.com/build/prompt-engineering-guide,
+developers.google.com/assistant/conversation-design/learn-about-conversation.

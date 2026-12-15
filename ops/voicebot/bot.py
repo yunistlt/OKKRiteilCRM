@@ -267,6 +267,7 @@ class Call:
         self.r, self.w = reader, writer
         self.id = "?"
         self.transfer = False       # ИИ решил соединить с менеджером
+        self.end_silence = END_SILENCE
         self.lead = "Клиент с пропущенного звонка"  # с чего начинается подсказка менеджеру
         self.role = ""              # манера голоса — одна на весь разговор
         self.route = "sales"        # куда: sales / complaint / shipping
@@ -434,7 +435,7 @@ class Call:
                     buf += piece
                     heard += dt
                     silence = silence + dt if p < 0.35 else 0.0
-                    if silence >= END_SILENCE or heard >= max_len:
+                    if silence >= self.end_silence or heard >= max_len:
                         t = time.monotonic()
                         text = await asyncio.to_thread(transcribe, bytes(buf))
                         self.log.append({"who": "asr_ms", "v": int((time.monotonic() - t) * 1000)})
@@ -471,6 +472,8 @@ class Call:
         self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
         if task:
             (TASKS / f"{self.id}.started").write_text(str(time.time()))
+        self.end_silence = float(texts.get("pause") or END_SILENCE)
+        follow = (texts.get("next") or "").strip()  # что сказать, если на приветствие промолчали
         self.lead = (texts.get("lead") or "").strip() or self.lead
         roles = [r for r in texts.get("roles") or [] if r in ROLES]
         if roles:
@@ -489,11 +492,16 @@ class Call:
                 if self.closed:
                     outcome = "hung_up"
                     break
-                answer = await self.listen(prefix=barge)
+                answer = await self.listen(prefix=barge, max_wait=2.5 if follow else 7.0)
                 barge = None
                 if self.closed and not answer:
                     outcome = "hung_up"
                     break
+                if not answer and follow:
+                    history.append({"role": "assistant", "content": json.dumps({"say": follow, "end": False}, ensure_ascii=False)})
+                    barge, follow = await self.speak(follow), ""
+                    continue
+                follow = ""
                 if not answer:
                     silent += 1
                     if silent >= 2:
@@ -520,6 +528,10 @@ class Call:
                 say = turn["say"] or FALLBACK
                 for q in asked:
                     say = say.replace(q, short[q])
+                for a in texts.get("alone") or []:
+                    if say.startswith(a) and len(say) > len(a):  # поздоровалась — замолчи и послушай
+                        say = a
+                        turn["end"] = turn["transfer"] = False
                 turn["say"] = say
                 history.append({"role": "assistant", "content": json.dumps(turn, ensure_ascii=False)})
                 barge = await self.speak(say)
