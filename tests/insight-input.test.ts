@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('@/utils/supabase', () => ({ supabase: {} }))
 
-import { alreadyDone, cleanTranscript, isLiveConversation } from '@/lib/insight-input'
+import { cleanTranscript, isLiveConversation, sentDocuments } from '@/lib/insight-input'
 
 describe('Анна: расшифровки звонков', () => {
   it('убирает ложный текст распознавания на тишине', () => {
@@ -38,18 +38,44 @@ describe('Анна: расшифровки звонков', () => {
   })
 })
 
-describe('Анна: что уже сделано по заказу', () => {
-  it('находит отправленное КП и выставленный счёт с датами', () => {
-    const done = alreadyDone([
-      { at: '2026-03-02T00:00:00', text: 'КП еще раз отправлено, недозвоны' },
-      { at: '2026-02-26T00:00:00', text: 'Дешевле хотели. Отправляю КП' },
-      { at: '2026-04-01T10:00:00', text: 'выставила счет на 50%' },
-    ])
-    expect(done).toContain('КП отправлено (02.03.2026, 26.02.2026)')
-    expect(done).toContain('счёт выставлен (01.04.2026)')
+describe('Анна: что отправлено клиенту', () => {
+  const at = '2026-12-10T15:21:00'
+  const out = (name: string, direction = 'out') => ({ at: '2026-11-05T14:34:00Z', direction, attachments: [{ name, size: 1 }] }) as any
+
+  it('факт — наше письмо с файлом', () => {
+    for (const name of ['КП №900455.pdf', 'kp_muffle_ind_60x50x60_12.pdf', '12 кп на печь.pdf', 'Коммерческое предложение ПОБТ.pdf']) {
+      expect(sentDocuments([], [out(name)])[0]).toBe('КП отправлено: да, письмом с файлом 05.11.2026')
+    }
+    expect(sentDocuments([], [out('Счёт №900745.pdf')]).join()).toContain('счёт выставлен: да')
   })
 
-  it('нет сделанного — null', () => {
-    expect(alreadyDone([{ at: null, text: 'недозвон' }])).toBeNull()
+  it('картинка подписи и файл от клиента — не КП', () => {
+    expect(sentDocuments([], [out('zmk.jpg'), out('КП конкурента.pdf', 'in')])).toEqual(['КП отправлено: нет ни письма клиенту с файлом КП, ни записи об отправке'])
+  })
+
+  it('запись менеджера без письма — не подтверждено', () => {
+    expect(sentDocuments([{ at, text: 'КП еще раз отправлено, недозвоны' }], [])[0]).toContain('НЕ подтверждено — менеджер записал это 10.12.2026')
+    expect(sentDocuments([{ at, text: 'отправила клиенту КП' }], [])[0]).toContain('НЕ подтверждено')
+  })
+
+  it('файл назван иначе, но в письме «КП во вложении» (900735)', () => {
+    const letter = { ...out('900735 печь с подом.pdf'), body: 'Добрый день. КП во вложении.\n\n> Прошу направить КП' }
+    expect(sentDocuments([], [letter])[0]).toContain('КП отправлено: да')
+    expect(sentDocuments([], [{ ...letter, body: 'Паспорт во вложении.\n\n> Прошу направить КП' }])[0]).toContain('КП отправлено: нет')
+  })
+
+  it('запись старше архива отправленных — проверить нечем, а не обман', () => {
+    expect(sentDocuments([{ at: '2026-09-25T00:00:00', text: 'КП отправлено' }], [])[0]).toContain('проверить письмом нельзя')
+  })
+
+  it('старый заказ без следов КП — неизвестно, а не «не отправлено» (47254)', () => {
+    expect(sentDocuments([], [], '2025-11-01T10:00:00Z')[0]).toContain('КП отправлено: неизвестно')
+    expect(sentDocuments([], [], '2026-11-26T10:00:00Z')[0]).toContain('КП отправлено: нет')
+  })
+
+  it('план отправить — не запись об отправке (900749)', () => {
+    for (const text of ['нбт. отправить кп на след.неделе', 'подбить все в кп, отправить.', 'отправлю КП завтра', 'КП отправить']) {
+      expect(sentDocuments([{ at, text }], [])[0]).toContain('КП отправлено: нет')
+    }
   })
 })

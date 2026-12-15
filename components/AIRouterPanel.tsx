@@ -12,7 +12,6 @@ interface RoutingResult {
     current_status_name?: string;
     current_status_color?: string;
     total_sum?: number;
-    retail_crm_url?: string;
     to_status: string;
     to_status_name?: string;
     confidence: number;
@@ -552,11 +551,10 @@ const COL_GROUPS = {
                                                             <div className="flex flex-col gap-1">
                                                                 <div className="flex flex-wrap items-center gap-2">
                                                                     <a
-                                                                        href={result.retail_crm_url ? `${result.retail_crm_url}/orders/${result.order_id}/edit` : '#'}
-                                                                        target={result.retail_crm_url ? "_blank" : undefined}
+                                                                        href={`/orders?order=${result.order_id}`}
+                                                                        target="_blank"
                                                                         rel="noopener noreferrer"
                                                                         className="text-blue-600 hover:underline font-bold text-xs"
-                                                                        onClick={e => !result.retail_crm_url && e.preventDefault()}
                                                                     >
                                                                         #{result.order_id}
                                                                     </a>

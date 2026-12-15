@@ -13,6 +13,7 @@
  *
  * Модель зовётся один раз на письмо клиента, результат лежит в sales_mail_reply.
  */
+import { htmlToPlainText } from '@/lib/email/html-text';
 import { supabase } from '@/utils/supabase';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
@@ -76,13 +77,17 @@ type Letter = {
     subject: string | null;
     received_at: string;
     body_text: string | null;
+    body_html: string | null;
 };
+
+/** Текст письма. Каждое пятое приходит одной вёрсткой, без текстовой части. */
+const letterText = (l: Letter): string => String(l.body_text ?? '').trim() || htmlToPlainText(l.body_html);
 
 /** Последнее письмо живого клиента по заказу. */
 async function lastClientLetter(orderNumber: string): Promise<Letter | null> {
     const { data } = await supabase
         .from('incoming_emails')
-        .select('id, from_email, from_name, subject, received_at, body_text')
+        .select('id, from_email, from_name, subject, received_at, body_text, body_html')
         .eq('created_crm_order_number', orderNumber)
         .order('received_at', { ascending: false })
         .limit(10);
@@ -131,7 +136,7 @@ async function decide(params: {
             ? `Наши письма до этого: ${(sent as any[]).map((s) => `${String(s.created_at).slice(0, 10)} «${stripOrderThreadTag(s.subject ?? '')}»`).join('; ')}.`
             : 'Наших писем до этого не было.',
         `Письмо клиента (${params.letter.from_name || params.letter.from_email}, ${params.letter.received_at.slice(0, 10)}), тема «${stripOrderThreadTag(params.letter.subject ?? '')}»:`,
-        clientPart(params.letter.body_text ?? '').slice(0, 3000) || '(текст пустой)',
+        clientPart(letterText(params.letter)).slice(0, 3000) || '(текст пустой)',
     ].join('\n');
 
     try {
@@ -212,7 +217,7 @@ export async function buildMailReply(
             fromName: letter.from_name,
             subject: letter.subject ?? '',
             receivedAt: letter.received_at,
-            text: clientPart(letter.body_text ?? ''),
+            text: clientPart(letterText(letter)),
         },
         to: letter.from_email,
         subjectText: human ? `Re: ${human}` : `По заказу №${orderNumber}`,

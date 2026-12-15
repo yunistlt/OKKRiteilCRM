@@ -44,6 +44,7 @@ type Focus = {
     amount: number;
     statusName: string;
     why: string;
+    remarks: string[];
     daysSilent: number | null;
     contactDate: string | null;
     touchedToday: string | null;
@@ -452,7 +453,12 @@ function FocusTable({ rows }: { rows: Array<Focus & { manager?: string }> }) {
                             <td className="max-w-[240px] truncate px-2 py-1 font-semibold" title={f.client}>{f.client}</td>
                             <td className="px-2 py-1 text-right whitespace-nowrap font-bold tabular-nums">{formatRub(f.amount)}</td>
                             <td className="px-2 py-1 whitespace-nowrap">{f.statusName}</td>
-                            <td className="px-2 py-1 whitespace-nowrap text-gray-600">{f.why}</td>
+                            <td className="min-w-[220px] max-w-[380px] px-2 py-1 text-gray-600">
+                                {f.why}
+                                {f.remarks.map((r) => (
+                                    <span key={r} className="block text-red-700">{r}</span>
+                                ))}
+                            </td>
                             <td className={`px-2 py-1 whitespace-nowrap tabular-nums ${f.daysSilent !== null && f.daysSilent >= 5 ? 'font-bold text-red-700' : ''}`}>
                                 {f.daysSilent === null ? 'не было' : f.daysSilent === 0 ? 'сегодня' : `${num(f.daysSilent)} дн.`}
                             </td>

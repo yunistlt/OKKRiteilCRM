@@ -309,20 +309,6 @@ const pickValue = (...values: any[]) => {
     return null;
 };
 
-const formatCountryName = (iso?: string | null) => {
-    if (!iso) return 'Россия';
-    const upper = iso.toUpperCase();
-    const dictionary: Record<string, string> = {
-        RU: 'Россия',
-        KZ: 'Казахстан',
-        BY: 'Беларусь',
-        UA: 'Украина'
-    };
-    return dictionary[upper] || upper;
-};
-
-const formatBooleanYesNo = (value?: boolean | null) => (value ? 'Да' : 'Нет');
-
 const extractItemPrice = (item: any) => {
     const price = pickValue(item?.prices?.[0]?.price, item?.initialPrice, item?.price);
     if (price === null) return 0;
@@ -377,7 +363,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
     // Шапка ужимается при прокрутке, как в RetailCRM: развёрнутая съедала треть
     // экрана, а менеджеру при работе с полями нужны только номер, сумма и дата.
     const [compactHeader, setCompactHeader] = useState(false);
-    const [printOpen, setPrintOpen] = useState(false);
     // Договор по заказу: окно с условиями, которые менеджер пишет словами.
     const [contractOpen, setContractOpen] = useState(false);
     const [contractTerms, setContractTerms] = useState('');
@@ -483,8 +468,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
     const [draftFields, setDraftFields] = useState<Record<string, any>>({});
     /** Ключи изменённых полей — ими карточка подсвечивает, что не сохранено. */
     const dirtyKeys = new Set(Object.keys(draftFields));
-    // От какого нашего юрлица выставляем счёт. Пусто — от юрлица магазина заказа.
-    const [sellerCode, setSellerCode] = useState('');
+    // Наши юрлица для поля «Наше юрлицо»: от него идут реквизиты в КП, счёт и договор.
     const [sellerOptions, setSellerOptions] = useState<Array<{ code: string; name: string }>>([]);
     /**
      * Карточка занимает ровно рабочую область — без меню слева и чата справа.
@@ -594,7 +578,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
     const catalogTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const catalogLatest = useRef(createLatestRequest());
     const [catalogSearching, setCatalogSearching] = useState(false);
-    const [printTemplates, setPrintTemplates] = useState<Array<{ id: string; code: string; name: string }>>([]);
     const [panel, setPanel] = useState<PanelKind | null>(initialPanel ?? null);
     /** Сколько писем клиента менеджер ещё не читал — цифра на кнопке «Переписка». */
     const [mailUnread, setMailUnread] = useState(0);
@@ -868,14 +851,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
             setCalcTaking(null);
         }
     };
-
-    useEffect(() => {
-        if (!printOpen || printTemplates.length) return;
-        fetch('/api/settings/templates?kind=document&active=true')
-            .then((r) => r.json())
-            .then((d) => setPrintTemplates(d.document || []))
-            .catch(() => setPrintTemplates([]));
-    }, [printOpen, printTemplates.length]);
 
     useEffect(() => {
         if (isOpen && orderId) {
@@ -1331,7 +1306,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         const logisticBuyerType = pickValue(customFields.vy_dlya_sebya_ili_dlya_zakazchika_priobretaete);
         const logisticReceiver = pickValue(customFields.naimenovanie_gruzopoluchatelya);
         const dsDocument = pickValue(customFields.datacheta);
-        const marginValue = pickValue(customFields.marzha);
         const contractBasis = names.field('osnovanie_podpisi', pickValue(customFields.osnovanie_podpisi));
         const logisticAddress = pickValue(address.text, [address.region, address.city, address.street, address.house, address.building].filter(Boolean).join(', '));
         const logisticIndex = pickValue(address.index);
@@ -1343,7 +1317,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         const logisticTime = pickValue(delivery.time, customFields.vremya_dostavki);
         const operatorComment = pickValue(order.managerComment);
         const clientComment = pickValue(order.customerComment);
-        const additionalEmail = pickValue(customFields.additional_email, customFields.dopolnitelnyi_email, payload.additionalEmail);
+        const additionalEmail = pickValue(customFields.poshta, customFields.additional_email, customFields.dopolnitelnyi_email, payload.additionalEmail);
         const totalSummValue = toNumber(order.totalsumm);
         /**
          * Статус берём ТОЛЬКО из колонки заказа — она единственный источник
@@ -1356,10 +1330,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
          * заказы, переданные в производство, вернулись в «Счёт на оплате».
          */
         const orderStatusCode = pickValue(order.status, payload.status?.code, payload.status);
-        const countryValue = formatCountryName(pickValue(order.countryIso, address.countryIso));
-        const createdDate = formatDateTime(order.created_at);
         const statusUpdated = formatDateTime(pickValue(payload.statusUpdatedAt, order.updated_at));
-        const privilegeType = pickValue(order.privilegeType);
         // Имя контакта: сначала то, что стоит в самом заказе — его правит
         // менеджер в этой карточке. `contact` приезжает из RetailCRM и держит
         // латиницу («Belyaeva Irina»), поэтому он только запасной вариант:
@@ -1393,8 +1364,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                         (решение владельца 05.10.2026). */}
                     <CardSection id="order-common" title="Основное">
                         <div className="grid gap-2 md:grid-cols-2">
-                            <InfoField label="Страна" required value={countryValue} />
-                            <InfoField label="Тип заказа" value={names.resolve('orderType', order.orderType) || 'Не указан'} />
                             {/* Менеджер меняется прямо здесь, с причиной: раньше
                                 менеджер писал владельцу в Telegram, а тот переводил
                                 руками (решение владельца 05.10.2026). */}
@@ -2480,7 +2449,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                                         body: JSON.stringify({
                                                             terms: contractTerms.trim() || 'стандартные условия',
                                                             termCode: contractTermCode || null,
-                                                            seller: sellerCode || null,
                                                             orderId: Number(orderId),
                                                         }),
                                                     });
@@ -3117,14 +3085,9 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         const customFields = payload.customFields ?? {};
 
         const order = json?.order ?? {};
-        const contact = payload.contact ?? {};
         const customer = payload.customer ?? {};
-        const createdDate = formatDateTime(order.created_at);
         const statusUpdated = formatDateTime(pickValue(payload.statusUpdatedAt, order.updated_at));
-        const privilegeType = pickValue(order.privilegeType);
-        const documentsViaEDO = formatBooleanYesNo(customFields.dokumentooborot_cherez_edo);
         const invoiceValidDays = pickValue(customFields.schiot_deistvitelen_v_techenie_dnei);
-        const selfCost = toNumber(pickValue(payload.delivery?.selfCost, customFields.sebestoimost2));
 
         return (
             <div className="bg-white border border-gray-200 p-4">
@@ -3137,30 +3100,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                         options={names.enumOptions('orderMethod')}
                         onChange={(v) => setField('orderMethod', v)}
                     />
-                    <InfoField label="VIP" value={formatBooleanYesNo(contact.vip || customer.vip)} />
-                    <InfoField label="BAD" value={formatBooleanYesNo(contact.bad || customer.bad)} />
-                    <InfoField label="Дата поступления" value={createdDate} />
                     <InfoField label="Обновлён" value={statusUpdated} />
-                    <InfoField label="Привилегия" value={privilegeType || '—'} />
-                    <InfoField label="Документооборот через ЭДО" value={documentsViaEDO} />
                     <InfoField label="Счёт действителен (дней)" value={invoiceValidDays || '—'} />
-                    {/* Перенесено с рабочего экрана по решению владельца
-                        06.10.2026. Поля настоящие, но в работе не нужны: маржа
-                        заполнена у 20 заказов из 1831, себестоимость — у 278, а
-                        статус и дата оплаты, диалоги и партнёр не приходят из
-                        RetailCRM ни по одному заказу (настоящие оплаты показаны
-                        списком в блоке «Оплата»). */}
-                    <EditField fieldKey="cf.marzha"
-                        label="Маржа, %"
-                        value={fieldValue('cf.marzha', customFields.marzha || '')}
-                        onChange={(v) => setField('cf.marzha', v)}
-                    />
-                    <InfoField label="Себестоимость" value={formatCurrency(selfCost)} />
-                    <InfoField label="Статус оплаты" value={names.resolve('paymentStatus', payload.payment?.status) || 'Не указан'} />
-                    <InfoField label="Дата оплаты" value={formatDate(payload.payment?.date)} />
-                    <InfoField label="Комментарий к оплате" value={payload.payment?.comment || '—'} />
-                    <InfoField label="Диалоги" value={payload.dialogsCount ? `${payload.dialogsCount} открыто` : 'Нет открытых диалогов'} />
-                    <InfoField label="Партнёр" value={customer.partner || '—'} />
                     {/* Тип клиента — в технические по решению владельца
                         06.10.2026: «у нас всегда один тип». Заказы на физлицо
                         всё же встречаются (79 из 1831 за полгода), поэтому поле
@@ -3593,21 +3534,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                             {/* КП и счёт собираются из самого заказа: позиции, плательщик из
                                 контрагента, продавец из реквизитов магазина в RetailCRM.
                                 Ничего не вводится руками — документ всегда совпадает с заказом. */}
-                            {/* Юрлиц у компании несколько, у каждого свои реквизиты —
-                                счёт и КП можно выставить от любого. */}
-                            <select data-action
-                                value={sellerCode}
-                                onChange={(e) => setSellerCode(e.target.value)}
-                                className="w-36 shrink-0 border border-gray-200 text-gray-700"
-                                title="От какого юрлица выставляем документы"
-                            >
-                                <option value="">Юрлицо заказа</option>
-                                {sellerOptions.map((option) => (
-                                    <option key={option.code} value={option.code}>{option.name}</option>
-                                ))}
-                            </select>
                             <a data-action
-                                href={`/api/orders/${orderId}/document?kind=proposal${sellerCode ? `&seller=${sellerCode}` : ''}`}
+                                href={`/api/orders/${orderId}/document?kind=proposal`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="shrink-0 whitespace-nowrap border border-gray-200 text-gray-700 hover:bg-gray-50"
@@ -3615,7 +3543,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                 Коммерческое предложение
                             </a>
                             <a data-action
-                                href={`/api/orders/${orderId}/document?kind=invoice${sellerCode ? `&seller=${sellerCode}` : ''}`}
+                                href={`/api/orders/${orderId}/document?kind=invoice`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="shrink-0 whitespace-nowrap border border-gray-200 text-gray-700 hover:bg-gray-50"
@@ -3644,36 +3572,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                             >
                                 Составить договор
                             </button>
-                            <div className="relative">
-                                <button
-                                    onClick={() => setPrintOpen((v) => !v)}
-                                    className="shrink-0 whitespace-nowrap border border-gray-200 text-gray-700 hover:bg-gray-50"
-                                >
-                                    Печать
-                                </button>
-                                {printOpen && (
-                                    <div className="absolute right-0 z-20 mt-1 min-w-[220px] border border-gray-300 bg-white shadow-none">
-                                        {printTemplates.length === 0 ? (
-                                            <p className="px-3 py-2 text-xs text-gray-500">
-                                                Печатных форм нет. Заведите их в настройках.
-                                            </p>
-                                        ) : (
-                                            printTemplates.map((t) => (
-                                                <a
-                                                    key={t.id}
-                                                    href={`/api/orders/${data?.order?.number ?? orderId}/print/${t.code}`}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    onClick={() => setPrintOpen(false)}
-                                                    className="block px-3 py-2 text-sm text-gray-800 hover:bg-blue-600 hover:text-white"
-                                                >
-                                                    {t.name}
-                                                </a>
-                                            ))
-                                        )}
-                                    </div>
-                                )}
-                            </div>
                             {/* Переписка по заказу тредами: раздел «Переписка»
                                 (docs/order-mail/TZ.md). Счётчик — непрочитанные
                                 письма клиента. */}

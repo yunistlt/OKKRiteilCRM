@@ -141,6 +141,21 @@ export function moscowDate(now: Date): string {
     return new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
 }
 
+/** Таблица «статус → блок дня» с поправкой из настроек — без галочки «Рабочий». */
+export async function loadStatusBlocks(): Promise<Record<string, NowBlock>> {
+    const { data } = await supabase.from('sales_rop_settings').select('value').eq('key', 'now_status_blocks').maybeSingle();
+    return statusBlocksFrom((data as any)?.value);
+}
+
+function statusBlocksFrom(value: unknown): Record<string, NowBlock> {
+    try {
+        if (value) return { ...DEFAULT_STATUS_BLOCKS, ...JSON.parse(String(value)) };
+    } catch {
+        // Битый JSON в настройке — работаем по умолчанию, а не падаем.
+    }
+    return DEFAULT_STATUS_BLOCKS;
+}
+
 async function loadNowSettings(managerId: number): Promise<{ s: NowSettings; blocks: Record<string, NowBlock> }> {
     const { data } = await supabase
         .from('sales_rop_settings')
@@ -149,12 +164,7 @@ async function loadNowSettings(managerId: number): Promise<{ s: NowSettings; blo
     const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
     const num = (k: string, d: number) => (map.has(k) && Number.isFinite(Number(map.get(k))) ? Number(map.get(k)) : d);
 
-    let table = DEFAULT_STATUS_BLOCKS;
-    try {
-        if (map.get('now_status_blocks')) table = { ...DEFAULT_STATUS_BLOCKS, ...JSON.parse(map.get('now_status_blocks') as string) };
-    } catch {
-        // Битый JSON в настройке — работаем по умолчанию, а не падаем.
-    }
+    const table = statusBlocksFrom(map.get('now_status_blocks'));
     // Какие статусы рабочие — галочка «Рабочий» на доске статусов (владелец 13.12.2026).
     const { data: working, error: workingError } = await supabase.from('status_settings').select('code').eq('is_working', true);
     if (workingError) throw new Error(`рабочие статусы не загрузились: ${workingError.message}`);

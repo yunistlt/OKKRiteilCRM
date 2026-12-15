@@ -9,6 +9,7 @@ import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { cachedAiResult } from '@/lib/ai-cache';
 import { INSIGHT_SOURCE } from './insight-source';
 import { getOpenAIClient } from '@/utils/openai';
+import { leadSummary, type DealControl } from '@/lib/sales-rop/focus-rules';
 
 let _openai: OpenAI | null = null;
 function getOpenAI() {
@@ -56,6 +57,8 @@ export interface BusinessInsights {
         cross_sell?: string[];
     };
     summary: string;
+    /** Договорённости и недоработки — по ним собирается фокус (lib/sales-rop/focus-rules.ts). */
+    deal_control?: DealControl;
     last_processed_event_id?: string;
     /** Чем собрана сводка; см. INSIGHT_SOURCE. */
     source?: string;
@@ -161,6 +164,14 @@ export async function runInsightAnalysisDetailed(orderId: number): Promise<Insig
             if (!insights.customer_profile) insights.customer_profile = {};
             insights.customer_profile.total_orders = input.customerOrdersCount;
         }
+
+        // Главное — первой строкой сводки: её читают и менеджер, и Роман.
+        const control = insights.deal_control ?? {};
+        insights.deal_control = {
+            ...control,
+            unanswered_letter: control.letter_needs_reply === true ? input.unansweredLetter : null,
+        };
+        insights.summary = leadSummary(insights.summary, insights.deal_control);
 
         insights.source = INSIGHT_SOURCE;
 

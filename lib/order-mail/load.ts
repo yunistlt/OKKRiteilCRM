@@ -56,6 +56,8 @@ export async function loadOrderThreads(params: {
     /** Кто смотрит: прочитанность у каждого своя. */
     viewer: string;
     limit?: number;
+    /** Ошибку чтения почты бросаем, а не показываем пустую переписку. */
+    strict?: boolean;
 }): Promise<OrderMailResult> {
     const number = String(params.orderNumber ?? '').trim();
     const orderId = Number.isFinite(Number(params.orderId)) ? Number(params.orderId) : null;
@@ -101,6 +103,9 @@ export async function loadOrderThreads(params: {
         loadElenaLettersByOrder(orderId),
     ]);
 
+    const failed = [incomingRes, sentRes, mailboxRes].find((res) => res.error);
+    if (params.strict && failed) throw new Error(`письма заказа не загрузились: ${failed.error!.message}`);
+
     const readKeys = new Set(((readsRes.data ?? []) as any[]).map((row) => String(row.message_key)));
     const closedKeys = new Set(
         ((threadsRes.data ?? []) as any[])
@@ -133,11 +138,10 @@ export async function loadOrderThreads(params: {
     }
 
     // Наши письма: сначала журнал отправок, он появляется сразу при отправке.
-    const ourMessageIds = new Set<string>();
+    const ourMessageIds = new Map<string, MailMessage>();
     for (const row of ((sentRes.data ?? []) as any[])) {
         const key = `out:${row.id}`;
-        if (row.message_id) ourMessageIds.add(String(row.message_id).replace(/^<|>$/g, '').toLowerCase());
-        messages.push({
+        const sent: MailMessage = {
             key,
             direction: 'out',
             messageId: row.message_id ?? null,
@@ -159,13 +163,20 @@ export async function loadOrderThreads(params: {
             sentCopyMissing: row.appended_to_sent === false
                 && Date.now() - new Date(row.created_at ?? 0).getTime() > 15 * 60_000,
             marks: letterMarks(row),
-        });
+        };
+        if (row.message_id) ourMessageIds.set(String(row.message_id).replace(/^<|>$/g, '').toLowerCase(), sent);
+        messages.push(sent);
     }
 
     for (const row of ((mailboxRes.data ?? []) as any[])) {
         // То же письмо уже взято из журнала отправок — второй раз не показываем.
         const id = String(row.message_id ?? '').replace(/^<|>$/g, '').toLowerCase();
-        if (id && ourMessageIds.has(id)) continue;
+        const own = id ? ourMessageIds.get(id) : undefined;
+        if (own) {
+            // Журнал отправок вложений не хранит, они есть только в копии из ящика.
+            own.attachments = attachmentsOf(row.attachments_meta);
+            continue;
+        }
         messages.push({
             key: `box:${row.id}`,
             direction: 'out',

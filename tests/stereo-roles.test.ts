@@ -6,7 +6,7 @@ vi.mock('@/lib/ai-usage', () => ({ recordAiUsage: vi.fn(), AiAgent: {} }));
 vi.mock('@/lib/telphin', () => ({ getTelphinToken: vi.fn() }));
 vi.mock('@/lib/telphin-storage', () => ({ syncRecordingToStorage: vi.fn() }));
 
-import { channelByWords, channelPrior, hasOurWords, recordedLeg } from '@/lib/stereo-roles';
+import { channelByWords, channelHabit, channelPrior, hasOurWords, recordedLeg, splitByPauses } from '@/lib/stereo-roles';
 import { buildTranscriptFromChannels } from '@/lib/transcribe';
 
 // Плечи записи — из карточек звонков Телфина 14.12.2026, канал сотрудника сверен по записи.
@@ -16,8 +16,8 @@ describe('канал сотрудника по карточке Телфина',
     it('входящий от клиента — сотрудник в канале 1', () => {
         expect(channelPrior(recordedLeg(leg('+79833271445', '12037*105'), 'u'))).toMatchObject({ channel: 1, sure: true });
     });
-    it('перезвон из ОКК (Телфин набирает клиента) — канал 1', () => {
-        expect(channelPrior(recordedLeg(leg('79781310530', '+79781310530'), 'u'))).toMatchObject({ channel: 1, sure: true });
+    it('исходящий из ОКК — обычно канал 1, но зависит от аппарата', () => {
+        expect(channelPrior(recordedLeg(leg('79781310530', '+79781310530'), 'u'))).toMatchObject({ channel: 1, sure: false, outgoing: 'okk' });
     });
     it('перевод от коллеги — канал 0', () => {
         expect(channelPrior(recordedLeg(leg('12037*105', '12037*117'), 'u'))).toMatchObject({ channel: 0, sure: true });
@@ -86,5 +86,51 @@ describe('транскрипт по каналам', () => {
     it('один канал пуст и не понять, чей он — моно-разбор', async () => {
         const t = await buildTranscriptFromChannels([seg(1, 0, 'Алло, слушаю.')], { channel: 1, sure: false, why: 'исходящий с телефона' });
         expect(t).toBeNull();
+    });
+});
+
+describe('исходящий из ОКК: канал зависит от аппарата', () => {
+    const seg = (channel: number, start: number, text: string) => ({ channel, start, text });
+    const okk = { channel: 1 as const, sure: false, why: 'исходящий из ОКК', outgoing: 'okk' as const };
+
+    it('сотрудник назвал ЗМК в канале 0 — он менеджер (Ярослав, 15.12.2026)', async () => {
+        const t = await buildTranscriptFromChannels([
+            seg(1, 0, 'Здравствуйте, вы позвонили в компанию.'),
+            seg(0, 5, 'Добрый день, это компания ЗМК.'),
+        ], okk);
+        expect(t).toBe('Клиент: Здравствуйте, вы позвонили в компанию.\nМенеджер: Добрый день, это компания ЗМК.');
+    });
+    it('наших слов нет — берём канал из прошлых звонков добавочного', async () => {
+        const t = await buildTranscriptFromChannels([seg(1, 0, 'Алло.'), seg(0, 1, 'Добрый день.')], { ...okk, habit: 0 });
+        expect(t).toBe('Клиент: Алло.\nМенеджер: Добрый день.');
+    });
+    it('нет ни слов, ни прошлых звонков — обычный канал 1, без ИИ', async () => {
+        const t = await buildTranscriptFromChannels([seg(0, 0, 'Алло.'), seg(1, 1, 'Добрый день.')], okk);
+        expect(t).toBe('Клиент: Алло.\nМенеджер: Добрый день.');
+    });
+    it('привычный канал — только когда прошлые звонки согласны', () => {
+        expect(channelHabit([0, 0, 0, 0, 1])).toBe(0);
+        expect(channelHabit([1, 1])).toBe(1);
+        expect(channelHabit([0])).toBeNull();
+        expect(channelHabit([0, 1, 0, 1])).toBeNull();
+    });
+});
+
+describe('реплики режутся по паузам', () => {
+    const w = (start: number, end: number, word: string) => ({ start, end, word });
+
+    it('ответы через паузу встают на свои места', async () => {
+        const t = await buildTranscriptFromChannels([
+            { channel: 0, start: 0, end: 12, text: 'Алло. Прямой. Пока нет.', words: [
+                w(0, 0.5, ' Алло.'), w(5, 5.5, ' Прямой.'), w(11, 11.3, ' Пока'), w(11.3, 11.6, ' нет.'),
+            ] },
+            { channel: 1, start: 1, end: 10, text: 'Это ЗМК. Тендер? Бюджет есть?', words: [
+                w(1, 1.5, ' Это'), w(1.5, 2, ' ЗМК.'), w(3.5, 4, ' Тендер?'), w(8, 8.5, ' Бюджет'), w(8.5, 9, ' есть?'),
+            ] },
+        ], { channel: 1, sure: true, why: 'звонит внешний номер' });
+        expect(t).toBe('Клиент: Алло.\nМенеджер: Это ЗМК. Тендер?\nКлиент: Прямой.\nМенеджер: Бюджет есть?\nКлиент: Пока нет.');
+    });
+    it('без времени слов кусок остаётся целым', () => {
+        expect(splitByPauses([{ channel: 0, start: 1, text: 'Алло. Да.' }])).toEqual([{ channel: 0, start: 1, text: 'Алло. Да.' }]);
     });
 });

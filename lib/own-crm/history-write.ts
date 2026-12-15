@@ -22,6 +22,13 @@ export type HistoryEntry = {
     newValue?: string | number | null;
 };
 
+/** Запись, только если значение правда изменилось: карточка шлёт поля и без правки. */
+export function changedEntry(field: string, was: unknown, now: unknown): HistoryEntry[] {
+    const a = String(was ?? '').trim();
+    const b = String(now ?? '').trim();
+    return a === b ? [] : [{ field, oldValue: a || null, newValue: b || null }];
+}
+
 const text = (value: unknown): string | null => {
     if (value === null || value === undefined || value === '') return null;
     return String(value);

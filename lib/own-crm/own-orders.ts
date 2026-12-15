@@ -23,7 +23,8 @@ import { supabase } from '@/utils/supabase';
 import { orderTotal, validateNewOrder, type NewOrder, type NewOrderItem, type CreatedOrder } from './create-order';
 import { loadClientRequisites, toOrderContragent } from './client-requisites';
 import { itemDiscountPerUnit, itemPriceWithDiscount, orderTotals } from './discount';
-import { customFieldValueName, itemLabel, managerValue, moneyValue, statusName, statusValue, writeOwnHistory, type HistoryEntry } from './history-write';
+import { entityName } from './field-names';
+import { changedEntry, customFieldValueName, itemLabel, managerValue, moneyValue, statusName, statusValue, writeOwnHistory, type HistoryEntry } from './history-write';
 import { OWN_ID_BASE, defaultOrderSite, nextOwnOrderNumber, ownItemIds } from './own-order-insert';
 
 /**
@@ -447,6 +448,14 @@ export async function editOwnOrder(
         history.push({ field: 'delivery_type', oldValue: before.delivery?.code, newValue: edit.delivery.code as any });
     }
 
+    history.push(...contactHistory(before, edit), ...deliveryHistory(before, edit), ...discountHistory(before, edit));
+    // Способ оформления — словами из справочника, а не кодом.
+    for (const entry of history) {
+        if (entry.field !== 'order_method') continue;
+        entry.oldValue = await entityName('orderMethod', entry.oldValue);
+        entry.newValue = await entityName('orderMethod', entry.newValue);
+    }
+
     await writeOwnHistory(
         rowId,
         history,
@@ -461,6 +470,53 @@ export async function editOwnOrder(
         Number(edit.customerId ?? before.customer?.id ?? 0),
         Number(edit.managerId ?? before.managerId ?? 0),
     );
+}
+
+/** Поля контакта и как они называются в истории — теми же именами, что в записях RetailCRM. */
+const CONTACT_HISTORY: Record<string, string> = {
+    firstName: 'first_name',
+    lastName: 'last_name',
+    patronymic: 'patronymic',
+    phone: 'phone',
+    additionalPhone: 'additional_phone',
+    email: 'email',
+    orderMethod: 'order_method',
+};
+
+/**
+ * Правка контакта, доставки и скидки — тоже в историю. До 15.12.2026 они менялись
+ * без следа: было не узнать, кто и когда исправил телефон клиента.
+ */
+export function contactHistory(before: any, edit: { contact?: Record<string, unknown> }): HistoryEntry[] {
+    return Object.entries(CONTACT_HISTORY).flatMap(([key, field]) => {
+        const next = edit.contact?.[key];
+        if (next === undefined) return [];
+        return changedEntry(field, before?.[key], next);
+    });
+}
+
+export function deliveryHistory(before: any, edit: { delivery?: Record<string, unknown> }): HistoryEntry[] {
+    const d = edit.delivery ?? {};
+    const was = before?.delivery ?? {};
+    return [
+        ...(d.address !== undefined ? changedEntry('delivery_address', was.address?.text, d.address) : []),
+        ...(d.region !== undefined ? changedEntry('delivery_address.region', was.address?.region, d.region) : []),
+        ...(d.city !== undefined ? changedEntry('delivery_address.city', was.address?.city, d.city) : []),
+        ...(d.index !== undefined ? changedEntry('delivery_address.index', was.address?.index, d.index) : []),
+        ...(d.cost !== undefined ? changedEntry('delivery_cost', Number(was.cost) || 0, Number(d.cost) || 0) : []),
+    ];
+}
+
+export function discountHistory(
+    before: any,
+    edit: { discountAmount?: number | null; discountPercent?: number | null },
+): HistoryEntry[] {
+    return [
+        ...(edit.discountAmount !== undefined
+            ? changedEntry('discount_manual_amount', Number(before?.discountManualAmount) || 0, Number(edit.discountAmount) || 0) : []),
+        ...(edit.discountPercent !== undefined
+            ? changedEntry('discount_manual_percent', Number(before?.discountManualPercent) || 0, Number(edit.discountPercent) || 0) : []),
+    ];
 }
 
 /**

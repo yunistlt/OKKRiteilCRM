@@ -16,6 +16,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { writeClientHistory } from '@/lib/own-crm/client-history';
+import { writeOwnHistory } from '@/lib/own-crm/history-write';
 
 export type MergeOptions = {
     /**
@@ -266,7 +267,7 @@ export async function mergeClients(
     // (закон «клиент из raw_payload->customer->id»), держим их в согласии.
     const { data: orders } = await supabase
         .from('orders')
-        .select('id, customer, raw_payload')
+        .select('id, order_id, customer, raw_payload')
         .filter('customer->>id', 'eq', dup);
 
     let movedOrders = 0;
@@ -280,6 +281,17 @@ export async function mergeClients(
         // при ошибке слияние останавливается ДО пометки дубля — повтор доделает.
         if (error) throw new Error(`Заказ ${row.id} не переехал на главную карточку: ${error.message}`);
         movedOrders += 1;
+        await writeOwnHistory(
+            Number(row.order_id ?? row.id),
+            [{
+                field: 'customer',
+                oldValue: `${dupCard.company_name ?? 'клиент'} (карточка ${dup})`,
+                newValue: `${mainCard.company_name ?? 'клиент'} (карточка ${main}) — карточки объединены`,
+            }],
+            null,
+            null,
+            actor ?? null,
+        );
     }
 
     // Контактные лица: люди компании должны оказаться в одной карточке.

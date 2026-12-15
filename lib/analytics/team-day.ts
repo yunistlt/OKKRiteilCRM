@@ -25,6 +25,9 @@ import { loadMetrics, loadPlan } from '@/lib/analytics/my-day';
 import { loadNow, type NowCard } from '@/lib/sales-rop/now';
 import { loadPresaleOrders, loadSettings } from '@/lib/sales-rop/service';
 import { touchClosesTask } from '@/lib/sales-rop/touch-rules';
+import { loadAnnaSummaries } from '@/lib/sales-rop/anna';
+import { focusReason, phoneRemark } from '@/lib/sales-rop/focus-rules';
+import { loadStatusBlocks } from '@/lib/sales-rop/now';
 import { TSEH_UTC_OFFSET_HOURS } from '@/lib/sales-rop/local-day';
 
 /** Заявка ещё не взята: статусы новой заявки, как в очереди менеджера. */
@@ -55,6 +58,8 @@ export type FocusOrder = {
     statusName: string;
     /** Почему в фокусе — словами. */
     why: string;
+    /** Замечания менеджеру: телефоны, недоработки из сводки Анны. */
+    remarks: string[];
     /** Дней без касания; null — касаний не было вовсе. */
     daysSilent: number | null;
     /** Дата следующего контакта, если стоит. */
@@ -304,6 +309,28 @@ function daysSince(iso: string | null | undefined, now: Date): number | null {
     return Math.max(0, Math.floor((now.getTime() - t) / 86400000));
 }
 
+type FocusFacts = { productionDays: number | null; phoneRemark: string | null };
+
+/** Срок изготовления и телефоны заказов-кандидатов: одним запросом на сотню заказов. */
+async function loadFocusFacts(orderIds: number[]): Promise<Map<number, FocusFacts>> {
+    const out = new Map<number, FocusFacts>();
+    for (let i = 0; i < orderIds.length; i += 100) {
+        const { data, error } = await supabase
+            .from('orders')
+            .select('order_id, phone, "additionalPhone", srok:raw_payload->customFields->>srok_izgot, main:raw_payload->>phone, contact:raw_payload->contact->phones')
+            .in('order_id', orderIds.slice(i, i + 100));
+        if (error) throw new Error(`заказы фокуса не загрузились: ${error.message}`);
+        for (const r of (data ?? []) as any[]) {
+            const contact = Array.isArray(r.contact) ? r.contact.map((p: any) => (typeof p === 'string' ? p : p?.number)) : [];
+            out.set(Number(r.order_id), {
+                productionDays: Number(r.srok) > 0 ? Number(r.srok) : null,
+                phoneRemark: phoneRemark(r.main || r.phone, r.additionalPhone, [r.phone, ...contact]),
+            });
+        }
+    }
+    return out;
+}
+
 export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
     const date = now.toISOString().slice(0, 10);
     const settings = await loadSettings();
@@ -331,6 +358,20 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
 
     const talksNorm = settings.talksTarget > 0 ? settings.talksTarget : null;
     const lettersNorm = settings.lettersTarget > 0 ? settings.lettersTarget : null;
+
+    // Кандидаты в фокус: счета и крупные сделки. Тендеры и дубли РОП исключил из
+    // плана дня — в фокус их тоже не берём.
+    const candidates = presale.filter(
+        (o) =>
+            !settings.excludedStatuses.includes(o.statusCode) &&
+            (o.amount >= settings.bigDealAmount || o.statusCode === INVOICE_STATUS),
+    );
+    const candidateIds = candidates.map((o) => o.orderId);
+    const [statusBlocks, summaries, focusFacts] = await Promise.all([
+        loadStatusBlocks(),
+        loadAnnaSummaries(candidateIds),
+        loadFocusFacts(candidateIds),
+    ]);
 
     const managers = await Promise.all(
         roster.map(async (m): Promise<ManagerDay> => {
@@ -373,11 +414,21 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
             const myLetters = letters.get(m.id) ?? [];
             const letterNorm = letterBase.get(m.id) ?? null;
 
-            const focus: FocusOrder[] = presale
+            const focus: FocusOrder[] = candidates
                 .filter((o) => o.managerId === m.id)
-                // Тендеры и дубли РОП исключил из плана дня — в фокус их тоже не берём.
-                .filter((o) => !settings.excludedStatuses.includes(o.statusCode))
-                .filter((o) => o.amount >= settings.bigDealAmount || o.statusCode === INVOICE_STATUS)
+                .map((o) => ({
+                    ...o,
+                    why: focusReason({
+                        today: date,
+                        invoice: o.statusCode === INVOICE_STATUS,
+                        big: o.amount >= settings.bigDealAmount,
+                        postponed: statusBlocks[o.statusCode] === 'postponed',
+                        contactDate: o.contactDate ? String(o.contactDate) : null,
+                        productionDays: focusFacts.get(o.orderId)?.productionDays ?? null,
+                        control: summaries.get(o.orderId)?.insights.deal_control ?? null,
+                    }),
+                }))
+                .filter((o): o is typeof o & { why: string } => o.why !== null)
                 .sort(
                     (a, b) =>
                         Number(b.statusCode === INVOICE_STATUS) - Number(a.statusCode === INVOICE_STATUS) ||
@@ -390,7 +441,11 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
                     client: o.client || 'Покупатель не указан',
                     amount: o.amount,
                     statusName: o.statusName,
-                    why: o.statusCode === INVOICE_STATUS ? 'Выставлен счёт — ждём оплату' : 'Крупная сделка',
+                    why: o.why,
+                    remarks: [
+                        ...(summaries.get(o.orderId)?.insights.deal_control?.remarks ?? []).slice(0, 2),
+                        focusFacts.get(o.orderId)?.phoneRemark ?? '',
+                    ].filter(Boolean),
                     daysSilent: daysSince(o.lastTouchAt, now),
                     contactDate: o.contactDate ? String(o.contactDate).slice(0, 10) : null,
                     touchedToday: touched.get(o.orderId) ?? null,

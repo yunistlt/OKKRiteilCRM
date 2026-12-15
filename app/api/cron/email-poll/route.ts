@@ -1,3 +1,5 @@
+import { refreshSummariesForMail } from '@/lib/email/refresh-summary';
+import { taggedOrderNumber } from '@/lib/email/order-tag';
 import { isCronHeaderAuthorized } from '@/lib/cron-auth';
 /**
  * GET /api/cron/email-poll
@@ -837,6 +839,8 @@ export async function GET(req: Request) {
                     error_message: errorMessage,
                     updated_at: new Date().toISOString(),
                 }).eq('id', e.id);
+
+                await refreshSummariesForMail([createdOrderNumber ?? taggedOrderNumber(e.subject)], 'email_incoming');
             }
         }
         await setAgentStatus('idle', 'Ожидает новые письма');

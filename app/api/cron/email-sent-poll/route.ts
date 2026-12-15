@@ -17,6 +17,7 @@ import { hasAnyRole } from '@/lib/rbac';
 import { supabase } from '@/utils/supabase';
 import { fetchNewEmails, findSentFolder, isImapConfigured } from '@/lib/email/imap';
 import { taggedOrderNumber } from '@/lib/email/order-tag';
+import { refreshSummariesForMail } from '@/lib/email/refresh-summary';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -99,6 +100,7 @@ export async function GET(req: Request) {
 
             if (error) throw new Error(error.message);
             saved = rows.length;
+            await refreshSummariesForMail(rows.map((row) => row.order_number), 'email_sent');
 
             /**
              * Увидели своё письмо в «Отправленных» — снимаем с него отметку
