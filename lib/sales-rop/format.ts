@@ -494,6 +494,10 @@ export interface ClientDevReportRow {
     handedToday: number;
     acceptedMonth: number;
     amountMonth: number;
+    /** Средняя оценка разговоров за день. null — оценённых нет. */
+    talkScore?: { avg: number; total: number; calls: number } | null;
+    /** Тренировка «Разговор»: показываем, пока менеджер не допущен, и в день допуска. */
+    training?: { attempts: number; best: number | null; total: number; admittedToday: boolean } | null;
 }
 
 /** Строки отчёта. Нет менеджеров развития — пусто, отчёт про блок молчит. */
@@ -506,6 +510,13 @@ export function formatClientDevLines(rows: ClientDevReportRow[]): string[] {
                 `передано заявок сегодня ${r.handedToday}; ` +
                 `за месяц принято ${r.acceptedMonth} на ${money(r.amountMonth)} ₽`,
         );
+        if (r.talkScore) {
+            lines.push(`   средняя оценка разговоров ${String(r.talkScore.avg).replace('.', ',')} из ${r.talkScore.total} (оценено ${r.talkScore.calls})`);
+        }
+        if (r.training) {
+            const best = r.training.best === null ? '' : `, лучшая оценка ${r.training.best} из ${r.training.total}`;
+            lines.push(`   тренировка «Разговор»: попыток ${r.training.attempts}${best} — ${r.training.admittedToday ? 'допущен сегодня' : 'ещё не допущен'}`);
+        }
     }
     return lines;
 }

@@ -1,0 +1,14 @@
+[Unit]
+Description=Учебный звонок с ИИ-клиентом (тренажёр менеджера развития)
+After=network.target okk-gptlink.service
+
+[Service]
+WorkingDirectory=/root/voicebot
+Environment=TRAINER_PORT=9095
+Environment=LIVE_VIA=127.0.0.1:9443
+ExecStart=/root/voicebot/venv/bin/python /root/voicebot/trainer.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

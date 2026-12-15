@@ -2,6 +2,7 @@ import { supabase } from '@/utils/supabase';
 import { TASK_DONE_RULE } from '@/lib/sales-rop/touch-rules';
 import { loadNow, moscowDate } from '@/lib/sales-rop/now';
 import { planFromNowDay } from '@/lib/sales-rop/now-plan';
+import { isPlanGated, PLAN_GATED } from '@/lib/training/talk';
 import { normalizeWorkMode } from '@/lib/sales-rop/work-mode';
 import { classifyCall } from '@/lib/sales-rop/call-review';
 
@@ -134,6 +135,7 @@ export async function executeMyDayTool(name: string, args: any, managerId: numbe
         }
 
         if (name === 'my_tasks') {
+            if (await isPlanGated(managerId)) return { дата: date, всего_задач: 0, примечание: PLAN_GATED };
             /**
              * «Работа по Моему дню» — план и отметки берём с экрана «Мой день»,
              * а не из утреннего плана ИИ-РОПа. Там отметки ставит только вечерний

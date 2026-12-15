@@ -10,6 +10,7 @@
 import { supabase } from '@/utils/supabase';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 import { handoffOrderIdsBetween, loadHandoffs } from '@/lib/own-crm/dev-handoff';
+import { dayAverage, isPlanGated, loadAdmissions, scoreDay } from '@/lib/training/talk';
 import type { ClientDevReportRow } from '@/lib/sales-rop/format';
 
 export type { ClientDevReportRow };
@@ -18,6 +19,8 @@ export async function loadClientDevReport(
     today: string,
     callsById: Map<string, any>,
     nameOf: (id: number) => string | undefined,
+    /** Оценить сегодняшние разговоры (платный вызов модели). false — взять готовые оценки. */
+    opts: { score: boolean } = { score: false },
 ): Promise<ClientDevReportRow[]> {
     const ids = Array.from(await getClientDevManagerIds());
     if (ids.length === 0) return [];
@@ -42,6 +45,23 @@ export async function loadClientDevReport(
     // Дата по Москве: «сегодня» отчёта — московский день.
     const mskDay = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() + 3 * 3600_000).toISOString().slice(0, 10) : '');
 
+    // Оценка разговоров и допуск. Их сбой строку о звонках и деньгах не роняет.
+    const extra = new Map(await Promise.all(ids.map(async (id) => {
+        const [scored, admission, gated] = await Promise.all([
+            scoreDay(id, today, opts).catch((e) => { console.error('[отчёт развития] оценка разговоров:', e?.message); return { calls: [] }; }),
+            loadAdmissions([id]).then((x) => x[0]).catch(() => null),
+            isPlanGated(id).catch(() => false),
+        ]);
+        const avg = dayAverage(scored.calls);
+        const admittedToday = mskDay(admission?.passedAt ?? null) === today;
+        return [id, {
+            talkScore: avg === null ? null : { avg, total: scored.calls[0].score.total, calls: scored.calls.length },
+            training: admission && (gated || admittedToday)
+                ? { attempts: admission.attempts, best: admission.best, total: admission.total, admittedToday }
+                : null,
+        }] as const;
+    })));
+
     return ids.map((id) => {
         const call = callsById.get(String(id));
         const mine = rows.filter((h) => Number(h.woken_by) === id);
@@ -53,6 +73,7 @@ export async function loadClientDevReport(
             handedToday: mine.filter((h) => mskDay(h.created_at) === today).length,
             acceptedMonth: acc.length,
             amountMonth: acc.reduce((s, h) => s + (sumByOrder.get(Number(h.order_id)) ?? 0), 0),
+            ...extra.get(id),
         };
     });
 }

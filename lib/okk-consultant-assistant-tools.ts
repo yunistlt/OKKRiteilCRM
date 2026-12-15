@@ -16,6 +16,7 @@
 import { supabase } from '@/utils/supabase';
 import { clientIdsByText } from '@/lib/orders-customer-search';
 import { loadClientCards, orderContactFrom } from '@/lib/own-crm/order-contact';
+import { isPlanGated, PLAN_GATED } from '@/lib/training/talk';
 import { formatRub } from '@/lib/format';
 import { loadStatusDirectory } from '@/lib/own-crm/status-code';
 import { cardIdsForOrders, cardLabel, findClientCards } from '@/lib/okk-consultant-client-search';
@@ -210,6 +211,7 @@ async function findOrders(args: any, ctx: AssistantToolContext): Promise<any> {
         if (!ctx.retailCrmManagerId) {
             return { available: false, reason: 'Не вижу, чьи заказы показывать: у вашей учётной записи нет номера менеджера.' };
         }
+        if (await isPlanGated(Number(ctx.retailCrmManagerId))) return { available: false, reason: PLAN_GATED };
         query = query.eq('manager_id', ctx.retailCrmManagerId);
     }
 

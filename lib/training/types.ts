@@ -34,6 +34,11 @@ export type TrainStep = {
     await?: 'click';
     /** Зачёт сам, как только условие выполнится. */
     waitFor?: () => boolean;
+    /**
+     * Шаг-занятие вместо подсветки: свой экран в окне урока
+     * (`components/training/TalkSteps.tsx`). Зачёт ставит само занятие.
+     */
+    activity?: 'talk-calls' | 'talk-prep' | 'talk-role';
     /** Что сказать, если подсвечивать нечего (у человека сейчас нет этого на экране). */
     missing?: string;
 };

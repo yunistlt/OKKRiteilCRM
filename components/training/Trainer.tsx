@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { TalkActivity, AdmissionList } from '@/components/training/TalkSteps';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { ALL_COURSES, courseForRole } from '@/lib/training/courses';
 import type { TrainCourse, TrainStep } from '@/lib/training/types';
@@ -136,6 +137,7 @@ export default function Trainer() {
     const stepStarted = useRef(0);
     const lastScroll = useRef(0);
     const lastHint = useRef(0);
+    const goToRef = useRef<(next: { course: string; lesson: number; step: number; misses: number } | null) => void>(() => {});
 
     const userId = user?.id ?? null;
     const role = (user?.role ?? 'manager') as AppRole;
@@ -172,10 +174,19 @@ export default function Trainer() {
     }, [userId, courses, user?.role]);
 
     useEffect(() => {
-        const open = () => { setRun(null); setMenuOpen(true); };
+        // С «Моего дня» урок открывается сразу: событие называет его id.
+        const open = (e: Event) => {
+            const id = (e as CustomEvent<{ lesson?: string } | null>).detail?.lesson;
+            for (const c of id ? courses : []) {
+                const lesson = c.lessons.findIndex((l) => l.id === id);
+                if (lesson >= 0) { setMenuOpen(false); goToRef.current({ course: c.id, lesson, step: 0, misses: 0 }); return; }
+            }
+            setRun(null);
+            setMenuOpen(true);
+        };
         window.addEventListener(TRAINER_OPEN_EVENT, open);
         return () => window.removeEventListener(TRAINER_OPEN_EVENT, open);
-    }, []);
+    }, [courses]);
 
     const goTo = useCallback((next: { course: string; lesson: number; step: number; misses: number } | null) => {
         setRun(next);
@@ -187,6 +198,7 @@ export default function Trainer() {
         stepStarted.current = Date.now();
         save({ ...progress, current: next });
     }, [progress, save]);
+    goToRef.current = goTo;
 
     const startLesson = (c: TrainCourse, idx: number) => {
         setMenuOpen(false);
@@ -323,6 +335,7 @@ export default function Trainer() {
                             );
                         })}
                     </ol>
+                    {user?.role === 'admin' && course.lessons.some((l) => l.id === 'talk') && <AdmissionList />}
                     <p className="border-t border-gray-200 px-5 py-3 text-xs text-gray-600">
                         Открыть уроки снова — кнопка «🎓 Тренажёр» в шапке.
                     </p>
@@ -332,6 +345,29 @@ export default function Trainer() {
     }
 
     if (!run || !lesson || !step) return null;
+
+    // Занятие — своё окно по центру: в нём разбор, поля и учебный звонок.
+    if (step.activity) {
+        return (
+            <div className="fixed inset-0 flex items-center justify-center bg-slate-900/50 p-4" style={{ zIndex: Z }}>
+                <div className="flex max-h-[calc(100vh-32px)] w-full max-w-2xl flex-col border border-gray-300 bg-white shadow-2xl">
+                    <div className="flex items-center justify-between gap-2 border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs text-gray-600">
+                        <span className="truncate font-semibold">{lesson.title}</span>
+                        <span className="shrink-0 tabular-nums">Шаг {run.step + 1} из {lesson.steps.length}</span>
+                    </div>
+                    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+                        <p className="text-base font-black text-gray-900">{step.title}</p>
+                        <p className="mt-1 whitespace-pre-line text-sm text-gray-800">{step.text}</p>
+                        <TalkActivity key={step.activity} kind={step.activity} onDone={advance} />
+                    </div>
+                    <div className="flex items-center gap-4 border-t border-gray-200 px-4 py-2">
+                        <button type="button" onClick={quit} className="text-sm text-gray-600 hover:underline">Выйти</button>
+                        {run.step > 0 && <button type="button" onClick={back} className="text-sm text-blue-700 hover:underline">Назад</button>}
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     const hasTarget = Boolean(step.target) && Boolean(rect) && !missing;
     const needsAction = Boolean(step.await || step.waitFor);
