@@ -1,5 +1,6 @@
 'use client';
 
+import { createLatestRequest } from '@/lib/ui/latest-request';
 import { uploadOrderFile } from '@/lib/orders/upload-order-file';
 
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -591,6 +592,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
     // Молчать нельзя — пустой список человек читает как «товара нет».
     const [catalogNote, setCatalogNote] = useState<string | null>(null);
     const catalogTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const catalogLatest = useRef(createLatestRequest());
+    const [catalogSearching, setCatalogSearching] = useState(false);
     const [printTemplates, setPrintTemplates] = useState<Array<{ id: string; code: string; name: string }>>([]);
     const [panel, setPanel] = useState<PanelKind | null>(initialPanel ?? null);
     /** Сколько писем клиента менеджер ещё не читал — цифра на кнопке «Переписка». */
@@ -988,22 +991,74 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         setDirty(true);
     };
 
+    /** Строка пуста или товар выбран: список убираем, ответ в пути не ждём. */
+    const resetCatalogSearch = () => {
+        if (catalogTimer.current) clearTimeout(catalogTimer.current);
+        catalogLatest.current.cancel();
+        setCatalogSearching(false);
+        setCatalogQuery('');
+        setCatalogFound([]);
+        setTsehFound([]);
+        setCatalogNote(null);
+    };
+
+    /** Товар сайта или запчасть ЦУ: на экран попадает ответ только на последний запрос. */
+    const searchCatalog = async (raw: string) => {
+        const text = raw.trim();
+        if (text.length < 3) {
+            catalogLatest.current.cancel();
+            setCatalogSearching(false);
+            setCatalogFound([]);
+            setTsehFound([]);
+            setCatalogNote(null);
+            return;
+        }
+        const parts = catalogSource === 'tseh';
+        setCatalogSearching(true);
+        try {
+            const answer = await catalogLatest.current.run(async (signal) => {
+                const res = await fetch(`/api/catalog/${parts ? 'tseh-parts' : 'search'}?q=${encodeURIComponent(text)}`, { signal });
+                return res.json();
+            });
+            if (!answer) return;
+            const payload = answer.value;
+            const items = payload.items || [];
+            if (parts) {
+                setTsehFound(items);
+                setCatalogNote(payload.unavailable ? `ЦехУспех недоступен: ${payload.note || 'нет связи'}` : payload.note || null);
+            } else {
+                setCatalogFound(items);
+                setCatalogNote(
+                    payload.unavailable
+                        ? `Каталог сайта не подключён: ${payload.note || 'нет доступа'}. Позицию можно вписать руками.`
+                        : items.length === 0
+                            ? 'На сайте ничего не нашлось — впишите позицию руками.'
+                            : payload.note || null,
+                );
+            }
+        } catch {
+            setTsehFound([]);
+            setCatalogFound([]);
+            setCatalogNote(parts
+                ? 'ЦехУспех не ответил. Попробуйте ещё раз.'
+                : 'Каталог сайта не ответил. Позицию можно вписать руками.');
+        }
+        setCatalogSearching(false);
+    };
+
     const addItem = (item?: { id: string; name: string; price: number; article?: string | null }) => {
         if (!item) return; // товары только из каталога: руками названия не вводим
         // id из каталога — это id товара на сайте: он же ключ к его карточке.
         setDraftItems((prev) => [...prev, { id: null, name: item.name, quantity: 1, price: item.price, discount: 0, discountPercent: 0, article: item.article ?? null, siteId: item.id, xmlId: item.id }]);
         setDirty(true);
-        setCatalogQuery('');
-        setCatalogFound([]);
+        resetCatalogSearch();
     };
 
     /** Запчасть из ЦУ: цены нет — ставим 0, менеджер впишет; подсказка уже была в списке. */
     const addTsehPart = (part: { id: number; name: string; price: number | null }) => {
         setDraftItems((prev) => [...prev, { id: null, name: part.name, quantity: 1, price: part.price ?? 0, discount: 0, discountPercent: 0, article: null, siteId: null, xmlId: tsehItemXmlId(part.id) }]);
         setDirty(true);
-        setCatalogQuery('');
-        setTsehFound([]);
-        setCatalogNote(null);
+        resetCatalogSearch();
     };
 
     /** Сохранить правку заказа в CRM. Пока обе системы живые, заказ меняется там. */
@@ -1700,10 +1755,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                         type="button"
                                         onClick={() => {
                                             setCatalogSource(key);
-                                            setCatalogQuery('');
-                                            setCatalogFound([]);
-                                            setTsehFound([]);
-                                            setCatalogNote(null);
+                                            resetCatalogSearch();
                                         }}
                                         className={`px-3 py-1 ${catalogSource === key ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
                                     >
@@ -1717,42 +1769,18 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                     const text = e.target.value;
                                     setCatalogQuery(text);
                                     if (catalogTimer.current) clearTimeout(catalogTimer.current);
-                                    if (text.trim().length < 3) { setCatalogFound([]); setTsehFound([]); setCatalogNote(null); return; }
-                                    if (catalogSource === 'tseh') {
-                                        // Номенклатура завода — живой запрос в базу ЦУ,
-                                        // тоже с задержкой, а не на каждую букву.
-                                        catalogTimer.current = setTimeout(async () => {
-                                            try {
-                                                const res = await fetch(`/api/catalog/tseh-parts?q=${encodeURIComponent(text.trim())}`);
-                                                const payload = await res.json();
-                                                setTsehFound(payload.items || []);
-                                                setCatalogNote(payload.unavailable ? `ЦехУспех недоступен: ${payload.note || 'нет связи'}` : payload.note || null);
-                                            } catch {
-                                                setTsehFound([]);
-                                                setCatalogNote('ЦехУспех не ответил. Попробуйте ещё раз.');
-                                            }
-                                        }, 300);
-                                        return;
-                                    }
-                                    // Запрос не на каждую букву: каталог живёт в соседнем
-                                    // проекте, а цену уточняет сайт.
-                                    catalogTimer.current = setTimeout(async () => {
-                                        try {
-                                            const res = await fetch(`/api/catalog/search?q=${encodeURIComponent(text.trim())}`);
-                                            const payload = await res.json();
-                                            setCatalogFound(payload.items || []);
-                                            setCatalogNote(
-                                                payload.unavailable
-                                                    ? `Каталог сайта не подключён: ${payload.note || 'нет доступа'}. Позицию можно вписать руками.`
-                                                    : (payload.items || []).length === 0
-                                                        ? 'На сайте ничего не нашлось — впишите позицию руками.'
-                                                        : payload.note || null,
-                                            );
-                                        } catch {
-                                            setCatalogFound([]);
-                                            setCatalogNote('Каталог сайта не ответил. Позицию можно вписать руками.');
-                                        }
-                                    }, 300);
+                                    // Запрос не на каждую букву: каталог и номенклатура
+                                    // живут в соседних системах.
+                                    catalogTimer.current = setTimeout(() => searchCatalog(text), 300);
+                                }}
+                                onKeyDown={(e) => {
+                                    // Enter ищет сразу, как в программе завода, и не
+                                    // доходит до окна: там он сохраняет заказ.
+                                    if (e.key !== 'Enter') return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (catalogTimer.current) clearTimeout(catalogTimer.current);
+                                    searchCatalog(catalogQuery);
                                 }}
                                 placeholder={catalogSource === 'tseh'
                                     ? 'Найти запчасть в номенклатуре ЦУ: «вентилятор 360», «нагреватель 1500»'
@@ -1777,7 +1805,8 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                     ))}
                                 </div>
                             )}
-                            {catalogNote && (
+                            {catalogSearching && <p className="mt-1 text-xs text-gray-500">Ищу «{catalogQuery.trim()}»…</p>}
+                            {catalogNote && !catalogSearching && (
                                 <p className="mt-1 text-xs text-amber-800">{catalogNote}</p>
                             )}
                             {catalogFound.length > 0 && (
