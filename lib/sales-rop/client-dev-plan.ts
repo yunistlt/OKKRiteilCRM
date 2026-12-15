@@ -24,7 +24,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
-import { purchases } from '@/lib/sales-rop/rules';
+import { purchases, taskRow } from '@/lib/sales-rop/rules';
 import type { Task } from '@/lib/sales-rop/rules';
 
 /** Блок «Развитие клиентов» — единственное, что ставится менеджеру развития. */
@@ -229,6 +229,74 @@ async function loadPreparedClients(today: string, limit: number): Promise<Client
         .limit(limit);
     if (error) throw new Error(error.message);
     return ((data ?? []) as any[]).map((r) => readyRowToCandidate(r, today));
+}
+
+/** Задача перенесена со вчера — по этой пометке её ставит «Мой день» (ensureCarryOver). */
+export const CARRIED_PREFIX = 'Перенесено с ';
+
+/**
+ * Менеджер развития прозвонил перенесённый остаток — пора выдать новых
+ * (владелец 15.12.2026: «завтрашних не даём, пока не прозвонит вчерашних»).
+ * Да, только если весь план дня — перенос и ни одного несделанного в нём нет:
+ * новых сегодня уже давали — второй раз не выдаём.
+ */
+export function shouldIssueAfterLeftovers(
+    tasks: Array<{ reason_code?: string | null; reason_text?: string | null }>,
+    openDevelopment: number,
+): boolean {
+    const dev = tasks.filter((t) => t.reason_code === 'development');
+    return openDevelopment === 0 && dev.length > 0 && dev.every((t) => String(t.reason_text ?? '').startsWith(CARRIED_PREFIX));
+}
+
+/**
+ * Выдаёт менеджеру развития норму дня из готового списка. Только список,
+ * подготовленный фоном: тяжёлый подбор с экрана не запускаем. Клиентов, которые
+ * сегодня уже стоят в чьём-то плане, пропускаем. Возвращает, сколько выдано.
+ */
+export async function issueClientDevDay(managerId: number, today: string): Promise<number> {
+    const { data: settings, error: setErr } = await supabase
+        .from('sales_rop_settings')
+        .select('key, value')
+        .in('key', ['client_dev_tasks_per_day', 'client_dev_start_dates', 'client_dev_ramp']);
+    if (setErr) throw new Error(setErr.message);
+    const map = new Map(((settings ?? []) as any[]).map((r) => [String(r.key), r.value]));
+    const norm = clientDevNormForDay({
+        fullNorm: Number(map.get('client_dev_tasks_per_day') ?? 0) || 0,
+        startDate: parseClientDevStarts(map.get('client_dev_start_dates')).get(managerId),
+        ramp: parseClientDevRamp(map.get('client_dev_ramp') ?? '25,50,75,90'),
+        today,
+    });
+    if (norm <= 0) return 0;
+
+    const [prepared, { data: planned, error: planErr }] = await Promise.all([
+        loadPreparedClients(today, 1000),
+        supabase.from('sales_rop_task').select('order_id, client_card_id').eq('plan_date', today),
+    ]);
+    if (planErr) throw new Error(planErr.message);
+    const cards = new Set(((planned ?? []) as any[]).map((t) => Number(t.client_card_id)).filter(Boolean));
+    const orders = new Set(((planned ?? []) as any[]).map((t) => Number(t.order_id)));
+    const free = prepared.filter((r) =>
+        (r.card_ids ?? []).length > 0
+        && !orders.has(Number(r.last_order_id))
+        && !(r.card_ids ?? []).some((id) => cards.has(Number(id))));
+    const tasks = buildClientDevTasks(free, [managerId], norm);
+    if (!tasks.length) return 0;
+
+    // Карточка клиента — владелец последнего заказа, она же в списке карточек клиента.
+    const { data: owners } = await supabase.from('orders').select('order_id, customer_id').in('order_id', tasks.map((t) => t.orderId));
+    const ownerOf = new Map(((owners ?? []) as any[]).map((o) => [Number(o.order_id), Number(o.customer_id)]));
+    const cardsOf = new Map(free.map((r) => [Number(r.last_order_id), (r.card_ids ?? []).map(Number)]));
+    const rows = tasks.map((t) => {
+        const own = cardsOf.get(t.orderId) ?? [];
+        const owner = ownerOf.get(t.orderId);
+        return taskRow(today, { ...t, clientCardId: owner && own.includes(owner) ? owner : own[0] });
+    });
+    const { data, error } = await supabase
+        .from('sales_rop_task')
+        .upsert(rows, { onConflict: 'plan_date,task_key', ignoreDuplicates: true })
+        .select('id');
+    if (error) throw new Error(error.message);
+    return (data ?? []).length;
 }
 
 /**

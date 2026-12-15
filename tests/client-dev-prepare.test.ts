@@ -89,3 +89,21 @@ describe('фон: подготовка списка', () => {
 it('нет даты последней покупки — «дней назад» не выдумываем', () => {
     expect(readyRowToCandidate({ client_key: 'k', dev_reason: null, dev_candidate: {} }, TODAY).days_since).toBeNull();
 });
+
+describe('сначала вчерашние, потом новые (владелец 15.12.2026)', async () => {
+    const { shouldIssueAfterLeftovers } = await import('@/lib/sales-rop/client-dev-plan');
+    const carried = { reason_code: 'development', reason_text: 'Перенесено с 15.12, не сделано. Анна: …' };
+    const fresh = { reason_code: 'development', reason_text: 'Анна: …' };
+
+    it('остаток не прозвонен — новых не даём', () => {
+        expect(shouldIssueAfterLeftovers([carried, carried], 1)).toBe(false);
+    });
+    it('остаток прозвонен — выдаём сегодняшних', () => {
+        expect(shouldIssueAfterLeftovers([carried, carried], 0)).toBe(true);
+    });
+    it('новых сегодня уже давали или переноса не было — второй раз не выдаём', () => {
+        expect(shouldIssueAfterLeftovers([carried, fresh], 0)).toBe(false);
+        expect(shouldIssueAfterLeftovers([fresh], 0)).toBe(false);
+        expect(shouldIssueAfterLeftovers([], 0)).toBe(false);
+    });
+});

@@ -12,6 +12,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { isClientDevManager } from '@/lib/client-dev-managers';
+import { CARRIED_PREFIX, issueClientDevDay, shouldIssueAfterLeftovers } from '@/lib/sales-rop/client-dev-plan';
 import { byStatusCode } from '@/lib/own-crm/status-code';
 import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
@@ -947,6 +948,15 @@ export async function loadNow(params: {
      */
     const kept = cards.filter((c) => !takenGone.has(c.orderId) || c.done || Boolean(c.rework));
     const dayCards = fitDay(kept, s, date, takenKey);
+    // Менеджер развития прозвонил вчерашний остаток — выдаём сегодняшних
+    // (владелец 15.12.2026). Проверка — по уже загруженному дню, в базу
+    // ходим только в момент выдачи.
+    if (!params.peek && !params.preview
+        && shouldIssueAfterLeftovers(taskRows, dayCards.filter((c) => c.block === 'development' && !c.done).length)
+        && await isClientDevManager(params.managerId)
+        && (await issueClientDevDay(params.managerId, date)) > 0) {
+        return loadNow(params);
+    }
     const ordered = orderQueue(dayCards, now, s);
 
     for (const c of ordered) c.why = whyHere(c, now, s);
@@ -1056,6 +1066,59 @@ export async function loadNow(params: {
     };
 }
 
+/** Что осталось несделанным в последнем рабочем дне с планом до `date`. */
+async function lastPlanLeft(managerId: number, date: string): Promise<{ prev: string | null; prevTasks: any[]; left: Set<number> }> {
+    // Берём последний РАБОЧИЙ день с планом: планы, успевшие появиться в
+    // выходные до 13.12.2026, — копии пятницы, и перенос с них писал бы
+    // «Перенесено с 13.12» вместо настоящей даты.
+    const [{ data: last }, calendar] = await Promise.all([
+        supabase
+            .from('sales_rop_task')
+            .select('plan_date')
+            .eq('manager_id', managerId)
+            .lt('plan_date', date)
+            .gte('plan_date', new Date(new Date(`${date}T12:00:00Z`).getTime() - 30 * 86_400_000).toISOString().slice(0, 10))
+            .order('plan_date', { ascending: false })
+            .limit(200),
+        loadWorkCalendar(),
+    ]);
+    const prev =
+        ((last ?? []) as any[])
+            .map((r) => String(r.plan_date).slice(0, 10))
+            .find((d) => isWorkingDay(d, calendar)) ?? null;
+
+    if (!prev) return { prev: null, prevTasks: [], left: new Set() };
+    const [{ data: prevTasks }, prevDay] = await Promise.all([
+        supabase
+            .from('sales_rop_task')
+            .select('order_id, order_number, client, status_code, status_name, amount, reason_code, reason_text, weight, task_key, client_card_id')
+            .eq('manager_id', managerId)
+            .eq('plan_date', prev),
+        loadNow({ managerId, preview: false, now: new Date(`${prev}T23:00:00+03:00`), peek: true }),
+    ]);
+    // Пропущенные звонки переносить не нужно: открытая задача сама идёт изо дня в день.
+    const left = new Set(prevDay.queue.filter((c) => c.kind === 'call' && !c.missed).map((c) => c.orderId));
+    // Дата следующего контакта сегодня или позже — заказ встанет в день
+    // по ней сам, переносить задачу не нужно (владелец 14.12.2026: «дата
+    // в заказе на 15 — ставить в „Мой день“ на 15»).
+    if (left.size) {
+        const { data: dated } = await supabase
+            .from('orders')
+            .select('order_id, data_kontakta')
+            .in('order_id', Array.from(left));
+        for (const o of (dated ?? []) as any[]) {
+            if (!carriesOver(o.data_kontakta, date)) left.delete(Number(o.order_id));
+        }
+    }
+    return { prev, prevTasks: (prevTasks ?? []) as any[], left };
+}
+
+/** Сколько клиентов развития менеджер не прозвонил с прошлого рабочего дня. */
+export async function loadDevLeftovers(managerId: number, date: string): Promise<number> {
+    const { prevTasks, left } = await lastPlanLeft(managerId, date);
+    return prevTasks.filter((t) => t.reason_code === 'development' && left.has(Number(t.order_id))).length;
+}
+
 /**
  * Несделанные задачи ИИ-РОПа переносятся на следующий рабочий день (владелец
  * 11.12.2026: «переносить всё»). Раз в день, при первом открытии дня: берём
@@ -1078,51 +1141,11 @@ async function ensureCarryOver(managerId: number, date: string): Promise<void> {
         .limit(1);
     if ((mark ?? []).length) return;
 
-    // Берём последний РАБОЧИЙ день с планом: планы, успевшие появиться в
-    // выходные до 13.12.2026, — копии пятницы, и перенос с них писал бы
-    // «Перенесено с 13.12» вместо настоящей даты.
-    const [{ data: last }, calendar] = await Promise.all([
-        supabase
-            .from('sales_rop_task')
-            .select('plan_date')
-            .eq('manager_id', managerId)
-            .lt('plan_date', date)
-            .gte('plan_date', new Date(new Date(`${date}T12:00:00Z`).getTime() - 30 * 86_400_000).toISOString().slice(0, 10))
-            .order('plan_date', { ascending: false })
-            .limit(200),
-        loadWorkCalendar(),
-    ]);
-    const prev =
-        ((last ?? []) as any[])
-            .map((r) => String(r.plan_date).slice(0, 10))
-            .find((d) => isWorkingDay(d, calendar)) ?? null;
-
     let carried = 0;
+    const { prev, prevTasks, left } = await lastPlanLeft(managerId, date);
     if (prev) {
-        const [{ data: prevTasks }, prevDay] = await Promise.all([
-            supabase
-                .from('sales_rop_task')
-                .select('order_id, order_number, client, status_code, status_name, amount, reason_code, reason_text, weight, task_key, client_card_id')
-                .eq('manager_id', managerId)
-                .eq('plan_date', prev),
-            loadNow({ managerId, preview: false, now: new Date(`${prev}T23:00:00+03:00`), peek: true }),
-        ]);
-        // Пропущенные звонки переносить не нужно: открытая задача сама идёт изо дня в день.
-        const left = new Set(prevDay.queue.filter((c) => c.kind === 'call' && !c.missed).map((c) => c.orderId));
-        // Дата следующего контакта сегодня или позже — заказ встанет в день
-        // по ней сам, переносить задачу не нужно (владелец 14.12.2026: «дата
-        // в заказе на 15 — ставить в „Мой день“ на 15»).
-        if (left.size) {
-            const { data: dated } = await supabase
-                .from('orders')
-                .select('order_id, data_kontakta')
-                .in('order_id', Array.from(left));
-            for (const o of (dated ?? []) as any[]) {
-                if (!carriesOver(o.data_kontakta, date)) left.delete(Number(o.order_id));
-            }
-        }
         const ddmm = prev.split('-').reverse().slice(0, 2).join('.');
-        const rows = ((prevTasks ?? []) as any[])
+        const rows = prevTasks
             .filter((t) => t.task_key && left.has(Number(t.order_id)))
             .map((t) => ({
                 plan_date: date,
@@ -1134,7 +1157,7 @@ async function ensureCarryOver(managerId: number, date: string): Promise<void> {
                 status_name: t.status_name,
                 amount: t.amount,
                 reason_code: t.reason_code,
-                reason_text: `Перенесено с ${ddmm}, не сделано. ${String(t.reason_text ?? '').replace(/^Перенесено с \d\d\.\d\d, не сделано\. /, '')}`,
+                reason_text: `${CARRIED_PREFIX}${ddmm}, не сделано. ${String(t.reason_text ?? '').replace(/^Перенесено с \d\d\.\d\d, не сделано\. /, '')}`,
                 weight: t.weight,
                 task_key: t.task_key,
                 client_card_id: t.client_card_id,

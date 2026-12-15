@@ -5,7 +5,7 @@ import { loadStatusDirectory } from '@/lib/own-crm/status-code';
 import { touchClosesTask } from '@/lib/sales-rop/touch-rules';
 import { logError } from '@/lib/error-monitor';
 import { planAllowedForManager } from '@/lib/read-gate/service';
-import { PRESALE_STATUSES, buildPlan, dayCapacity, longPlayRoom, ownTasks, purchases, taskKey } from '@/lib/sales-rop/rules';
+import { PRESALE_STATUSES, buildPlan, dayCapacity, longPlayRoom, ownTasks, purchases, taskKey, taskRow } from '@/lib/sales-rop/rules';
 import {
     applyChiefDecision,
     applyChiefPostpones,
@@ -48,6 +48,7 @@ import { generateGreeting } from '@/lib/sales-rop/greeting';
 import { loadClientDevReport, type ClientDevReportRow } from './client-dev-report';
 import { arrangeClientDevPlan, clientDevNormForDay, parseClientDevRamp, parseClientDevStarts } from '@/lib/sales-rop/client-dev-plan';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
+import { loadDevLeftovers } from '@/lib/sales-rop/now';
 import type { EveningRow } from '@/lib/sales-rop/format';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 
@@ -1281,6 +1282,13 @@ export async function collectTasks(params: {
     // (cron/client-dev-prepare), здесь он только читается. Сбой здесь не роняет план остальных:
     // 14.12.2026 таймаут на этом шаге оставил без плана весь отдел.
     try {
+        // Не прозвонил вчерашних — новых не даём, пока не прозвонит (владелец
+        // 15.12.2026). Остаток переносит «Мой день»; доделает его днём — новые
+        // клиенты выдадутся сразу (issueClientDevDay).
+        const behind = new Set<number>();
+        for (const id of Array.from(await getClientDevManagerIds())) {
+            if ((await loadDevLeftovers(id, today)) > 0) behind.add(id);
+        }
         await arrangeClientDevPlan(plan, {
             today,
             perDay: (id) => clientDevNormForDay({
@@ -1290,7 +1298,7 @@ export async function collectTasks(params: {
                 today,
             }),
             touchDays: t.clientDevTouchDays,
-            skip: (id) => Boolean(absenceOn(absences, id, today)),
+            skip: (id) => behind.has(id) || Boolean(absenceOn(absences, id, today)),
         });
     } catch (e: any) {
         logError('sales-rop/morning', e, { step: 'клиенты развития' });
@@ -1933,24 +1941,6 @@ export async function runMorning(today: string, opts: { dryRun?: boolean } = {})
  * (plan_date, order_id). Заказ ключуем номером заказа, касание — менеджером и
  * клиентом: это и есть «одна и та же работа» в пределах дня.
  */
-function taskRow(date: string, t: Task) {
-    return {
-        plan_date: date,
-        task_key: taskKey(t),
-        manager_id: t.managerId,
-        order_id: t.orderId,
-        order_number: t.number,
-        client: t.client,
-        status_code: t.statusCode,
-        status_name: t.statusName,
-        amount: t.amount,
-        reason_code: t.reasonCode,
-        reason_text: t.reasonText,
-        weight: t.weight,
-        client_card_id: t.clientCardId ?? null,
-    };
-}
-
 /**
  * Касание — любой след работы по заказу за день: комментарий менеджера, смена
  * статуса, перенос даты контакта, звонок или письмо. Специально широко: цель
