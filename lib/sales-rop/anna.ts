@@ -1,6 +1,7 @@
 import { supabase } from '@/utils/supabase';
 import type { BusinessInsights } from '@/lib/insight-agent';
 import { isCurrentInsight } from '@/lib/insight-source';
+import { agreedContact } from '@/lib/sales-rop/focus-rules';
 
 /**
  * Сводка Анны для Романа.
@@ -70,6 +71,11 @@ export function renderAnnaForAdvisor(a: AnnaSummary): string {
     if (i.budget?.constraints) lines.push(`Условия по деньгам: ${i.budget.constraints}`);
     if (i.pain_points?.length) lines.push('Что важно клиенту:', ...i.pain_points.slice(0, 4).map((p) => `— ${p}`));
     if (i.competitors?.length) lines.push('Конкуренты:', ...i.competitors.slice(0, 4).map((c) => `— ${c}`));
+    const control = i.deal_control;
+    if (control?.avoid_calls) lines.push(`Сначала письмо, а не звонок: ${control.avoid_calls}`);
+    const agreed = agreedContact(control);
+    if (agreed) lines.push(`Договорились связаться ${ru(agreed)}: «${control?.agreed_quote}» (${ru(control?.agreed_said_on)})`);
+    if (control?.remarks?.length) lines.push('Недоработки по заказу:', ...control.remarks.slice(0, 4).map((r) => `— ${r}`));
     if (i.recommendations?.length) lines.push('Что Анна считает следующим шагом:', ...i.recommendations.slice(0, 3).map((r) => `— ${r}`));
     return lines.join('\n');
 }

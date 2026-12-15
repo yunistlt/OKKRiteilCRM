@@ -18,6 +18,9 @@ import { parseComment } from '@/lib/own-crm/comment-entries';
 import { loadStatusNames } from '@/lib/own-crm/status-code';
 import { loadClientRequisites } from '@/lib/own-crm/client-requisites';
 import { formatIntRu } from '@/lib/format';
+import { loadOrderThreads } from '@/lib/order-mail/load';
+import { visibleBody, type MailMessage } from '@/lib/order-mail/thread';
+import { isNoReplyAddress } from '@/lib/order-mail/recipients';
 
 /** Сколько разговоров показываем: самые свежие, остальное — только счётом. */
 const MAX_CALLS = 12;
@@ -26,6 +29,11 @@ const FRESH_CALL_CHARS = 6000;
 const OLD_CALL_CHARS = 1500;
 const MAX_COMMENT_ENTRIES = 25;
 const MAX_EVENTS = 20;
+/** Писем показываем столько же, сколько разговоров: свежие длиннее, старые — началом. */
+const MAX_LETTERS = 12;
+const FRESH_LETTER_CHARS = 2000;
+const OLD_LETTER_CHARS = 600;
+const MAX_DATE_MOVES = 10;
 
 /**
  * Ложный текст распознавания: модель речи на тишине и музыке выдаёт строки из
@@ -108,22 +116,79 @@ function moscow(iso: string | null | undefined): string {
     });
 }
 
+/**
+ * Только сделанное: «отправлено», «отправила», «отправляю». Неопределённая форма
+ * («отправить КП») — это план, а не факт: по ней Анна писала «КП отправлено»,
+ * хотя клиент его не получал (заказ 900749, разбор 15.12.2026).
+ */
+const SENT = '(?:отправлен[аоы]?|отправил[аи]?|отправляю|выслан[аоы]?|выслал[аи]?|высылаю)(?![а-яё])';
+const INVOICED = '(?:выставлен[аоы]?|выставил[аи]?|выставляю)(?![а-яё])';
+const GAP = '\\s+(?:[а-яё]+\\s+){0,2}?';
 const DONE_STEPS: Array<{ name: string; pattern: RegExp }> = [
-    { name: 'КП отправлено', pattern: /кп\s+(?:еще раз\s+|ещё раз\s+)?отправ|отправ[а-я]*\s+(?:[а-я]+\s+)?кп/i },
-    { name: 'счёт выставлен', pattern: /сч[её]т\s+(?:выставл|отправл)|выставил[аи]?\s+сч[её]т/i },
-    { name: 'договор отправлен', pattern: /договор\s+отправл|отправил[аи]?\s+договор/i },
+    { name: 'КП отправлено', pattern: new RegExp(`кп${GAP}${SENT}|${SENT}${GAP}кп(?![а-яё])`, 'i') },
+    { name: 'счёт выставлен', pattern: new RegExp(`сч[её]т${GAP}(?:${INVOICED}|${SENT})|${INVOICED}${GAP}сч[её]т`, 'i') },
+    { name: 'договор отправлен', pattern: new RegExp(`договор${GAP}${SENT}|${SENT}${GAP}договор`, 'i') },
 ];
 
-/** Сделанные шаги с датами записей, где они упомянуты (свежие первыми). */
-export function alreadyDone(entries: Array<{ at: string | null; text: string }>): string | null {
-    const parts: string[] = [];
-    for (const step of DONE_STEPS) {
-        const dates = entries
-            .filter((e) => step.pattern.test(e.text))
-            .map((e) => (e.at ? commentDate(e.at).slice(0, 10) : 'без даты'));
-        if (dates.length) parts.push(`${step.name} (${Array.from(new Set(dates)).slice(0, 3).join(', ')})`);
-    }
-    return parts.length ? parts.join('; ') : null;
+/** Документ узнаём по имени приложенного файла: «КП №900455.pdf», «kp_muffle_….docx». */
+const DOC_FILES: Array<{ name: string; pattern: RegExp }> = [
+    { name: 'КП отправлено', pattern: /(?:^|[^а-яё])т?кп(?![а-яё])|(?:^|[^a-z])kp(?![a-z])|коммерческ/i },
+    { name: 'счёт выставлен', pattern: /(?:^|[^а-яё])сч[её]т(?![а-яё])/i },
+    { name: 'договор отправлен', pattern: /договор/i },
+];
+
+/** С этого дня ОКК читает папку «Отправленные»; раньше наших писем в базе почти нет. */
+const SENT_MAIL_SINCE = '2026-10-05';
+
+/** Настоящий документ, а не картинка подписи. */
+const DOCUMENT_FILE = /\.(?:pdf|docx?|xlsx?|rtf)$/i;
+
+/** Письмо несёт документ: он назван в имени файла или в тексте письма с вложенным файлом. */
+function carries(m: MailMessage, pattern: RegExp): boolean {
+    if (m.direction !== 'out' || !m.at) return false;
+    if (m.attachments.some((a) => pattern.test(a.name))) return true;
+    return (
+        m.attachments.some((a) => DOCUMENT_FILE.test(a.name)) &&
+        visibleBody(m).text.split('\n').some((row) => pattern.test(row) && /влож|прикреп|прилаг|высыла|направля|отправля/i.test(row))
+    );
+}
+
+/**
+ * Что отправлено клиенту. Факт — только наше письмо с самим файлом (владелец
+ * 15.12.2026: «КП отправлено — значит, должно быть письмо с отправленным КП»).
+ * Запись менеджера без такого письма — не факт, так и пишем.
+ */
+export function sentDocuments(
+    entries: Array<{ at: string | null; text: string }>,
+    messages: MailMessage[],
+    orderCreatedAt?: string | null,
+): string[] {
+    const out: string[] = [];
+    DOC_FILES.forEach((doc, i) => {
+        const days = messages
+            .filter((m) => carries(m, doc.pattern))
+            .sort((a, b) => new Date(b.at as string).getTime() - new Date(a.at as string).getTime())
+            .map((m) => moscow(m.at).slice(0, 10));
+        if (days.length) {
+            out.push(`${doc.name}: да, письмом с файлом ${Array.from(new Set(days)).slice(0, 3).join(', ')}`);
+            return;
+        }
+        const noted = entries
+            .filter((e) => DONE_STEPS[i].pattern.test(e.text))
+            .map((e) => e.at?.slice(0, 10) ?? '');
+        const ru = (days: string[]) => Array.from(new Set(days)).slice(0, 3).map((d) => d.split('-').reverse().join('.')).join(', ');
+        const checkable = noted.filter((d) => d >= SENT_MAIL_SINCE);
+        if (noted.length && !checkable.length) {
+            out.push(`${doc.name}: по записи менеджера ${ru(noted.filter(Boolean)) || 'без даты'}; проверить письмом нельзя — отправленные письма хранятся с ${ru([SENT_MAIL_SINCE])}`);
+        } else if (checkable.length) {
+            out.push(`${doc.name}: НЕ подтверждено — менеджер записал это ${ru(checkable)}, но письма клиенту с файлом нет`);
+        } else if (i === 0 && orderCreatedAt && String(orderCreatedAt).slice(0, 10) < SENT_MAIL_SINCE) {
+            out.push(`${doc.name}: неизвестно — заказ старый, отправленные письма хранятся с ${ru([SENT_MAIL_SINCE])}; недоработкой это не считай`);
+        } else if (i === 0) {
+            out.push(`${doc.name}: нет ни письма клиенту с файлом КП, ни записи об отправке`);
+        }
+    });
+    return out;
 }
 
 /** Дата записи комментария; у ручных записей без времени — только день. */
@@ -139,6 +204,46 @@ function nextContact(value: unknown): string | null {
     const day = String(value).slice(0, 10);
     const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
     return day < today ? `${day} — дата уже прошла, контакт просрочен` : day;
+}
+
+/**
+ * Переписка для Анны: свежие сверху, без цитат и писем роботов.
+ *
+ * До 15.12.2026 Анна писем не видела вовсе и писала «клиент не выходит на
+ * связь», когда его ответ лежал в почте (разбор фокуса, заказы 54589, 900638).
+ */
+export function renderLetters(messages: MailMessage[]): { text: string; shown: number; total: number } {
+    const letters = messages
+        .filter((m) => m.at && !(m.direction === 'in' && isNoReplyAddress(m.from ?? '')))
+        .sort((a, b) => new Date(b.at as string).getTime() - new Date(a.at as string).getTime());
+    const shown = letters.slice(0, MAX_LETTERS);
+    const text = shown
+        .map((m, i) => {
+            const who = m.direction === 'in' ? `ОТ КЛИЕНТА (${m.fromName || m.from || 'адрес неизвестен'})` : 'ОТ НАС клиенту';
+            const body = visibleBody(m).text.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+            const files = m.attachments.map((a) => a.name).filter(Boolean).slice(0, 6);
+            return [
+                `### ${i === 0 ? 'ПОСЛЕДНЕЕ ПИСЬМО' : `Письмо ${i + 1}`} — ${moscow(m.at)}, ${who}`,
+                `Тема: ${m.subject || 'без темы'}`,
+                files.length ? `Вложения: ${files.join(', ')}` : null,
+                body ? clip(body, i < 3 ? FRESH_LETTER_CHARS : OLD_LETTER_CHARS) : '(текста в письме нет)',
+            ]
+                .filter(Boolean)
+                .join('\n');
+        })
+        .join('\n\n');
+    return { text: text || 'Писем по заказу нет.', shown: shown.length, total: letters.length };
+}
+
+/** Последним написал клиент, и после его письма ни ответа, ни разговора — день письма. */
+export function unansweredLetter(messages: MailMessage[], lastTalkAt: string | null): string | null {
+    const time = (iso: string) => new Date(iso).getTime();
+    const last = messages
+        .filter((m) => m.at && !(m.direction === 'in' && isNoReplyAddress(m.from ?? '')))
+        .sort((a, b) => time(b.at as string) - time(a.at as string))[0];
+    if (!last || last.direction !== 'in') return null;
+    if (lastTalkAt && time(lastTalkAt) > time(last.at as string)) return null;
+    return new Date(last.at as string).toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
 }
 
 function line(label: string, value: unknown): string | null {
@@ -161,6 +266,8 @@ export interface InsightInput {
     /** Звонки: всего привязано / живых разговоров / показано модели. */
     callStats: { total: number; live: number; shown: number };
     lastLiveCallAt: string | null;
+    /** День последнего письма клиента, если после него мы не писали и не говорили. */
+    unansweredLetter: string | null;
 }
 
 /** Всё, что нужно Анне по заказу. null — заказа в нашей базе нет. */
@@ -173,7 +280,7 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
                 'customer_name', 'contragent_name', 'manager_id', 'fio', 'dolzhnost', 'lpr',
                 'gorod_dostavki_menedzheram_op',
                 'kogda_vam_nuzhno_chtoby_oborudovanie_uzhe_stoyalo', 'data_kontakta',
-                'prichina_otmeny_text', '"managerComment"', '"statusComment"', '"customerComment"',
+                'prichina_otmeny_text', 'srok_izgot:raw_payload->customFields->>srok_izgot', '"managerComment"', '"statusComment"', '"customerComment"',
             ].join(', '),
         )
         .eq('order_id', orderId)
@@ -182,7 +289,7 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
     if (!order) return null;
     const o = order as any;
 
-    const [statusNames, managersRes, callsRaw, events, requisites, ordersCountRes] = await Promise.all([
+    const [statusNames, managersRes, callsRaw, events, requisites, ordersCountRes, mail] = await Promise.all([
         loadStatusNames(),
         supabase.from('managers').select('id, first_name, last_name'),
         callsOfOrder(orderId),
@@ -191,6 +298,9 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
         o.customer_id
             ? supabase.from('orders').select('order_id', { count: 'exact', head: true }).eq('customer_id', o.customer_id)
             : Promise.resolve({ count: null } as any),
+        // Та же переписка, что в карточке заказа. Почта не загрузилась — это
+        // ошибка: сводка «писем нет» хуже, чем прежняя сводка.
+        loadOrderThreads({ orderNumber: String(o.number ?? ''), orderId: Number(o.order_id), viewer: 'anna', limit: 20, strict: true }),
     ]);
 
     const managers = ((managersRes as any).data ?? []) as Array<{ id: number; first_name: string | null; last_name: string | null }>;
@@ -213,7 +323,8 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
         line('Должность контактного лица', o.dolzhnost),
         line('Город / место доставки', o.gorod_dostavki_menedzheram_op),
         line('Когда клиенту нужно оборудование', o.kogda_vam_nuzhno_chtoby_oborudovanie_uzhe_stoyalo),
-        line('Следующий контакт назначен на', nextContact(o.data_kontakta)),
+        line('Следующий контакт назначен на (дату поставил менеджер, это не договорённость с клиентом)', nextContact(o.data_kontakta)),
+        line('Срок изготовления, дней', o.srok_izgot),
         line('Причина отмены', o.prichina_otmeny_text),
         line('Менеджер заказа (наш сотрудник)', orderManager ? [orderManager.last_name, orderManager.first_name].filter(Boolean).join(' ') : null),
         line('Заказов у этого покупателя всего', (ordersCountRes as any)?.count ?? null),
@@ -231,8 +342,8 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
     const comments = parseComment(o.managerComment, new Date(), o.created_at).slice(0, MAX_COMMENT_ENTRIES);
     // Что уже сделано по заказу — отдельной строкой: иначе Анна советовала
     // «выставить счёт, как просил клиент» по заявке, на которую КП отправляли трижды.
-    const doneSteps = alreadyDone(comments);
-    if (doneSteps) facts.push(`- Уже сделано (по комментарию менеджера): ${doneSteps}`);
+    const allLetters = mail.threads.flatMap((t) => t.messages);
+    facts.push(...sentDocuments(comments, allLetters, o.created_at).map((x) => `- ${x}`));
 
     const commentText = comments.length
         ? comments.map((c) => `- ${commentDate(c.at)}: ${c.text}`).join('\n')
@@ -249,6 +360,15 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
             const to = statusNames.get(String(formatEventValue(e.newValue))) || formatEventValue(e.newValue);
             return `- ${moscow(e.occurredAt)}: статус «${from}» → «${to}»`;
         });
+
+    // ── Переносы даты контакта: видно, на какой день стоял звонок и сделан ли он.
+    const dateMoves = events
+        .filter((e: any) => String(e.field) === 'custom_data_kontakta')
+        .sort((a: any, b: any) => String(b.occurredAt).localeCompare(String(a.occurredAt)))
+        .slice(0, MAX_DATE_MOVES)
+        .map((e: any) => `- ${moscow(e.occurredAt)}: с «${formatEventValue(e.oldValue) || 'не стояла'}» на «${formatEventValue(e.newValue) || 'снята'}»`);
+
+    const letters = renderLetters(allLetters);
 
     // ── Звонки: только живые разговоры, свежие сверху ────────────────────────
     const calls = collapseCalls(callsRaw);
@@ -282,6 +402,11 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
         : 'Живых разговоров по заказу нет.';
 
     const skippedOld = live.length - shown.length;
+    facts.push(`- Последний живой разговор с клиентом: ${live[0] ? moscow(live[0].call.startedAt) : 'не было ни одного'}`);
+    if (live[0]) {
+        const after = calls.filter((c) => c.startedAt > live[0].call.startedAt).length;
+        facts.push(`- Звонков после последнего живого разговора (недозвоны и автоответчики): ${after}`);
+    }
 
     const userPrompt = [
         `Сегодня: ${moscow(new Date().toISOString()).slice(0, 10)}`,
@@ -295,9 +420,15 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
         '## СМЕНЫ СТАТУСА (свежие сверху)',
         history.length ? history.join('\n') : 'нет',
         '',
+        '## ПЕРЕНОСЫ ДАТЫ СЛЕДУЮЩЕГО КОНТАКТА (свежие сверху)',
+        dateMoves.length ? dateMoves.join('\n') : 'нет',
+        '',
         `## РАЗГОВОРЫ С КЛИЕНТОМ (свежие сверху; привязано звонков ${calls.length}, живых разговоров ${live.length}${skippedOld > 0 ? `, ещё ${skippedOld} старых не показаны` : ''})`,
         'Метки «Менеджер:» и «Клиент:» ставит распознавание речи и часто путает — кто говорит, определяй по смыслу.',
         callText,
+        '',
+        `## ПЕРЕПИСКА С КЛИЕНТОМ (свежие сверху; всего писем ${letters.total}, показано ${letters.shown})`,
+        letters.text,
     ].join('\n');
 
     return {
@@ -308,5 +439,6 @@ export async function buildInsightInput(orderId: number): Promise<InsightInput |
         customerOrdersCount: (ordersCountRes as any)?.count ?? null,
         callStats: { total: calls.length, live: live.length, shown: shown.length },
         lastLiveCallAt: live[0]?.call.startedAt ?? null,
+        unansweredLetter: unansweredLetter(allLetters, live[0]?.call.startedAt ?? null),
     };
 }
