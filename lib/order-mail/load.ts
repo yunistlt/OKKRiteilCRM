@@ -1,5 +1,7 @@
 import { supabase } from '@/utils/supabase';
 import { htmlToPlainText } from '@/lib/email/html-text';
+import { letterMarks } from '@/lib/email/letter-marks';
+import { loadElenaLettersByOrder } from '@/lib/leads/elena-letters';
 import { buildThreads, parseReferences, type MailMessage, type MailThread } from './thread';
 
 /**
@@ -70,7 +72,7 @@ export async function loadOrderThreads(params: {
         `subject.ilike.%/${number}]%`,
     ].filter(Boolean) as string[];
 
-    const [incomingRes, sentRes, mailboxRes, readsRes, threadsRes] = await Promise.all([
+    const [incomingRes, sentRes, mailboxRes, readsRes, threadsRes, elenaLetters] = await Promise.all([
         supabase
             .from('incoming_emails')
             .select('id, message_id, in_reply_to, email_refs, subject, from_email, from_name, to_email, to_emails, cc_emails, received_at, body_text, body_html, attachments_meta')
@@ -79,7 +81,7 @@ export async function loadOrderThreads(params: {
             .limit(limit),
         supabase
             .from('order_email_sends')
-            .select('id, message_id, subject, to_email, cc_emails, created_at, body_text, body_html, appended_to_sent')
+            .select('id, message_id, subject, to_email, cc_emails, created_at, body_text, body_html, appended_to_sent, tracked, opened_at, catalog_at')
             .eq('order_number', number)
             .order('created_at', { ascending: false })
             .limit(limit),
@@ -98,6 +100,7 @@ export async function loadOrderThreads(params: {
             .from('order_mail_threads')
             .select('thread_key, state')
             .eq('order_number', number),
+        loadElenaLettersByOrder(orderId),
     ]);
 
     const failed = [incomingRes, sentRes, mailboxRes].find((res) => res.error);
@@ -159,6 +162,7 @@ export async function loadOrderThreads(params: {
             // Первые минуты копия честно едет в ящик фоном — о них не говорим.
             sentCopyMissing: row.appended_to_sent === false
                 && Date.now() - new Date(row.created_at ?? 0).getTime() > 15 * 60_000,
+            marks: letterMarks(row),
         };
         if (row.message_id) ourMessageIds.set(String(row.message_id).replace(/^<|>$/g, '').toLowerCase(), sent);
         messages.push(sent);
@@ -191,6 +195,29 @@ export async function loadOrderThreads(params: {
             attachments: attachmentsOf(row.attachments_meta),
             sourceId: String(row.id),
             read: true,
+        });
+    }
+
+    // Письма Елены с сайта: текст она не хранит, показываем сам факт и отметки.
+    for (const letter of elenaLetters) {
+        messages.push({
+            key: `elena:${letter.id}`,
+            direction: 'out',
+            messageId: null,
+            inReplyTo: null,
+            references: [],
+            subject: letter.subject,
+            from: null,
+            fromName: 'Елена',
+            to: letter.to,
+            toAll: addressList(null, letter.to),
+            cc: [],
+            at: letter.at,
+            body: `Елена отправила письмо с сайта: ${letter.title.toLowerCase()}.`,
+            attachments: [],
+            sourceId: letter.id,
+            read: true,
+            marks: letter.marks,
         });
     }
 

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { reopenSessionForLead, shouldReopenSessionForLead } from '@/lib/leads/reopen-session';
 import { supabase } from '@/utils/supabase';
 import nodemailer from 'nodemailer';
+import { withOpenMarks } from '@/lib/email/open-marks';
+import { catalogButtonHtml } from '@/lib/templates/signature';
 import { checkRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
@@ -79,6 +81,7 @@ function buildEmailHtml(products: (ProductItem | string)[]): string {
           <a href="https://zmktlt.ru" style="display:inline-block;background:#10b981;color:#fff;text-decoration:none;padding:12px 28px;border-radius:10px;font-size:14px;font-weight:600;">
             Вернуться на сайт →
           </a>
+          <p style="margin:16px 0 0;">${catalogButtonHtml}</p>
           <p style="margin:24px 0 0;font-size:13px;color:#94a3b8;line-height:1.6;">
             Если у вас есть технические вопросы или нужен расчёт — просто ответьте на это письмо, я подберу подходящие модели.<br><br>
             С уважением,<br><strong>Елена</strong><br>Продуктолог ЗМК
@@ -167,13 +170,13 @@ export async function POST(req: Request) {
         }
 
         // Save the request to DB
-        await supabase.from('widget_wishlist_requests').insert({
+        const { data: request } = await supabase.from('widget_wishlist_requests').insert({
             visitor_id: visitorId ?? null,
             session_id: sessionId,
             email: safeEmail,
             products: safeProducts,
             status: 'pending',
-        });
+        }).select('id').single();
 
         // Передаём email в чат и помечаем сессию — Семён-Архивариус создаст лид в RetailCRM
         if (sessionId) {
@@ -202,7 +205,8 @@ export async function POST(req: Request) {
                 from: `"Елена (ЗМК)" <${smtpUser}>`,
                 to: safeEmail,
                 subject: 'Ваш список просмотренных товаров ЗМК',
-                html: buildEmailHtml(safeProducts),
+                // Запись не создалась — письмо всё равно уходит, просто без отметки об открытии.
+                html: request ? withOpenMarks(buildEmailHtml(safeProducts), request.id) : buildEmailHtml(safeProducts),
             });
 
             await supabase
@@ -210,6 +214,7 @@ export async function POST(req: Request) {
                 .update({ status: 'sent' })
                 .eq('email', safeEmail)
                 .eq('status', 'pending');
+            if (request) await supabase.from('widget_wishlist_requests').update({ tracked: true }).eq('id', request.id);
         }
 
         return NextResponse.json({ success: true }, { headers: CORS_HEADERS });

@@ -14,6 +14,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Mail, Phone, Loader, Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { FormError } from '@/components/ui/FormError';
+import LetterMarksLine from '@/components/LetterMarksLine';
+import type { LetterMarks } from '@/lib/email/letter-marks';
 
 export type ContactPhone = { value: string; label: string };
 export type ContactEmail = { value: string; label: string };
@@ -24,7 +26,11 @@ export type ContactLogEvent = {
     by: string | null;
     nextContactAt?: string | null;
     answered?: boolean;
+<<<<<<< HEAD
     phone?: string | null;
+=======
+    marks?: LetterMarks | null;
+>>>>>>> origin/main
 };
 
 const KIND_LABEL: Record<ContactLogEvent['kind'], string> = {
@@ -550,6 +556,7 @@ export default function ClientContactPanel({
                                     {event.kind === 'note' && event.nextContactAt && (
                                         <span className="text-gray-500"> · следующий контакт {ruDate(event.nextContactAt)}</span>
                                     )}
+                                    {event.marks && <LetterMarksLine marks={event.marks} />}
                                 </span>
                                 {event.by && <span className="shrink-0 text-gray-500">{event.by}</span>}
                             </div>

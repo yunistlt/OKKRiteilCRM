@@ -34,11 +34,27 @@ const CATALOG_URL = `${(process.env.NEXT_PUBLIC_APP_URL || 'https://okk.zmksoft.
 const CATALOG_LABEL = 'ПОСМОТРИТЕ НАШ КАТАЛОГ ПРОДУКЦИИ';
 
 /** Кнопка каталога: в письме — настоящей кнопкой, в простом тексте — строкой. */
-const catalogButtonHtml = `<a href="${CATALOG_URL}" `
+export const catalogButtonHtml = `<a href="${CATALOG_URL}" `
     + 'style="display:inline-block;padding:10px 18px;background:#1d4ed8;color:#ffffff;'
     + 'font-weight:700;font-size:13px;letter-spacing:.3px;text-decoration:none">'
     + `${CATALOG_LABEL}</a>`;
 const catalogLineText = `${CATALOG_LABEL}: ${CATALOG_URL}`;
+
+/**
+ * Каталог по умолчанию (владелец 15.12.2026: «каталог должен быть во всех
+ * письмах»). Стоит в самой отправке: забыли в тексте — ОКК добавит сама, уже
+ * есть — второй не ставим. Каталог из процитированного старого письма не в счёт.
+ */
+export function withCatalog(html: string): string {
+    const own = html
+        .replace(/<blockquote[\s\S]*<\/blockquote>/gi, '')
+        // Форма ответа цитирует строками «> текст».
+        .split(/<br\s*\/?>|<\/?p[^>]*>|\n/i)
+        .filter((line) => !/^\s*(&gt;|>)/.test(line))
+        .join('\n');
+    if (own.includes('/katalog')) return html;
+    return `${html.trimEnd()}<br><br>${catalogButtonHtml}`;
+}
 
 export type Signature = { text: string; html: string };
 

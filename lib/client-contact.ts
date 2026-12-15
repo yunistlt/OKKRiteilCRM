@@ -16,6 +16,7 @@ import { supabase } from '@/utils/supabase';
 import { sendTrackedEmail } from '@/lib/email';
 import { isNoReplyAddress, splitAddresses } from '@/lib/order-mail/recipients';
 import { decodeHtmlEntities } from '@/lib/email/html-text';
+import { letterMarks, type LetterMarks } from '@/lib/email/letter-marks';
 import { writeClientHistory } from '@/lib/own-crm/client-history';
 import { ownPhoneFailure } from '@/lib/calls/own-phone';
 
@@ -134,6 +135,7 @@ export async function sendClientLetter(input: {
         body_html: input.html,
         body_text: htmlToText(input.html),
         message_id: result.messageId ?? null,
+        tracked: Boolean(result.messageId),
         appended_to_sent: Boolean(result.appendedToSent || result.appendQueued),
         sent_by: input.sentBy,
         client_key: input.clientKey ?? null,
@@ -223,8 +225,13 @@ export type ClientContactEvent = {
     nextContactAt?: string | null;
     /** Для звонка — дозвонились ли. */
     answered?: boolean;
+<<<<<<< HEAD
     /** Для звонка — куда звонили: по нему отмечают «не тот номер». */
     phone?: string | null;
+=======
+    /** Для письма — открыл ли клиент; null — письмо ушло без отметки. */
+    marks?: LetterMarks | null;
+>>>>>>> origin/main
 };
 
 function duration(seconds: number | null): string {
@@ -243,7 +250,7 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             .limit(limit),
         supabase
             .from('client_email_sends')
-            .select('to_email, subject, sent_by, created_at')
+            .select('to_email, subject, sent_by, created_at, tracked, opened_at, catalog_at')
             .eq('client_id', clientId)
             .order('created_at', { ascending: false })
             .limit(limit),
@@ -309,6 +316,7 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             kind: 'letter' as const,
             text: `Письмо на ${l.to_email}: «${l.subject}»`,
             by: l.sent_by ?? null,
+            marks: letterMarks(l),
         })),
         ...((requestsRes.data ?? []) as any[])
             .filter((j) => !(j.status === 'completed' && j.result?.ok))
