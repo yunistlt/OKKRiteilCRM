@@ -63,6 +63,7 @@ describe('каталог в письме', () => {
         expect(count(withCatalog('<p>Добрый день!</p>'))).toBe(1);
         expect(count(withCatalog(withSignature('<p>Добрый день!</p>', await managerSignature(119), true)))).toBe(1);
         expect(count(withCatalog('<p>Ответ</p><blockquote><a href="https://okk.zmksoft.com/katalog">старое</a></blockquote>'))).toBe(2);
+        expect(count(withCatalog('Ответ<br>&gt; КАТАЛОГ: <a href="https://okk.zmksoft.com/katalog">старое</a>'))).toBe(2);
     });
 
     it('своя подпись модели не удваивается', async () => {

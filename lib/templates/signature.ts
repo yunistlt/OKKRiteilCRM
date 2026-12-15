@@ -46,7 +46,12 @@ const catalogLineText = `${CATALOG_LABEL}: ${CATALOG_URL}`;
  * есть — второй не ставим. Каталог из процитированного старого письма не в счёт.
  */
 export function withCatalog(html: string): string {
-    const own = html.replace(/<blockquote[\s\S]*<\/blockquote>/gi, '');
+    const own = html
+        .replace(/<blockquote[\s\S]*<\/blockquote>/gi, '')
+        // Форма ответа цитирует строками «> текст».
+        .split(/<br\s*\/?>|<\/?p[^>]*>|\n/i)
+        .filter((line) => !/^\s*(&gt;|>)/.test(line))
+        .join('\n');
     if (own.includes('/katalog')) return html;
     return `${html.trimEnd()}<br><br>${catalogButtonHtml}`;
 }
