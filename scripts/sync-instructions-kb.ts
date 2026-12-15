@@ -13,6 +13,7 @@
  *
  * Запускать после правки инструкций:
  *   npx tsx scripts/sync-instructions-kb.ts
+ *   npx tsx scripts/sync-instructions-kb.ts --slug=instruction:client-development   # только названные, через запятую
  */
 import { config } from 'dotenv';
 config({ path: '.env.local' });
@@ -64,8 +65,12 @@ async function main() {
 
     const instructions = (data ?? []) as any[];
     let written = 0;
+    const only = (process.argv.find((a) => a.startsWith('--slug='))?.split('=')[1] ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    const missing = only.filter((x) => !instructions.some((i) => i.slug === x));
+    if (missing.length) throw new Error(`нет такой инструкции: ${missing.join(', ')}`);
 
     for (const instruction of instructions) {
+        if (only.length && !only.includes(instruction.slug)) continue;
         const chunks = splitIntoSections(instruction.slug, instruction.title, instruction.content);
 
         for (const chunk of chunks) {
