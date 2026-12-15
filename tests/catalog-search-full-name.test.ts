@@ -49,9 +49,13 @@ vi.mock('@supabase/supabase-js', () => ({
                     filters.push((row) => ilike(String(row[column] ?? ''), pattern));
                     return builder;
                 },
+                // «поле.ilike.образец» через запятую; поле — колонка или raw_data->>skus.
                 or: (expr: string) => {
-                    const parts = expr.split(',').map((part) => part.replace(/^name\.ilike\./, ''));
-                    filters.push((row) => parts.some((p) => ilike(String(row.name ?? ''), p)));
+                    const parts = expr.split(',').map((part) => part.split('.ilike.') as [string, string]);
+                    const value = (row: Row, field: string) => (field === 'raw_data->>skus'
+                        ? JSON.stringify(row.raw_data?.skus ?? null)
+                        : String(row[field] ?? ''));
+                    filters.push((row) => parts.some(([field, p]) => ilike(value(row, field), p)));
                     return builder;
                 },
                 in: () => builder,
@@ -84,9 +88,9 @@ beforeAll(() => {
     ROWS.push(TARGET);
 });
 
-async function search(query: string) {
+async function search(query: string, options: { typing?: boolean } = {}) {
     const { catalogSearch } = await import('@/lib/shtab/lvz');
-    return (await catalogSearch(query, 15)) as any;
+    return (await catalogSearch(query, 15, options)) as any;
 }
 
 describe('поиск по каталогу: полное название', () => {
@@ -107,5 +111,63 @@ describe('поиск по каталогу: полное название', () =
         const found = await search('Шкаф сушильный ШСО-22М ЗМК Комфорт (1962х602х513 мм)');
         expect(found.items[0]?.id).toBe(String(TARGET.id));
         expect(found.weakened).toBe(false);
+    });
+});
+
+/**
+ * Принцип программы завода: все куски запроса обязательны, порядок любой,
+ * недописанное слово годится. Запросы — из лога поиска 1–15.12.2026.
+ */
+describe('поиск по каталогу: как набирают менеджеры', () => {
+    const add = (id: number, name: string, skus: string[] = []) => ROWS.push({
+        id, sku: `ID-${id}`, name, price: 100, meta: { status: '1' }, raw_data: { skus: skus.map((n, i) => ({ id: i, name: n })) },
+    });
+
+    beforeAll(() => {
+        for (let i = 0; i < 600; i++) add(5000 + i, `Шкаф металлический №${i}`);
+        add(22721, 'Шкаф сушильный ШСО-4-33 ЗМК Комфорт');
+        add(23357, 'Шкаф сушильный ШСО-4-33 ЗМК Комфорт (2100х800х500мм)');
+        add(7001, 'Шкаф сушильный ШСО-4-34 ЗМК Комфорт (1900х1200х550 мм)');
+        add(7002, 'Шкаф сушильный Страж 8 ЖТ ЗМК (1900х1200х600 мм)');
+        add(7003, 'Стеллаж SL1 Вираж', ['На 12 пар обуви', 'На 16 пар обуви']);
+        add(7004, 'Стеллаж закрытый (2050х1975х680) для пар обуви');
+        add(7005, 'Шкаф распашной 1735 усиленный');
+    });
+
+    const ids = (found: any) => found.items.map((i: any) => i.id).sort();
+
+    it('«шсо 4 33» — только ШСО-4-33 (заказ 900951)', async () => {
+        const found = await search('шсо 4 33', { typing: true });
+        expect(ids(found)).toEqual(['22721', '23357']);
+        expect(found.weakened).toBe(false);
+    });
+
+    it('недописанное последнее число находит по началу и говорит об этом', async () => {
+        const found = await search('шсо 4 33 21', { typing: true });
+        expect(ids(found)).toEqual(['23357']);
+        expect(found.weakened).toBe(false);
+        expect(found.completedNumber).toBe('21');
+    });
+
+    it('число не в конце запроса дописывать нельзя: «20 пар» не находит 2050', async () => {
+        const found = await search('стеллаж на 20 пар', { typing: true });
+        expect(found.completedNumber).toBeNull();
+        expect(found.missedQuery).toContain('20');
+    });
+
+    it('вне окна поиска (письма, Тамара) число остаётся точным', async () => {
+        expect((await search('шсо 4 33 21')).missedQuery).toContain('21');
+    });
+
+    it('двухбуквенное исполнение участвует в поиске', async () => {
+        expect(ids(await search('1900х1200 ЖТ', { typing: true }))).toEqual(['7002']);
+    });
+
+    it('размер из модификации находится', async () => {
+        expect(ids(await search('вираж 12 пар', { typing: true }))).toEqual(['7003']);
+    });
+
+    it('нужный товар не теряется за первыми 500 строками', async () => {
+        expect(ids(await search('шкаф 1735', { typing: true }))).toEqual(['7005']);
     });
 });

@@ -17,7 +17,7 @@ export async function GET(request: Request) {
         return NextResponse.json({ items: [], note: 'Введите хотя бы три буквы' });
     }
 
-    const found: any = await catalogSearch(query, 15);
+    const found: any = await catalogSearch(query, 15, { typing: true });
     if (found?.available === false) {
         return NextResponse.json({ items: [], unavailable: true, note: String(found.reason || 'Каталог недоступен') });
     }
@@ -48,6 +48,8 @@ export async function GET(request: Request) {
         weakened: Boolean(found.weakened),
         note: found.weakened
             ? `По запросу «${query}» на сайте ничего нет${found.missedQuery ? ` (не нашлось: ${found.missedQuery})` : ''} — показано по «${found.usedQuery}»`
+            : found.completedNumber
+                ? `Точно «${found.completedNumber}» нет — показаны размеры, которые с него начинаются`
             // Три разных сообщения: нет цены вообще — это работа для сайта, а не
             // «цена из витрины» (требование владельца 02.10.2026).
             : items.some((i: any) => i.priceSource === 'none')

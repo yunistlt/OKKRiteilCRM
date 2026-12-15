@@ -3,6 +3,7 @@
 // Создание заказа менеджером. Позиции подбираются прямо из каталога сайта —
 // своей копии товаров у нас нет. Если каталог не отвечает, позицию можно
 // вписать руками: заказ важнее подсказки.
+import { createLatestRequest } from '@/lib/ui/latest-request';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { formatRub, priceSourceLabel } from '@/lib/format';
@@ -59,24 +60,31 @@ export default function NewOrderForm() {
     const [error, setError] = useState<string | null>(null);
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+    const latest = useRef(createLatestRequest());
+
     const search = useCallback(async (text: string) => {
         if (text.trim().length < 3) {
+            latest.current.cancel();
+            setSearching(false);
             setFound([]);
             setCatalogNote(null);
             return;
         }
         setSearching(true);
         try {
-            const response = await fetch(`/api/catalog/search?q=${encodeURIComponent(text.trim())}`);
-            const payload = await response.json();
-            setFound(payload.items || []);
-            setCatalogNote(payload.note || (payload.unavailable ? payload.note : null));
+            const answer = await latest.current.run(async (signal) => {
+                const response = await fetch(`/api/catalog/search?q=${encodeURIComponent(text.trim())}`, { signal });
+                return response.json();
+            });
+            // Опоздавший ответ на начало ввода не затирает список.
+            if (!answer) return;
+            setFound(answer.value.items || []);
+            setCatalogNote(answer.value.note || null);
         } catch {
             setFound([]);
             setCatalogNote('Каталог сайта не ответил — впишите позицию руками');
-        } finally {
-            setSearching(false);
         }
+        setSearching(false);
     }, []);
 
     // Юрлица — те же, что в карточке заказа: справочник витрин RetailCRM.
@@ -256,6 +264,12 @@ export default function NewOrderForm() {
                         <input
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key !== 'Enter') return;
+                                e.preventDefault();
+                                if (timer.current) clearTimeout(timer.current);
+                                search(query);
+                            }}
                             placeholder="Найти товар на сайте — название или часть названия"
                             className="w-full border border-gray-300 px-2 py-1"
                         />

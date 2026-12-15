@@ -145,6 +145,15 @@ export function confusableLike(part: string): string {
         .join('');
 }
 
+/**
+ * Короткие слова, которые ничего не различают: предлоги и единицы измерения.
+ *
+ * Остальные двухбуквенные слова в поиске участвуют: «ЖТ», «БЖ», «дв» — это
+ * исполнение изделия. Раньше выбрасывались все короче трёх знаков, и
+ * «1900х1200 ЖТ» показывало все 1900х1200 подряд (лог поиска, декабрь 2026).
+ */
+const EMPTY_WORDS = new Set(['на', 'из', 'от', 'до', 'по', 'со', 'за', 'во', 'ко', 'об', 'не', 'и', 'мм', 'см', 'кг', 'шт']);
+
 export function catalogQueryParts(query: string): { models: string[]; words: string[] } {
     const text = normalizeDashes(String(query ?? '')).toLowerCase().replace(/\u00a0/g, ' ');
 
@@ -184,12 +193,12 @@ export function catalogQueryParts(query: string): { models: string[]; words: str
      * вираж эконом пар». Количество пар — это и есть обозначение изделия,
      * терять его нельзя.
      *
-     * Предлоги («на», «из», «от») отсеиваются по-прежнему: они не цифры и
-     * короче трёх знаков.
+     * Предлоги («на», «из», «от») отсеиваются списком EMPTY_WORDS.
      */
     const words = text
         .split(/[^a-zа-яё0-9]+/i)
-        .filter((word) => (word.length >= 3 || /^\d+$/.test(word))
+        .filter((word) => (word.length >= 2 || /^\d+$/.test(word))
+            && !EMPTY_WORDS.has(word)
             && !models.some((model) => model.includes(word)));
 
     return { models: Array.from(new Set(models)).slice(0, 4), words: Array.from(new Set(words)).slice(0, 6) };
@@ -204,11 +213,11 @@ export function catalogQueryParts(query: string): { models: string[]; words: str
  * Буквенные классы написаны явно ([а-яё]): `\w` и `\b` в JS кириллицу не
  * видят, и правило молча не срабатывало бы на русских названиях.
  */
-function looseRegex(part: string): RegExp {
+function looseRegex(part: string, unfinished = false): RegExp {
     const body = normalizeForMatch(part)
         .split(/[^a-zа-яё0-9]+/i)
         .filter(Boolean)
-        .map((chunk) => {
+        .map((chunk, index, chunks) => {
             const safe = chunk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             /**
              * Число из запроса ищем числом целиком, а не куском другого числа.
@@ -219,16 +228,20 @@ function looseRegex(part: string): RegExp {
              * менеджер считал это ответом на свой запрос (Ирина Гордеева
              * 22.10.2026). Теперь сказанное число либо есть, либо его нет.
              */
-            return /^\d+$/.test(chunk) ? `(?<!\\d)${safe}(?!\\d)` : safe;
+            if (!/^\d+$/.test(chunk)) return safe;
+            // Число ещё дописывают («22м 8» на пути к «22м 800») — достаточно,
+            // чтобы число в названии с него начиналось.
+            const open = unfinished && index === chunks.length - 1;
+            return `(?<!\\d)${safe}${open ? '' : '(?!\\d)'}`;
         })
         .join('[^a-zа-яё0-9]*');
     return new RegExp(body || '(?!)', 'i');
 }
 
 /** Все ли куски запроса действительно есть в названии. */
-function matchesAllParts(name: string, parts: string[]): boolean {
+function matchesAllParts(name: string, parts: string[], unfinished?: string): boolean {
     const folded = normalizeForMatch(name);
-    return parts.every((part) => looseRegex(part).test(folded));
+    return parts.every((part) => looseRegex(part, part === unfinished).test(folded));
 }
 
 /**
@@ -316,7 +329,12 @@ function rankCatalogRows(rows: any[], query: string, parts: string[], take: numb
     return unique.slice(0, take).map((hit) => hit.row);
 }
 
-export async function catalogSearch(query: string, limit = 15): Promise<Record<string, unknown>> {
+export async function catalogSearch(
+    query: string,
+    limit = 15,
+    /** Запрос набирают прямо сейчас: последнее число может быть недописано. */
+    options: { typing?: boolean } = {},
+): Promise<Record<string, unknown>> {
     if (!marketingConfigured()) {
         return { available: false, reason: `Каталог не подключён: нет ${URL_KEY} / ${KEY_KEY}` };
     }
@@ -340,7 +358,7 @@ export async function catalogSearch(query: string, limit = 15): Promise<Record<s
          * «И» с отбрасыванием слов с конца, и лишь в конце «ИЛИ» — но выдачу
          * ранжируем на большой выборке, а не на случайной горстке.
          */
-        const search = async (parts: string[], tolerateLookalikes = false) => {
+        const search = async (parts: string[], tolerateLookalikes = false, unfinished?: string) => {
             if (!parts.length) return [] as any[];
             let request = client()
                 .from('marketing_products')
@@ -348,27 +366,29 @@ export async function catalogSearch(query: string, limit = 15): Promise<Record<s
             // Знаки препинания в образце — подстановочными: в каталоге на их
             // месте бывает длинное тире, пробел или ничего.
             /**
-             * База сужает по словам, числа проверяем у себя.
+             * Слова ищем в названии, числа — ещё в артикуле и модификациях.
              *
-             * Размер («20 пар») в названии карточки обычно не написан — он в
-             * модификациях, а по ним база искать не умеет. Поэтому числа из
-             * запроса в условие к базе не ставим, зато ниже требуем их наличия
-             * в названии, артикуле или модификации.
+             * Размер («20 пар») часто написан только в модификациях. Раньше
+             * число в условие к базе не ставили вовсе и проверяли у себя, но
+             * база отдаёт не больше 500 строк, а «шкаф» в каталоге 845 и
+             * «стеллаж» 831: на «шкаф 1810» нужный мог просто не доехать.
              */
-            const words = parts.filter((part) => !/^\d+$/.test(part));
-            const askDatabase = words.length ? words : parts;
-            for (const part of askDatabase) {
-                request = request.ilike('name', `%${tolerateLookalikes ? confusableLike(part) : looseLike(part)}%`);
+            for (const part of parts) {
+                if (/^\d+$/.test(part)) {
+                    request = request.or(`name.ilike.%${part}%,sku.ilike.%${part}%,raw_data->>skus.ilike.%${part}%`);
+                } else {
+                    request = request.ilike('name', `%${tolerateLookalikes ? confusableLike(part) : looseLike(part)}%`);
+                }
             }
             // С запасом: пятнадцать строк выбирает ранжирование, а не порядок базы.
-            const { data, error } = await request.limit(askDatabase.length === parts.length ? 200 : 500);
+            const { data, error } = await request.limit(500);
             if (error) throw new Error(error.message);
             /**
              * Что отдала база — просеиваем у себя: образец нарочно шире
              * сказанного (знаки и буквы-двойники стоят подстановками), а
              * показывать надо только то, где есть ВСЁ названное.
              */
-            return ((data ?? []) as any[]).filter((row) => matchesAllParts(searchHaystack(row), parts));
+            return ((data ?? []) as any[]).filter((row) => matchesAllParts(searchHaystack(row), parts, unfinished));
         };
 
         /**
@@ -379,13 +399,14 @@ export async function catalogSearch(query: string, limit = 15): Promise<Record<s
          * сушильный ШСO 02 (1880х820х620мм)» с латинской «O» так и не покажется
          * — а менеджеру нужен был именно он.
          */
-        const searchBoth = async (parts: string[]) => {
-            const [exact, tolerant] = await Promise.all([search(parts), search(parts, true)]);
+        const searchBoth = async (parts: string[], unfinished?: string) => {
+            const [exact, tolerant] = await Promise.all([search(parts, false, unfinished), search(parts, true, unfinished)]);
             const seen = new Set(exact.map((row) => String(row.id)));
             return [...exact, ...tolerant.filter((row) => !seen.has(String(row.id)))];
         };
 
-        const attempts: string[][] = [];
+        const attempts: Array<{ parts: string[]; unfinished?: string }> = [];
+        const attempt = (parts: string[], unfinished?: string) => attempts.push({ parts, unfinished });
         /**
          * Сначала — запрос целиком, как написан.
          *
@@ -396,8 +417,26 @@ export async function catalogSearch(query: string, limit = 15): Promise<Record<s
          * к попыткам по частям.
          */
         const whole = normalizeDashes(query).trim();
-        if (whole.length >= 4 && /[^a-zа-яё0-9]/i.test(whole)) attempts.push([whole]);
-        if (models.length || words.length) attempts.push([...models, ...words]);
+        if (whole.length >= 4 && /[^a-zа-яё0-9]/i.test(whole)) attempt([whole]);
+        const everything = [...models, ...words];
+        attempt(everything);
+        /**
+         * Последнее число недописано: «22м 8» на пути к «22м 800».
+         *
+         * Так ищет и программа завода: все куски запроса обязательны, но
+         * подходят и началом слова. Здесь это разрешено только последнему
+         * числу и только когда целиком оно не нашлось — иначе «20 пар» снова
+         * показывало бы изделия с габаритом 2050 (жалоба 22.10.2026).
+         */
+        const typed = normalizeDashes(query).toLowerCase().trim();
+        const unfinished = options.typing && /\d$/.test(typed)
+            ? everything.find((part) => typed.endsWith(part))
+            : undefined;
+        if (unfinished) attempt(everything, unfinished);
+        // Двухбуквенное слово могло быть опечаткой — без него ищем раньше,
+        // чем начнём отбрасывать значимые слова с конца.
+        const longWords = words.filter((word) => word.length >= 3 || /^\d+$/.test(word));
+        if (longWords.length < words.length && models.length + longWords.length) attempt([...models, ...longWords]);
         /**
          * Отбрасываем слова с конца: лишнее слово в вводе не должно ронять поиск.
          *
@@ -407,27 +446,28 @@ export async function catalogSearch(query: string, limit = 15): Promise<Record<s
          * 82 карточки, и размер из запроса больше не учитывался (09.12.2026).
          */
         for (let drop = 1; drop < words.length; drop++) {
-            attempts.push([...models, ...words.slice(0, words.length - drop)]);
+            attempt([...models, ...words.slice(0, words.length - drop)]);
         }
-        if (models.length) attempts.push(models);
+        if (models.length) attempt(models);
         if (models.length) {
             // Модель по частям: «ршс-3-6» → «ршс-3» (в каталоге бывает другой разделитель).
             for (const model of models) {
                 const head = model.split(/[-.x×]/).slice(0, 2).join('-');
-                if (head.length >= 4) attempts.push([head, ...words.slice(0, 1)]);
+                if (head.length >= 4) attempt([head, ...words.slice(0, 1)]);
             }
         }
 
         let rows: any[] = [];
-        for (const parts of attempts) {
-            rows = await searchBoth(parts);
-            if (rows.length) break;
+        let completed: string | undefined;
+        for (const { parts, unfinished: open } of attempts) {
+            rows = await searchBoth(parts, open);
+            if (rows.length) { completed = open; break; }
         }
 
         if (!rows.length) {
             // Последняя попытка — «ИЛИ», как раньше, но с большой выборкой и
             // ранжированием по числу совпавших слов.
-            const all = [...models, ...words];
+            const all = longWords.length || models.length ? [...models, ...longWords] : words;
             const or = all.map((part) => `name.ilike.%${confusableLike(part)}%`).join(',');
             const { data, error } = await client()
                 .from('marketing_products')
@@ -455,7 +495,7 @@ export async function catalogSearch(query: string, limit = 15): Promise<Record<s
         // её модификациями: размер написан в них, и объявлять его ненайденным
         // нельзя, если он там есть.
         const topName = rows.length ? normalizeForMatch(searchHaystack(rows[0])) : '';
-        const matchedParts = allParts.filter((part) => looseRegex(part).test(topName));
+        const matchedParts = allParts.filter((part) => looseRegex(part, part === completed).test(topName));
         const missedParts = allParts.filter((part) => !matchedParts.includes(part));
 
         const cats = await resolveCategories(rows);
@@ -465,6 +505,8 @@ export async function catalogSearch(query: string, limit = 15): Promise<Record<s
             weakened: rows.length > 0 && missedParts.length > 0,
             usedQuery: matchedParts.join(' '),
             missedQuery: missedParts.join(' '),
+            // Число, которое нашлось только началом («8» → «800»).
+            completedNumber: completed ?? null,
             note: 'Цена — снимок на момент импорта витрины, а не актуальный прайс.',
             items: rows.map((d: any) => ({
                 id: String(d.id),
