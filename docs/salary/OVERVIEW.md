@@ -279,8 +279,13 @@ total = base
 66931, 73852) при одном ИНН, и каждый её заказ выглядел первым. Именно на это жаловался ОП в
 августе 2026 — «бот считает моих постоянных клиентов перворазниками».
 
-Кто клиент заказа — представление **`salary_order_client`** (`order_id → client_key`), его читают
-все три RPC: `salary_counted_orders`, `salary_client_deal_counts`, `salary_client_purchase_ordinals`.
+Кто клиент заказа — правило представления **`salary_order_client`** (`order_id → client_key`). Три RPC —
+`salary_counted_orders`, `salary_client_deal_counts`, `salary_client_purchase_ordinals` — с 15.12.2026
+читают не само представление, а функции с тем же правилом, но только для нужных заказов:
+`salary_order_client_for_orders` (заказ → клиент) и `salary_orders_of_clients` (клиент → его заказы).
+Представление считает ключ для всей базы сразу, и открытый месяц не укладывался в лимит 8 с.
+**Меняешь правило — меняй и представление, и `salary_order_client_for_customers`**, затем сверь их
+по всем заказам (`20261215_salary_client_key_scoped.sql`).
 Ключ выбирается по порядку:
 
 1. **группа компаний** — отрицательный номер группы (`-group_id`), если карточка заказа в ней состоит;
