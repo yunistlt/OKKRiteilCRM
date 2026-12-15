@@ -8,25 +8,22 @@
  *  • Менеджер по развитию клиентов видит потребность и решение, но ничего не
  *    нажимает: карточка заказа у него только на просмотр (владелец 15.12.2026).
  *    Передаёт он самим созданием заказа из карточки клиента.
- *  • Спор по отклонённой закрывает владелец или РОП, итог видят все.
+ *  • Решение по заявке окончательное, оспаривания нет (владелец 15.12.2026).
  */
 import { useCallback, useEffect, useState } from 'react';
 
 type Handoff = {
-    state: 'handed' | 'accepted' | 'rejected' | 'disputed';
+    state: 'handed' | 'accepted' | 'rejected';
     need: string | null;
     wokenBy: number;
     toManagerId: number;
     rejectReason: string | null;
-    disputeNote: string | null;
-    arbiterReason: string | null;
 };
 
 const STATE_TEXT: Record<Handoff['state'], string> = {
     handed: 'передана, ждёт решения менеджера',
     accepted: 'принята в работу',
     rejected: 'отклонена как пустая',
-    disputed: 'оспорена, на разборе у ИИ-РОПа',
 };
 
 export default function DevHandoffPanel({
@@ -81,7 +78,6 @@ export default function DevHandoffPanel({
     if (!loaded || !handoff) return null;
 
     const receiver = (Number(viewerManagerId) === handoff.toManagerId || viewerRole === 'admin' || viewerRole === 'rop');
-    const boss = viewerRole === 'admin' || viewerRole === 'rop';
 
     return (
         <div data-train="dev-handoff" className="col-span-full rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
@@ -92,8 +88,6 @@ export default function DevHandoffPanel({
                     <div>Заявка {STATE_TEXT[handoff.state]}.</div>
                     {handoff.need && <div>Потребность: {handoff.need}</div>}
                     {handoff.rejectReason && <div>Причина отклонения: {handoff.rejectReason}</div>}
-                    {handoff.disputeNote && <div>Возражение: {handoff.disputeNote}</div>}
-                    {handoff.arbiterReason && <div>Итог разбора: {handoff.arbiterReason}</div>}
 
                     {handoff.state === 'handed' && receiver && (
                         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -104,14 +98,6 @@ export default function DevHandoffPanel({
                             <button disabled={busy} onClick={() => send({ action: 'reject', reason: text })} className="rounded-lg border border-emerald-700 px-4 py-1.5 text-emerald-800 disabled:opacity-50">
                                 Пустая заявка
                             </button>
-                        </div>
-                    )}
-
-                    {handoff.state === 'disputed' && boss && (
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Решение по спору" className="min-w-[16rem] flex-1 rounded-lg border border-emerald-200 bg-white px-3 py-1.5" />
-                            <button disabled={busy} onClick={() => send({ action: 'settle', verdict: 'accepted', reason: text })} className="rounded-lg bg-emerald-700 px-3 py-1.5 text-white disabled:opacity-50">Засчитать</button>
-                            <button disabled={busy} onClick={() => send({ action: 'settle', verdict: 'rejected', reason: text })} className="rounded-lg border border-emerald-700 px-3 py-1.5 text-emerald-800 disabled:opacity-50">Не засчитывать</button>
                         </div>
                     )}
                 </div>

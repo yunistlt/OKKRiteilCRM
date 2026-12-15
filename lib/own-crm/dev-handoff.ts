@@ -12,7 +12,7 @@
  *      встаёт в «Мой день» этого менеджера. Менеджеру развития заказ после
  *      этого — только просмотр.
  *   3. Менеджер ОП принимает заявку или отклоняет её как пустую (с причиной).
- *   4. Отклонение можно оспорить — его разбирает ИИ-РОП (lib/own-crm/dev-handoff-arbiter.ts).
+ *      Решение окончательное: оспаривания нет (владелец 15.12.2026).
  *
  * ГДЕ ХРАНИТСЯ. Отдельной таблицы нет (закон владельца 13.12.2026: новые
  * таблицы — только с согласования, база и так большая). Каждый шаг — запись
@@ -35,7 +35,7 @@ import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 
 export const HANDOFF_FIELD = 'dev_handoff';
 
-export type HandoffState = 'handed' | 'accepted' | 'rejected' | 'disputed';
+export type HandoffState = 'handed' | 'accepted' | 'rejected';
 
 export type Handoff = {
     orderId: number;
@@ -47,12 +47,9 @@ export type Handoff = {
     state: HandoffState;
     createdAt: string;
     decidedAt: string | null;
-    /** Когда заявка стала принятой (менеджером ОП или арбитром) — для премии. */
+    /** Когда заявка стала принятой — для премии. */
     acceptedAt: string | null;
     rejectReason: string | null;
-    disputeNote: string | null;
-    arbiterVerdict: 'accepted' | 'rejected' | null;
-    arbiterReason: string | null;
 };
 
 /** Шаг передачи в значении записи истории. */
@@ -65,9 +62,6 @@ export type HandoffEvent = {
     client_id?: number | null;
     order_number?: string | null;
     reason?: string;
-    note?: string;
-    verdict?: 'accepted' | 'rejected';
-    by?: string;
 };
 
 type Actor = { managerId: number | null; name: string | null; role: string | null };
@@ -119,26 +113,14 @@ export function foldHandoff(orderId: number, rows: Array<{ new_value: unknown; o
         decidedAt: null,
         acceptedAt: null,
         rejectReason: null,
-        disputeNote: null,
-        arbiterVerdict: null,
-        arbiterReason: null,
     };
     for (const { at, e } of steps) {
         if (at < first.at) continue;
         if (e.code === 'accepted' || e.code === 'rejected') {
-            if (e.verdict) {
-                h.arbiterVerdict = e.verdict;
-                h.arbiterReason = e.by ? `${e.by}: ${e.reason ?? ''}` : e.reason ?? null;
-            } else {
-                h.decidedAt = at;
-                h.rejectReason = e.code === 'rejected' ? e.reason ?? null : null;
-            }
+            h.decidedAt = at;
+            h.rejectReason = e.code === 'rejected' ? e.reason ?? null : null;
             h.state = e.code;
             h.acceptedAt = e.code === 'accepted' ? at : null;
-        } else if (e.code === 'disputed') {
-            h.state = 'disputed';
-            h.disputeNote = e.note ?? null;
-            h.acceptedAt = null;
         }
     }
     return h;
@@ -203,7 +185,6 @@ const STATE_NAMES: Record<HandoffState, string> = {
     handed: 'Передана в работу',
     accepted: 'Принята в работу',
     rejected: 'Отклонена',
-    disputed: 'Отклонение оспорено',
 };
 
 async function cooldownDays(): Promise<number> {
@@ -404,41 +385,4 @@ export async function decideHandoff(params: {
     }
     const next = await handoffForOrder(h.orderId);
     return next ? { ok: true, handoff: next } : { ok: false, reason: 'Решение записано, но не читается' };
-}
-
-/** Менеджер развития оспаривает отклонение — заявка уходит арбитру. */
-export async function disputeHandoff(params: { orderId: number; note: string; actor: Actor }) {
-    const h = await handoffForOrder(params.orderId);
-    if (!h) return { ok: false as const, reason: 'Заказ не передавался менеджером развития' };
-    if (Number(params.actor.managerId) !== h.wokenBy) return { ok: false as const, reason: 'Оспорить может тот, кто передал заявку' };
-    if (h.state !== 'rejected') return { ok: false as const, reason: 'Оспорить можно только отклонённую заявку' };
-    const note = params.note.trim();
-    if (note.length < 10) return { ok: false as const, reason: 'Напишите, почему отклонение неверно' };
-    try {
-        await writeStep(h.orderId, stepOf(h), { code: 'disputed', name: `Отклонение оспорено: ${note}`, note }, { id: params.actor.managerId });
-    } catch (e: any) {
-        return { ok: false as const, reason: e.message };
-    }
-    const next = await handoffForOrder(h.orderId);
-    return next ? { ok: true as const, handoff: next } : { ok: false as const, reason: 'Спор записан, но не читается' };
-}
-
-/** Итог разбора спора: арбитр (ИИ-РОП) или владелец/РОП руками. */
-export async function settleDispute(params: {
-    orderId: number;
-    verdict: 'accepted' | 'rejected';
-    reason: string;
-    by: string;
-    actorId?: number | null;
-}): Promise<Handoff | null> {
-    const h = await handoffForOrder(params.orderId);
-    if (!h || h.state !== 'disputed') return h;
-    const name = `${params.verdict === 'accepted' ? 'Спор решён: заявка засчитана' : 'Спор решён: отклонение верное'} (${params.by}): ${params.reason}`;
-    await writeStep(
-        h.orderId,
-        stepOf(h),
-        { code: params.verdict, name, verdict: params.verdict, reason: params.reason, by: params.by },
-        params.by === 'ИИ-РОП' ? { bot: 'ИИ-РОП' } : { id: params.actorId ?? null, name: params.by },
-    );
-    return handoffForOrder(params.orderId);
 }
