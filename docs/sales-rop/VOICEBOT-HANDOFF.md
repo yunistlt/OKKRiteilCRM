@@ -98,6 +98,9 @@
 
 ## Звонки своим клиентам (15.12.2026)
 
+**Состояние:** список и выдача — в проде (сборка `f5c3c27`), готовится сам. Звонки выключены. Не хватает сценария разговора
+и его стыковки — чек-лист ниже.
+
 | Вопрос | Решение владельца |
 |---|---|
 | Кому | отдельный список, юрлица; не реклама — звоним своим клиентам |
@@ -192,3 +195,43 @@ developers.google.com/assistant/conversation-design/learn-about-conversation.
 - После GPT ещё одна проверка без модели: новых чисел, ссылок и адресов в письме быть не должно.
 - Адрес: продиктованный в звонке, иначе из карточки клиента.
 - Сценарий («напишите на почту», молчание в очереди) в репозитории; на сервере бота — после проверки голосом GPT.
+
+### Где что лежит
+
+| Что | Где |
+|---|---|
+| Отбор клиентов | SQL `sales_client_dev_ready(…, p_for_bot)`, `sales_client_dev_bot_prepare`; `migrations/20261215_client_dev_vasilisa_list.sql` |
+| Список на день, выдача, итог | `lib/sales-rop/voicebot-dev.ts`: `prepareVoicebotDevDay`, `claimDevBotCall`, `saveDevBotResult` |
+| Чистые правила и тексты разбора | `lib/sales-rop/voicebot-dev-rules.ts`: `pickDevCall`, `devHasDemand`, `devRoutingText`, `DEV_FACTS_PROMPT` |
+| Заявка по звонку | `createBotDevLead` в `lib/retailcrm/leads.ts` |
+| Вход сервера бота | `app/api/telphin/voicebot/{claim,result}/route.ts` |
+| Настройки | `voicebot_dev_enabled`, `voicebot_dev_per_day`, `voicebot_dev_greeting`, `voicebot_dev_prompt` — группа «Развитие клиентов» |
+| Показ | «День отдела», строка «Василиса»: `loadVoicebotDay`, `VoicebotRow` |
+| Тесты | `tests/voicebot-dev.test.ts`, `tests/voicebot-dev-result.test.ts` |
+| Справка | `docs/instructions/client-development.md`, раздел «Василиса обзванивает своих клиентов» |
+
+### Правила выдачи
+
+- Пропущенные первыми. Свой клиент — только если свободен хоть один менеджер и у клиента рабочее время.
+- Один звонок на клиента: `dev_bot_called_at` ставится при выдаче, даже если потом не дозвонилась. Повтор — через 90 дней, и Ярославу 90 дней тоже не даём.
+- Номер задачи для сервера = id события `dev_bot_call`. По нему `result` отличает такой звонок от перезвона.
+- Остаток дня не переносится отдельно: утром список собирается заново, непрозвоненные снова проходят отбор.
+- `claim` на проде руками не дёргать: он сразу помечает задачу взятой.
+
+### Посмотреть список на сегодня
+
+```sql
+select dev_bot_rank, dev_candidate->>'client_name', dev_candidate->>'total_summ', dev_bot_called_at
+from sales_client_insight where dev_bot_on = current_date order by dev_bot_rank;
+```
+
+### Осталось, чтобы включить звонки
+
+- [ ] Сценарий: заменить черновик в `voicebot_dev_greeting` и `voicebot_dev_prompt`, разбор — в `DEV_FACTS_PROMPT`.
+- [ ] Виды итога. ОКК понимает `client`, `wrong`, `unknown` и поле `stop`. Виды `need`, `later`, `catalog`, `no_need`, `left`, `mute`,
+      `complaint` и поля `email`, `contact` добавить в `app/api/telphin/voicebot/result/route.ts`, `BotFacts` и `saveDevBotResult`.
+      Иначе они станут `unknown`, и заявка не заведётся.
+- [ ] Карточка для текста: имя контакта, что и в каком году брал, есть ли почта. Сейчас выдача отдаёт только название компании и категории (`devRoutingText`).
+- [ ] `bot.py`: брать `texts.facts`, `texts.silent`, `texts.lead`. Рабочая версия их не читает.
+- [ ] `dispatch.py`: спрашивать `claim?dev=1`. Делать последним, вместе с новым `bot.py`.
+- [ ] Прогон сценария и голда на сервере, затем включить «Василиса звонит своим клиентам» — по слову владельца.
