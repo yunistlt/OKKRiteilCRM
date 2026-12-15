@@ -45,6 +45,9 @@ SCENARIOS = {
         "Время ожидания ввода.",
     ],
 }
+# Другой набор разговоров и задача с текстами — для развития клиентов (development/check.py).
+if os.environ.get("SCENARIOS_FILE"):
+    SCENARIOS = json.loads(Path(os.environ["SCENARIOS_FILE"]).read_text())
 SCENARIO = os.environ.get("SCENARIO", "client")
 ANSWERS = SCENARIOS[SCENARIO]
 BARGE_AT = int(os.environ.get("BARGE_AT", "-1"))
@@ -75,7 +78,9 @@ async def main():
     voices = [client_voice(a) for a in ANSWERS]  # заранее, чтобы не тормозить разговор
     r, w = await asyncio.open_connection("127.0.0.1", int(os.environ.get("BOT_PORT", "9092")))
     call_id = uuid.uuid4()
-    if os.environ.get("EXT"):  # проверка перевода: задача с добавочным менеджера, как от dispatch.py
+    if os.environ.get("TASK_FILE"):
+        (ROOT / "tasks" / f"{call_id}.json").write_text(Path(os.environ["TASK_FILE"]).read_text())
+    elif os.environ.get("EXT"):  # проверка перевода: задача с добавочным менеджера, как от dispatch.py
         (ROOT / "tasks" / f"{call_id}.json").write_text(json.dumps({"task": {"extension": os.environ["EXT"]}}))
     w.write(b"\x01" + struct.pack(">H", 16) + call_id.bytes)
     t0 = time.monotonic()

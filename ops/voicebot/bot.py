@@ -231,13 +231,13 @@ def dial_string(exts: list[str]) -> str:
     return "&".join(f"Local/{e}@vb-mgr/n" for e in exts if re.fullmatch(r"\d{2,6}|sim|busy", e))
 
 
-def llm_facts(dialog: list[dict]) -> dict:
+def llm_facts(dialog: list[dict], prompt: str = FACTS_PROMPT) -> dict:
     """Заявка для менеджера — один раз после звонка, на задержку разговора не влияет."""
     text = "\n".join(f"{'Помощник' if d['who'] == 'bot' else 'Клиент'}: {d['text']}"
                      for d in dialog if d.get("who") in ("bot", "client") and d.get("text"))
     if "Клиент:" not in text:
         return {}
-    return llm_json([{"role": "system", "content": FACTS_PROMPT}, {"role": "user", "content": text}], 300)
+    return llm_json([{"role": "system", "content": prompt}, {"role": "user", "content": text}], 300)
 
 
 # ---------- звонок ----------
@@ -250,6 +250,7 @@ class Call:
         self.route = "sales"        # куда: sales / complaint / shipping
         self.transferring = False   # файлы для Asterisk готовы
         self.task_info: dict = {}
+        self.facts_prompt = FACTS_PROMPT  # у развития клиентов свой разбор итога
         self.facts: dict = {}
         self.inbox: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.log: list[dict] = []
@@ -358,6 +359,7 @@ class Call:
         speaking = bool(prefix)
         buf, pending = bytearray(prefix or b""), bytearray()
         silence = waited = heard = 0.0
+        before = bytearray()  # полсекунды до начала речи: иначе теряется первый звук («снаб» → «ап»)
         while True:
             try:
                 chunk = await asyncio.wait_for(self.inbox.get(), timeout=1.0)
@@ -385,8 +387,9 @@ class Call:
                         self.log.append({"who": "asr_ms", "v": int((time.monotonic() - t) * 1000)})
                         return text
                 elif p > 0.6:
-                    speaking, buf = True, bytearray(piece)
+                    speaking, buf = True, before + piece
                 else:
+                    before = (before + piece)[-SR:]
                     waited += dt
                     if waited >= max_wait:
                         return None
@@ -412,6 +415,7 @@ class Call:
         routing = (texts.get("routing") or "").strip()
         if routing:
             self.system = self.system + "\n\n" + routing
+        self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
         if task:
             (TASKS / f"{self.id}.started").write_text(str(time.time()))
         outcome = "done"
@@ -476,7 +480,7 @@ class Call:
             pump.cancel()
             if not self.facts:
                 try:
-                    self.facts = await asyncio.to_thread(llm_facts, self.log)
+                    self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
                 except Exception as e:  # noqa: BLE001
                     print("заявка не собралась:", e, flush=True)
             self.save(outcome)
@@ -498,7 +502,7 @@ class Call:
                 await self.speak(BUSY)
             return
         try:
-            self.facts = await asyncio.to_thread(llm_facts, self.log)
+            self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
         except Exception as e:  # noqa: BLE001
             print("заявка не собралась:", e, flush=True)
         what = (self.facts or {}).get("summary") or (self.facts or {}).get("product") or "клиент хочет поговорить"
