@@ -1,0 +1,94 @@
+/** Письмо Василисы после звонка: без проверки Claude не уходит, лишнего не обещает, дважды не шлёт. */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { letterDraft, letterHtml, letterKind, letterProblem, validEmail } from '@/lib/sales-rop/vasilisa-letter-rules';
+
+const s = vi.hoisted(() => ({ sent: [] as any[], notes: [] as string[], asked: [] as any[], key: true, card: 'btr@mail.ru' as string | null, answer: null as any }));
+vi.mock('@/utils/anthropic', () => ({
+    isClaudeConfigured: () => s.key,
+    getClaudeClient: () => ({ beta: { messages: { parse: async (q: any) => { s.asked.push(q); if (s.answer instanceof Error) throw s.answer; return s.answer; } } } }),
+}));
+vi.mock('@/utils/supabase', () => ({ supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { email: s.card }, error: null }) }) }) }) } }));
+vi.mock('@/lib/ai-usage', () => ({ AiAgent: {}, recordAiUsage: async () => {} }));
+vi.mock('@/lib/system-jobs', () => ({ enqueueSystemJob: async () => null }));
+vi.mock('@/lib/notify/send', () => ({ sendNotification: async (_c: string, t: string) => { s.notes.push(t); } }));
+vi.mock('@/lib/client-contact', () => ({ sendClientLetter: async (p: any) => { s.sent.push(p); return { duplicate: false, appendedToSent: true }; } }));
+
+const { processVasilisaLetter } = await import('@/lib/sales-rop/vasilisa-letter');
+const NOW = new Date('2026-12-15T12:30:00Z');
+const job = (over: any = {}) => ({
+    taskId: 7, clientId: 8983, clientName: 'ООО Вектор', managerId: 13, kind: 'write', email: null, name: null,
+    bought: 'Вы у нас в 2018 году покупали складские лотки.', dialog: [{ who: 'client', text: 'напишите на почту' }], calledAt: '2026-12-15T12:17:00Z', ...over,
+}) as any;
+const reply = (over: any = {}) => {
+    const d = letterDraft({ kind: 'write', bought: job().bought, sameDay: true });
+    return { model: 'm', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 }, parsed_output: { decision: 'send', reason: '', ...d, ...over } };
+};
+beforeEach(() => { s.sent = []; s.notes = []; s.asked = []; s.key = true; s.card = 'btr@mail.ru'; s.answer = reply(); });
+
+describe('нужно ли письмо', () => {
+    it('просил написать или ждёт каталог — да; потребность, соединение, «не звоните» — нет', () => {
+        expect(letterKind('done', { letter: 'write' })).toBe('write');
+        expect(letterKind('hung_up', { letter: 'catalog' })).toBe('catalog');
+        expect(letterKind('done', { letter: 'catalog', kind: 'client' })).toBeNull();
+        expect(letterKind('transferred', { letter: 'write' })).toBeNull();
+        expect(letterKind('done', { letter: 'write', stop: 'не звоните' })).toBeNull();
+        expect(letterKind('done', {})).toBeNull();
+    });
+    it('адрес с ошибкой распознавания не берём', () => {
+        expect(validEmail('Info@Zavod.ru')).toBe('info@zavod.ru');
+        for (const bad of ['', 'инфо@завод.ру', 'info zavod.ru', 'a@b', null]) expect(validEmail(bad)).toBeNull();
+    });
+});
+
+describe('отправка', () => {
+    it('уходит исправленный Claude текст, с подписью и каталогом', async () => {
+        s.answer = reply({ subject: 'ЗМК: вы просили написать', reason: 'поправил тему' });
+        expect((await processVasilisaLetter(job(), NOW)).status).toBe('sent');
+        expect(s.sent[0]).toMatchObject({ to: 'btr@mail.ru', subject: 'ЗМК: вы просили написать', clientKey: 'vasilisa-letter-7' });
+        expect(s.sent[0].html).toContain('/katalog');
+        expect(s.asked[0].messages[0].content).toContain('напишите на почту');
+    });
+    it('продиктованный адрес важнее карточки', async () => {
+        await processVasilisaLetter(job({ email: 'new@zavod.ru' }), NOW);
+        expect(s.sent[0].to).toBe('new@zavod.ru');
+    });
+    it('Claude не подключён или не ответил — письмо ждёт, через сутки пишем менеджеру', async () => {
+        s.key = false;
+        expect((await processVasilisaLetter(job(), NOW)).status).toBe('wait');
+        s.key = true; s.answer = new Error('503');
+        expect((await processVasilisaLetter(job(), NOW)).status).toBe('wait');
+        expect(s.notes).toHaveLength(0);
+        expect((await processVasilisaLetter(job(), new Date('2026-12-16T13:00:00Z'))).status).toBe('manager');
+        expect(s.notes).toHaveLength(1);
+        expect(s.sent).toHaveLength(0);
+    });
+    it('Claude не пропустил, отказался или дописал цену — клиенту не уходит', async () => {
+        for (const a of [reply({ decision: 'hold', reason: 'просил счёт' }), { ...reply(), stop_reason: 'refusal', parsed_output: null }, reply({ text: `${reply().parsed_output.text} Скидка 15%.` })]) {
+            s.answer = a;
+            expect((await processVasilisaLetter(job(), NOW)).status).toBe('manager');
+        }
+        expect(s.sent).toHaveLength(0);
+        expect(s.notes[0]).toContain('просил счёт');
+    });
+    it('почты нет — сообщаем менеджеру, Claude не зовём', async () => {
+        s.card = null;
+        expect((await processVasilisaLetter(job(), NOW)).status).toBe('manager');
+        expect(s.asked).toHaveLength(0);
+    });
+});
+
+describe('текст', () => {
+    it('обе заготовки сами проходят последнюю проверку', () => {
+        for (const kind of ['write', 'catalog'] as const) {
+            const d = letterDraft({ kind, name: 'Андрей', bought: job().bought, sameDay: false });
+            expect(letterProblem(d, d)).toBeNull();
+            expect(d.text).toContain('и прочее');
+        }
+    });
+    it('чужая ссылка и разметка не проходят', () => {
+        const d = letterDraft({ kind: 'write', sameDay: true });
+        expect(letterProblem(d, { ...d, text: `${d.text} https://x.ru` })).not.toBeNull();
+        expect(letterProblem(d, { ...d, text: `${d.text} [имя]` })).not.toBeNull();
+        expect(letterHtml('a <b>\n\nв')).toBe('<p>a &lt;b&gt;</p><p>в</p>');
+    });
+});

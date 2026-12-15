@@ -103,7 +103,7 @@ def one_round() -> bool:
     outcome = res.get("outcome") or "failed"
     facts = {k: str(v) for k, v in (res.get("facts") or {}).items() if v}
     if dev:
-        facts = dev_texts.for_okk(facts)
+        facts = dev_texts.for_okk(facts, card)
     answered_by = ""
     if res.get("transfer"):  # бот соединяет с менеджером — ждём, чем кончился набор
         dial = SHARED / f"{call_id}.dial"

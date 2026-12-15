@@ -42,8 +42,10 @@ def build_live(card: dict) -> dict:
         "opening": f"Алло, добрый день! Это компания ЗМК. {card['accusative']} можно услышать?",
         "remember": f"{card['call']}, это Василиса. Мы с вами как-то работали по {card['took']}, помните?",
         "forgot": card["forgot"],
-        "email": "Почта у нас есть, адрес не спрашивай." if card.get("email")
+        "email": "Почта у нас записана, диктовать не проси." if card.get("email")
                  else "Согласен — попроси продиктовать почту и повтори адрес вслух для проверки.",
+        "write": "«Хорошо, напишу. Почта у нас записана, она у вас не менялась?» Менялась — попроси продиктовать и повтори вслух для проверки."
+                 if card.get("email") else "«Хорошо, напишу. Продиктуйте, пожалуйста, почту.» Повтори адрес вслух для проверки.",
     }
     prompt = (DEV / "live_prompt.txt").read_text()
     for k, x in v.items():
@@ -58,13 +60,31 @@ def card_for(dial: str) -> dict | None:
     return (json.loads(f.read_text()) if f.exists() else {}).get(dial[-10:])
 
 
-def for_okk(facts: dict) -> dict:
+YEARS = {"шестнадцатом": 2016, "семнадцатом": 2017, "восемнадцатом": 2018, "девятнадцатом": 2019, "двадцатом": 2020, "двадцать первом": 2021,
+         "двадцать втором": 2022, "двадцать третьем": 2023, "двадцать четвёртом": 2024, "двадцать пятом": 2025, "двадцать шестом": 2026}
+
+
+def bought(card: dict) -> str:
+    """Фраза о прошлой покупке для письма: год цифрами, а не словами, как вслух."""
+    text = card["forgot"]
+    for word in sorted(YEARS, key=len, reverse=True):
+        text = text.replace(f"в {word} году", f"в {YEARS[word]} году")
+    return text
+
+
+def for_okk(facts: dict, card: dict | None = None) -> dict:
     """ОКК пока понимает client / wrong / unknown и stop — переводим наши итоги, слова клиента не теряем."""
     kind = facts.get("kind") or "unknown"
-    out = {k: v for k, v in facts.items() if k in ("product", "details", "callback", "summary", "transfer") and v}
+    out = {k: v for k, v in facts.items() if k in ("product", "details", "callback", "summary", "transfer", "email") and v}
     out["kind"] = "client" if kind == "need" else "unknown"
     if kind == "mute":
         out["stop"] = (facts.get("details") or "просил больше не звонить")[:300]
+    if facts.get("letter") in ("write", "catalog"):  # ОКК отправит письмо, его проверит Claude
+        out["letter"] = facts["letter"]
+        if card:
+            out["bought"] = bought(card)
+            if kind != "left":  # ответил другой человек — по имени из карточки не здороваемся
+                out["name"] = card["call"]
     extra = [f"итог: {kind}"] + [f"{n}: {facts[k]}" for k, n in (("email", "почта"), ("contact", "говорить с")) if facts.get(k)]
     out["details"] = "; ".join([x for x in (out.get("details"), *extra) if x])[:1000]
     return out

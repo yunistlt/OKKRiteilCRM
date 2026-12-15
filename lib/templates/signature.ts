@@ -100,6 +100,15 @@ export async function managerSignature(managerId: number | null | undefined): Pr
     };
 }
 
+/** Подпись Василисы: добавочного у неё нет, ответ на письмо разбирает автоприём почты. */
+export function vasilisaSignature(): Signature {
+    const lines = ['С уважением,', 'Василиса', COMPANY_NAME, COMPANY_PHONE, COMPANY_EMAIL, COMPANY_SITE];
+    return {
+        text: `${catalogLineText}\n\n${lines.join('\n')}`,
+        html: `${catalogButtonHtml}<br><br>${lines.map((l, i) => (i === 1 ? `<strong>${l}</strong>` : l)).join('<br>')}`,
+    };
+}
+
 /**
  * Приклеить подпись к готовому письму.
  *
