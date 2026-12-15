@@ -622,8 +622,81 @@ class Call:
         print("звонок", name, outcome, flush=True)
 
 
+class LiveCall(Call):
+    """Звонок живым голосом GPT-Live (live.py). Запись, итоги и перевод на менеджера — те же, что у обычного."""
+
+    async def run(self):
+        head = await self.r.readexactly(3)  # первым кадром Asterisk присылает id звонка
+        self.id = str(uuidlib.UUID(bytes=await self.r.readexactly(struct.unpack(">H", head[1:])[0])))
+        task = self.task()
+        texts = task.get("texts") or {}
+        conf = texts.get("live")
+        if not conf:
+            return await super().run()
+        from live import Live
+        try:
+            live = Live((ROOT / "openai.key").read_text().strip(), conf["prompt"], conf["opening"], conf.get("voice") or "", first=True)
+            await live.start()
+        except Exception as e:  # noqa: BLE001
+            print("GPT-Live не подключился, говорит обычный голос:", type(e).__name__, e, flush=True)
+            return await super().run()
+        self.task_info = task.get("task") or {}
+        self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
+        self.lead = (texts.get("lead") or "").strip() or self.lead
+        (TASKS / f"{self.id}.started").write_text(str(time.time()))
+        pump = asyncio.create_task(self.pump())
+        t0, n, warned = time.monotonic(), 0, False
+        try:
+            while not self.closed:
+                while not self.inbox.empty():
+                    chunk = self.inbox.get_nowait()
+                    if chunk is None:
+                        self.closed = True
+                        break
+                    await live.feed(chunk)
+                frame = live.frame()
+                self.w.write(b"\x10" + struct.pack(">H", FRAME) + frame)
+                self.rec_bot.append((max(len(self.rec_in), self.rec_bot[-1][0] + FRAME if self.rec_bot else 0), frame))
+                await self.w.drain()
+                await live.tick()
+                if live.outcome:
+                    if live.transfer and not warned and not await asyncio.to_thread(free_extensions, self.transfer_exts()):
+                        warned = True
+                        await live.no_managers()
+                        continue
+                    break
+                n += 1
+                await asyncio.sleep(max(0, t0 + n * 0.02 - time.monotonic()))
+        except ConnectionError:
+            self.closed = True
+        outcome = live.outcome or "hung_up"
+        self.log = [{"who": "voice", "role": "gpt-live"}] + [{**x, "text": x["text"].strip()} for x in live.log]
+        self.transfer = live.transfer and not self.closed
+        self.route = "complaint" if self.transfer and re.search(r"рекламац|брак|слома|жалоб|претензи|плох\S* качеств", " ".join(
+            x["text"] for x in live.log if x["who"] == "client"), re.I) else "sales"
+        closing = asyncio.create_task(live.stop())
+        try:
+            if self.transfer and self.transfer_exts():
+                await self.prepare_transfer()
+            if not self.closed:
+                self.w.write(b"\x00\x00\x00")
+                await self.w.drain()
+        except ConnectionError:
+            pass
+        self.w.close()
+        pump.cancel()
+        if not self.facts:
+            try:
+                self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
+            except Exception as e:  # noqa: BLE001
+                print("заявка не собралась:", e, flush=True)
+        await closing
+        self.log.append({"who": "usage", "v": live.usage})
+        self.save(outcome)
+
+
 async def handle(reader, writer):
-    await Call(reader, writer).run()
+    await LiveCall(reader, writer).run()
 
 
 async def main():

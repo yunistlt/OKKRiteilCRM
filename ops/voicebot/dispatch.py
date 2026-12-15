@@ -92,6 +92,8 @@ def one_round() -> bool:
             okk("/api/telphin/voicebot/result", {"taskId": task["id"], "outcome": "failed", "seconds": 0, "facts": {}, "dialog": []})
             return True
         claim["texts"] = dev_texts.build(card)
+        if (ROOT / "openai.key").exists():  # живой голос подключён; не ответит — бот скажет обычным
+            claim["texts"]["live"] = dev_texts.build_live(card)
     call_id = str(uuid.uuid4())
     (TASKS / f"{call_id}.json").write_text(json.dumps({"task": task, "texts": claim.get("texts") or {}}, ensure_ascii=False))
     t0 = time.time()

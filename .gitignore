@@ -53,3 +53,4 @@ ops/voicebot/development/cards.json
 ops/voicebot/development/task.json
 ops/voicebot/dev-limit
 ops/voicebot/demo-development/
+ops/voicebot/openai.key

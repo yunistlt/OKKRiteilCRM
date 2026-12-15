@@ -1,0 +1,84 @@
+"""Проверка связки «звонок ↔ живой голос» без OpenAI и без людей: подставная модель говорит по списку.
+
+На отдельной копии бота, запущенной с LIVE_URL=ws://127.0.0.1:9555: venv/bin/python development/live_stub.py
+"""
+import asyncio, audioop, base64, glob, json, math, os, struct, time, uuid
+from pathlib import Path
+
+import websockets
+
+ROOT = Path(__file__).resolve().parent.parent
+TONE = audioop.lin2alaw(b"".join(struct.pack("<h", int(6000 * math.sin(i / 4))) for i in range(8000)), 2)
+CASES = {  # кто говорит и что; чем должен кончиться звонок
+    "need": ([("client", "Алло"), ("bot", "Алло, добрый день!"), ("client", "Нужны шкафы"), ("bot", "Сейчас соединю вас с менеджером, минутку.")], ("done", True)),
+    "bye": ([("client", "Не надо, спасибо"), ("bot", "Поняла. Всего доброго!")], ("done", False)),
+    "ask": ([("client", "Сколько стоит?"), ("bot", "Соединить вас?"), ("client", "Нет"), ("bot", "Хорошо. До свидания!")], ("done", False)),
+    "dead": ([("client", "Абонент не может ответить, оставьте сообщение")], ("no_answer", False)),
+    "drop": ([("bot", "Алло")], ("hung_up", False)),
+}
+script: list = []
+
+
+async def model(ws):
+    assert json.loads(await ws.recv())["type"] == "session.start"
+    await ws.send(json.dumps({"type": "session.started"}))
+
+    async def play():
+        for who, text in script:
+            await asyncio.sleep(0.6)
+            await ws.send(json.dumps({"type": f"session.{'output' if who == 'bot' else 'input'}_transcript.delta", "delta": text}))
+            if who == "bot":
+                await ws.send(json.dumps({"type": "session.output_audio.delta", "delta": base64.b64encode(TONE).decode()}))
+                await asyncio.sleep(1)
+    job = asyncio.create_task(play())
+    async for raw in ws:
+        if json.loads(raw)["type"] == "session.close":
+            await ws.send(json.dumps({"type": "session.closed", "reason": "close_requested", "usage": {"seconds": 1}}))
+            break
+    job.cancel()
+
+
+async def call(drop: bool) -> dict:
+    r, w = await asyncio.open_connection("127.0.0.1", int(os.environ.get("BOT_PORT", "9093")))
+    cid = uuid.uuid4()
+    (ROOT / "tasks" / f"{cid}.json").write_text(json.dumps({"task": {"transfer": {"sales": ["sim"]}},
+                                                            "texts": {"live": {"prompt": "x", "opening": "y"}}}))
+    w.write(b"\x01" + struct.pack(">H", 16) + cid.bytes)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 40:
+        if drop and time.monotonic() - t0 > 3:
+            break
+        w.write(b"\x10" + struct.pack(">H", 320) + b"\x00" * 320)
+        try:
+            await w.drain()
+        except ConnectionError:
+            break
+        await asyncio.sleep(0.02)
+        if r.at_eof() or w.is_closing():
+            break
+        try:
+            while await asyncio.wait_for(r.read(4096), 0.001):
+                pass
+            break
+        except asyncio.TimeoutError:
+            pass
+    w.close()
+    for _ in range(40):
+        f = ROOT / "tasks" / f"{cid}.result.json"
+        if f.exists():
+            return json.loads(f.read_text())
+        await asyncio.sleep(0.5)
+    return {}
+
+
+async def main():
+    async with websockets.serve(model, "127.0.0.1", 9555):
+        for name, (lines, want) in CASES.items():
+            script[:] = lines
+            d = await call(name == "drop")
+            got = (d.get("outcome"), d.get("transfer"))
+            print("OK " if got == want else "BAD", name, got, d.get("seconds"), [x["who"] for x in d.get("dialog", [])])
+    script[:] = []
+
+
+asyncio.run(main())
