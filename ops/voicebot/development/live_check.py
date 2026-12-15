@@ -49,9 +49,6 @@ async def talk(name: str, out: Path):
     bot = Live(key, t["prompt"], t["opening"], first=True)
     man = Live(key, BASE + role, "Зазвонил телефон, ты снял трубку. Скажи сейчас только «Алло» и жди.", voice=os.environ.get("CLIENT_VOICE", "cinder"))
     await asyncio.gather(bot.start(), man.start())
-    if os.environ.get("RING"):  # подключились заранее, идут гудки
-        await asyncio.sleep(float(os.environ["RING"]))
-        bot.answered(); man.answered()
     tracks, backlog, t0, n = ([], []), 0, time.monotonic(), 0
     await man.say_hidden("Скажи сейчас «Алло».")
     while not bot.outcome and n < 50 * 180:

@@ -622,9 +622,9 @@ class Call:
         print("звонок", name, outcome, flush=True)
 
 
-WARM: dict[str, dict] = {}  # id звонка → подключение, сделанное заранее
+WARM: dict[str, dict] = {}  # id звонка → канал связи с GPT, открытый заранее
 WARM_FOR = 75    # гудки длятся до 45 с; не сняли трубку — закрываем
-WARM_FRESH = 20  # без звука OpenAI закрывает сессию через 30 с (замер 15.12.2026) — раньше открываем новую
+WARM_FRESH = 20  # простаивающий канал могут закрыть с той стороны — держим свежий
 
 
 def live_for(conf: dict):
@@ -633,10 +633,10 @@ def live_for(conf: dict):
 
 
 async def warmer():
-    """Подключается к GPT, пока телефон клиента звонит: после «алло» отвечаем сразу, а не через секунду."""
+    """Пока телефон клиента звонит, открывает канал до GPT — и только: сессия (и оплата) начинается, когда сняли трубку."""
     async def connect(conf):
         live = live_for(conf)
-        await live.start()
+        await live.connect()
         return live
 
     async def drop(job):
@@ -692,11 +692,8 @@ class LiveCall(Call):
                     print("заранее не подключился:", type(e).__name__, flush=True)
                 if "next" in warm:
                     warm["next"].add_done_callback(lambda j: None if j.cancelled() or j.exception() else asyncio.ensure_future(j.result().stop()))
-            if live and not live.reader.done():
-                live.answered()
-            else:
-                live = live_for(conf)
-                await live.start()
+            live = live or live_for(conf)
+            await live.start()  # трубку уже сняли: Asterisk отдаёт звонок боту только после ответа
         except Exception as e:  # noqa: BLE001
             print("GPT-Live не подключился, говорит обычный голос:", type(e).__name__, e, flush=True)
             return await super().run()
