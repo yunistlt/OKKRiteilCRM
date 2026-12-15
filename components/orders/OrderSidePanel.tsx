@@ -50,7 +50,7 @@ export default function OrderSidePanel({ kind, orderNumber, history, statusPalet
         <div className="border border-gray-300 bg-white">
             <div className="flex items-center justify-between border-b border-gray-200 bg-gray-900 px-3 py-2">
                 <span className="text-[10px] font-black uppercase tracking-widest text-white">{TITLES[kind]}</span>
-                <button onClick={onClose} className="text-xs font-bold text-white hover:text-blue-300">Закрыть</button>
+                <button data-view onClick={onClose} className="text-xs font-bold text-white hover:text-blue-300">Закрыть</button>
             </div>
 
             <div className={kind === 'mail' ? 'p-0' : 'max-h-[420px] overflow-y-auto p-3'}>
@@ -92,7 +92,7 @@ function HistoryList({ items, palette, orderNumber, onReload }: {
                     ['status', `Изменения статуса (${statusItems.length})`],
                     ['order', `Изменения заказа (${items.length})`],
                 ] as const).map(([key, label]) => (
-                    <button
+                    <button data-view
                         key={key}
                         onClick={() => setTab(key)}
                         className={`-mb-px border-b-2 px-1 pb-2 text-sm font-bold ${
@@ -184,7 +184,7 @@ function ImportFromRetailCrm({ orderNumber, onReload }: { orderNumber: string; o
     };
 
     return (
-        <div className="mb-3 flex flex-wrap items-center gap-3 border-b border-gray-200 pb-3">
+        <div data-action className="mb-3 flex flex-wrap items-center gap-3 border-b border-gray-200 pb-3">
             <button
                 onClick={run}
                 disabled={busy}
@@ -359,7 +359,7 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
 
     return (
         <>
-            <div className="mb-2 flex flex-wrap items-center gap-3">
+            <div data-action className="mb-2 flex flex-wrap items-center gap-3">
                 <label className={`cursor-pointer border border-gray-300 px-3 py-1.5 text-xs font-semibold ${busy ? 'text-gray-400' : 'text-gray-700 hover:bg-gray-100'}`}>
                     {busy ? 'Загружаю…' : 'Приложить файл'}
                     <input
@@ -393,7 +393,7 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
              * лежат каждый в своём заказе — и добраться до них можно было,
              * только помня номер.
              */}
-            <div className="mb-3 border border-gray-200 bg-gray-50 p-2">
+            <div data-action className="mb-3 border border-gray-200 bg-gray-50 p-2">
                 <div className="flex flex-wrap items-center gap-2">
                     <input
                         value={searchQuery}
@@ -483,7 +483,7 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
                                                 {fileKindLabel(f.filename, f.contentType)}
                                             </span>
                                             {openable ? (
-                                                <button
+                                                <button data-view
                                                     onClick={() => setPreview({ href, name: f.filename, contentType: f.contentType, origin: f.origin })}
                                                     className="truncate text-left font-semibold text-blue-700 hover:underline"
                                                     title={f.filename}
@@ -506,7 +506,7 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
                                             письмо. У файлов, перенесённых из RetailCRM, письма
                                             у нас нет, и открывать нечего: остаётся подписью. */}
                                         {onOpenMail && (f.source === 'email' || f.mailId) ? (
-                                            <button
+                                            <button data-view
                                                 onClick={() => onOpenMail(f.source === 'email' ? String(f.emailId) : String(f.mailId))}
                                                 className="block max-w-full truncate text-left font-semibold text-blue-700 hover:underline"
                                                 title={`Открыть переписку: ${f.origin || ''}`}
@@ -634,7 +634,7 @@ function TasksList({ orderNumber, onChanged }: { orderNumber: string; onChanged?
         <>
             {/* Переносим по месту: на узкой панели четыре поля в одну строку
                 сжимали текст задачи до нечитаемого. */}
-            <div className="mb-3 flex flex-wrap gap-2">
+            <div data-action className="mb-3 flex flex-wrap gap-2">
                 <input
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}

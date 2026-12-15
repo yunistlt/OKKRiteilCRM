@@ -8,6 +8,8 @@
  * (требование владельца 01.10.2026).
  */
 import { useState } from 'react';
+import { useAuth } from '@/components/auth/AuthProvider';
+import { isClientDevRole } from '@/lib/sales-roles';
 import { Phone, Loader } from 'lucide-react';
 import { FormError } from '@/components/ui/FormError';
 
@@ -20,6 +22,7 @@ export default function PhoneFieldCall({
     managerId: string | null;
     orderId: string;
 }) {
+    const onlyFromClient = isClientDevRole(useAuth().user?.role);
     const [state, setState] = useState<'idle' | 'calling' | 'done'>('idle');
     const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +49,9 @@ export default function PhoneFieldCall({
             setError(e instanceof Error ? e.message : 'Звонок не пошёл');
         }
     };
+
+    // Менеджер по развитию звонит только из карточки клиента (владелец 15.12.2026).
+    if (onlyFromClient) return null;
 
     return (
         <>

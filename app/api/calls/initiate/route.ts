@@ -6,6 +6,7 @@ import { broadcastCallEvent } from '@/lib/call-broadcast';
 import { actorName, bindCallToClient } from '@/lib/client-contact';
 import { bindCallToOrder, chooseOrderForCall } from '@/lib/call-binding';
 import { getSession } from '@/lib/auth';
+import { clientDevCallOnlyFromClient } from '@/lib/own-crm/client-dev-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,6 +40,10 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const session = await getSession().catch(() => null);
+    const deny = clientDevCallOnlyFromClient(session, { orderId, clientId });
+    if (deny) return deny;
 
     let callSid: string;
   const normalizedManagerId = parseInt(String(managerId), 10);
@@ -117,7 +122,6 @@ export async function POST(req: NextRequest) {
      * заказа, его перенесёт в привязку разбор звонка (`bindCallStrict`).
      */
     if (normalizedOrderId && !shouldMock) {
-      const session = await getSession().catch(() => null);
       const by = actorName(session?.user);
       try {
         await bindCallToOrder({
@@ -134,7 +138,6 @@ export async function POST(req: NextRequest) {
     }
 
     if (normalizedClientId) {
-      const session = await getSession().catch(() => null);
       await bindCallToClient({
         callId: callSid,
         clientId: normalizedClientId,

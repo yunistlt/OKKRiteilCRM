@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
-import { clientDevForeignOrder } from '@/lib/own-crm/client-dev-guard';
+import { clientDevOrderReadOnly } from '@/lib/own-crm/client-dev-guard';
 import { isClientDevRole } from '@/lib/sales-roles';
 import { supabase } from '@/utils/supabase';
 
@@ -62,7 +62,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-    { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
+    { const deny = clientDevOrderReadOnly(session); if (deny) return deny; }
 
     const { id } = await params;
 
@@ -137,7 +137,7 @@ export async function PATCH(req: Request) {
         const { data: order } = task
             ? await supabase.from('orders').select('order_id').eq('number', String((task as any).order_number)).limit(1).maybeSingle()
             : { data: null };
-        const deny = await clientDevForeignOrder(session, (order as any)?.order_id);
+        const deny = clientDevOrderReadOnly(session);
         if (deny) return deny;
     }
 

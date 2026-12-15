@@ -1,16 +1,16 @@
 /**
- * «Передать в работу»: менеджер по развитию клиентов отдаёт разбуженного
- * клиента менеджеру ОП (решение владельца 13.12.2026 — сделку до оплаты он не
- * ведёт).
+ * Передача разбуженного клиента менеджеру ОП (решение владельца 13.12.2026 —
+ * сделку до оплаты менеджер по развитию не ведёт).
  *
- * Как устроено:
- *   1. Менеджер развития заводит заказ на клиента и пишет комментарием, что
- *      клиенту нужно (товар, категория, расчёт, КП, счёт). Подборку товаров с
- *      сайта на почту клиенту шлёт бот без заявки (lib/own-crm/dev-letter.ts).
- *      Товар подбирать не нужно — это делает менеджер ОП (владелец 13.12.2026).
- *   2. «Передать в работу»: заказ уходит менеджеру ОП, которого ставит ОКК, —
- *      менеджеру, за которым закреплён клиент; не работает — по общему правилу
- *      распределения. Выбрать менеджера руками нельзя (владелец 13.12.2026).
+ * Как устроено (владелец 15.12.2026):
+ *   1. Менеджер развития звонит из карточки клиента. Клиент назвал потребность —
+ *      он заводит заказ оттуда же и пишет ТОЛЬКО потребность (createDevOrder).
+ *      Подборку товаров с сайта на почту клиенту шлёт бот без заявки
+ *      (lib/own-crm/dev-letter.ts).
+ *   2. Заказ сразу создаётся в статусе «Новый» на менеджера, за которым
+ *      закреплён клиент; не работает — по общему правилу распределения. Он
+ *      встаёт в «Мой день» этого менеджера. Менеджеру развития заказ после
+ *      этого — только просмотр.
  *   3. Менеджер ОП принимает заявку или отклоняет её как пустую (с причиной).
  *   4. Отклонение можно оспорить — его разбирает ИИ-РОП (lib/own-crm/dev-handoff-arbiter.ts).
  *
@@ -24,9 +24,13 @@
  * Клиентам и сотрудникам ничего не отправляется.
  */
 import { supabase } from '@/utils/supabase';
-import { editOrder } from './edit-order';
 import { assignManagerForNewOrder } from './assign-manager';
 import { insertOwnHistory } from './history-write';
+import { createManagerOrder } from './create-order';
+import { stampComment } from './comment-entries';
+import { loadClientRequisites } from './client-requisites';
+import { clientContacts } from './client-activity';
+import { ORDER_FIELD_NEXT_CONTACT, nextContactDate } from '@/lib/retailcrm/lead-defaults';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 
 export const HANDOFF_FIELD = 'dev_handoff';
@@ -208,8 +212,6 @@ async function cooldownDays(): Promise<number> {
     return Number.isFinite(n) && n >= 0 ? n : 30;
 }
 
-export type HandoffResult = { ok: true; handoff: Handoff; toManagerName: string } | { ok: false; reason: string };
-
 /** Менеджер карточки клиента, если он работает и не менеджер развития. */
 async function clientCardManager(clientId: number): Promise<number | null> {
     const { data: card } = await supabase.from('clients').select('manager_id').eq('id', clientId).maybeSingle();
@@ -220,51 +222,115 @@ async function clientCardManager(clientId: number): Promise<number | null> {
     return m && (m as any).active !== false ? id : null;
 }
 
-export async function handOffOrder(params: {
-    orderId: number;
-    need: string;
-    actor: Actor;
-}): Promise<HandoffResult> {
+/** Номер, по которому менеджер развития говорил с клиентом последним. */
+async function lastDialedPhone(clientId: number, managerId: number): Promise<string | null> {
+    const { data } = await supabase
+        .from('client_call_bindings')
+        .select('phone')
+        .eq('client_id', clientId)
+        .eq('manager_id', managerId)
+        .not('phone', 'is', null)
+        .order('bound_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    return String((data as any)?.phone ?? '').trim() || null;
+}
+
+/** Что подставится в новый заказ из карточки клиента — форма показывает, сервер записывает. */
+export type DevOrderDraft = {
+    clientId: number;
+    companyName: string | null;
+    inn: string | null;
+    contactName: string | null;
+    phone: string | null;
+    email: string | null;
+    /** Кому уйдёт заказ. Пусто — по общему правилу распределения. */
+    managerId: number | null;
+    managerName: string | null;
+};
+
+export async function devOrderDraft(clientKey: number, devId: number): Promise<DevOrderDraft | null> {
+    const read = (id: number) => supabase
+        .from('clients')
+        .select('id, company_name, phones, email, merged_into')
+        .eq('id', id)
+        .maybeSingle();
+    let card = (await read(clientKey)).data as any;
+    // Карточку объединили с другой — заказ заводим на главную.
+    if (card?.merged_into) card = (await read(Number(card.merged_into))).data as any;
+    if (!card) return null;
+    const clientId = Number(card.id);
+
+    const [requisites, contacts, dialed, managerId] = await Promise.all([
+        loadClientRequisites(clientId),
+        clientContacts(clientId),
+        lastDialedPhone(clientId, devId),
+        clientCardManager(clientId),
+    ]);
+    const phones = ((card.phones ?? []) as any[])
+        .map((p) => String((typeof p === 'string' ? p : p?.number) ?? '').trim())
+        .filter(Boolean);
+    const contact = contacts[0] ?? null;
+
+    return {
+        clientId,
+        companyName: String(card.company_name ?? '').trim() || requisites.legalName || null,
+        inn: requisites.inn || null,
+        contactName: contact?.name ?? null,
+        phone: dialed ?? phones[0] ?? contact?.phones?.[0] ?? null,
+        email: String(card.email ?? '').trim() || contact?.email || null,
+        managerId,
+        managerName: managerId ? await managerName(managerId) : null,
+    };
+}
+
+async function managerName(id: number): Promise<string> {
+    const { data } = await supabase.from('managers').select('first_name, last_name').eq('id', id).maybeSingle();
+    return [(data as any)?.last_name, (data as any)?.first_name].filter(Boolean).join(' ') || `Менеджер ${id}`;
+}
+
+export type DevOrderResult =
+    | { ok: true; id: number; number: string; toManagerName: string; warning: string | null }
+    | { ok: false; reason: string };
+
+/**
+ * Клиент назвал потребность — менеджер развития заводит заказ из карточки
+ * клиента (владелец 15.12.2026). Пишет он только потребность: клиент, контакты
+ * и менеджер берутся из карточки, статус — «Новый», дата контакта — ближайший
+ * рабочий момент, поэтому заказ сразу встаёт в «Мой день» менеджера клиента.
+ * Отдельного шага «Передать в работу» больше нет: создание и есть передача.
+ */
+export async function createDevOrder(params: { clientId: number; need: string; actor: Actor }): Promise<DevOrderResult> {
     const devId = Number(params.actor.managerId);
     if (!devId || !(await getClientDevManagerIds({ fresh: true })).has(devId)) {
-        return { ok: false, reason: 'Передать в работу может менеджер по развитию клиентов' };
+        return { ok: false, reason: 'Так заказ заводит только менеджер по развитию клиентов' };
     }
     const problem = needProblem(params.need);
     if (problem) return { ok: false, reason: problem };
     const need = params.need.trim();
 
-    const { data: order } = await supabase
-        .from('orders')
-        .select('id, order_id, number, manager_id, customer_id, phone, email, ')
-        .or(`order_id.eq.${params.orderId},id.eq.${params.orderId}`)
-        .maybeSingle();
-    if (!order) return { ok: false, reason: 'Заказ не найден' };
-    const o = order as any;
-    const orderId = Number(o.order_id ?? o.id);
-    if (Number(o.manager_id) !== devId) return { ok: false, reason: 'Передать можно только свой заказ' };
-    if (await handoffForOrder(orderId)) return { ok: false, reason: 'Этот заказ уже передан' };
-
-    const clientId = o.customer_id ? Number(o.customer_id) : null;
-    if (!clientId) return { ok: false, reason: 'В заказе не выбран клиент' };
+    const draft = await devOrderDraft(params.clientId, devId);
+    if (!draft) return { ok: false, reason: 'Карточка клиента не найдена' };
+    const { clientId } = draft;
 
     // Защита от накруток: одна переданная заявка на клиента за период дозвона.
     // Заказы клиента — по карточке; передачи — по истории этих заказов.
     const days = await cooldownDays();
     if (days > 0) {
         const since = new Date(Date.now() - days * 864e5).toISOString();
-        const { data: siblings } = await supabase
+        const { data: siblings, error } = await supabase
             .from('orders')
             .select('order_id')
             .eq('customer_id', clientId)
             .gte('created_at', since)
-            .neq('order_id', orderId)
             .limit(200);
+        if (error) return { ok: false, reason: `Не удалось проверить заказы клиента: ${error.message}` };
         const recent = Array.from((await loadHandoffs(((siblings ?? []) as any[]).map((r) => Number(r.order_id)))).values())
             .find((h) => h.createdAt >= since && h.state !== 'rejected');
         if (recent) {
             return {
                 ok: false,
-                reason: `По этому клиенту уже передана заявка${recent.orderNumber ? ` №${recent.orderNumber}` : ''} за последние ${days} дн. — допишите потребность в неё.`,
+                reason: `По этому клиенту уже есть ваша заявка${recent.orderNumber ? ` №${recent.orderNumber}` : ''} за последние ${days} дн., её ведёт ${await managerName(recent.toManagerId)}. Новую потребность запишите в «Итог контакта».`,
             };
         }
     }
@@ -272,45 +338,43 @@ export async function handOffOrder(params: {
     // Кому — решает ОКК, а не менеджер развития (владелец 13.12.2026):
     // менеджер, за которым закреплён клиент; не работает или сам менеджер
     // развития — по общему правилу распределения.
-    let toManagerId = await clientCardManager(clientId);
-    if (!toManagerId) {
-        try {
-            toManagerId = (await assignManagerForNewOrder({ phone: o.phone, email: o.email })).managerId;
-        } catch (e: any) {
-            return { ok: false, reason: String(e?.message ?? e) };
-        }
+    let created;
+    let toManagerId: number;
+    try {
+        toManagerId = (await assignManagerForNewOrder({ managerId: draft.managerId, phone: draft.phone, email: draft.email })).managerId;
+        created = await createManagerOrder({
+            customerId: clientId,
+            companyName: draft.companyName,
+            contactName: draft.contactName,
+            phone: draft.phone,
+            email: draft.email,
+            items: [],
+            managerId: toManagerId,
+            managerComment: stampComment(`Разбуженный клиент развития. Потребность: ${need}`, params.actor.name),
+            customFields: { [ORDER_FIELD_NEXT_CONTACT]: nextContactDate() },
+            authorId: devId,
+        });
+    } catch (e: any) {
+        return { ok: false, reason: String(e?.message ?? e) };
     }
 
-    const { data: target } = await supabase.from('managers').select('id, first_name, last_name, active').eq('id', toManagerId).maybeSingle();
-    if (!target || (target as any).active === false) return { ok: false, reason: 'Менеджер клиента не работает — сообщите РОПу' };
-    const toName = [(target as any).last_name, (target as any).first_name].filter(Boolean).join(' ') || `Менеджер ${toManagerId}`;
-
-    const edit = await editOrder(orderId, {
-        managerId: toManagerId,
-        actorId: devId,
-        actorName: params.actor.name,
-        managerComment: `Разбуженный клиент развития. Потребность: ${need}`,
-    });
-    if (!edit.ok) return { ok: false, reason: edit.reason };
-
+    const toName = await managerName(toManagerId);
     const step: HandoffEvent = {
         code: 'handed',
         name: `Передана в работу: ${toName}. Потребность: ${need}`,
         woken_by: devId,
-        to: Number(toManagerId),
+        to: toManagerId,
         need,
         client_id: clientId,
-        order_number: o.number ?? null,
+        order_number: created.number,
     };
-    try {
-        await writeStep(orderId, null, step, { id: devId });
-    } catch (e: any) {
-        return { ok: false, reason: `Заказ передан, но отметка не записалась: ${e.message}` };
-    }
+    // Заказ уже есть: не записалась отметка — не отказ (иначе заведут второй),
+    // а предупреждение.
+    const warning = await writeStep(created.id, null, step, { id: devId })
+        .then(() => null)
+        .catch((e: any) => `Заказ №${created.number} создан, но отметка «клиент развития» не записалась: ${e.message}. Сообщите РОПу — по ней считается премия.`);
 
-    const handoff = await handoffForOrder(orderId);
-    if (!handoff) return { ok: false, reason: 'Заказ передан, но отметка не читается — сообщите РОПу' };
-    return { ok: true, handoff, toManagerName: toName };
+    return { ok: true, id: created.id, number: created.number, toManagerName: toName, warning };
 }
 
 export async function decideHandoff(params: {

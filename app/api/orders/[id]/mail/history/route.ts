@@ -8,7 +8,7 @@
  */
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { clientDevForeignOrder } from '@/lib/own-crm/client-dev-guard';
+import { clientDevOrderReadOnly } from '@/lib/own-crm/client-dev-guard';
 import { supabase } from '@/utils/supabase';
 import { importOrderMailHistory } from '@/lib/email/history-import';
 
@@ -18,7 +18,7 @@ export const maxDuration = 300;
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
     if (!session?.user) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
-    { const deny = await clientDevForeignOrder(session, (await params).id); if (deny) return deny; }
+    { const deny = clientDevOrderReadOnly(session); if (deny) return deny; }
 
     const { id } = await params;
     const orderNumber = decodeURIComponent(String(id)).trim();
