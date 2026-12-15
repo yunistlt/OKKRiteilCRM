@@ -47,6 +47,10 @@ async def talk(name: str, out: Path):
         backlog = max(backlog, len(bot.out) // 16)
         await asyncio.gather(bot.feed(b), man.feed(a))
         await bot.tick()
+        if bot.transfer and os.environ.get("NO_MANAGERS") and not bot.cut:
+            await bot.no_managers()
+        if n == int(float(os.environ.get("STALL_AT", "0")) * 50) > 0:  # проверка: связь встала посреди разговора
+            bot.reader.cancel()
         n += 1
         await asyncio.sleep(max(0, t0 + n * 0.02 - time.monotonic()))
     await asyncio.gather(bot.stop(), man.stop())
@@ -69,6 +73,7 @@ async def talk(name: str, out: Path):
                                                  "usage": [bot.usage, man.usage]}, ensure_ascii=False, indent=1))
     print("OK " if ok else "BAD", name, bot.outcome, "соединила" if bot.transfer else "", f"{n / 50:.0f} с; паузы {gaps}; запас звука до {backlog} мс;",
           json.dumps([bot.usage, man.usage]))
+    print(f"   самый долгий перерыв связи {bot.gap:.1f} с, последнее событие {bot.alive:.1f}; {bot.kinds}; {bot.events}")
     for x in bot.log:
         print(f"   {x['t']:5.1f}", "Василиса:" if x["who"] == "bot" else "Клиент:", x["text"].strip())
     sys.stdout.flush()

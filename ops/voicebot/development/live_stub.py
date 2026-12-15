@@ -30,12 +30,17 @@ async def model(ws):
             if who == "bot":
                 await ws.send(json.dumps({"type": "session.output_audio.delta", "delta": base64.b64encode(TONE).decode()}))
                 await asyncio.sleep(1)
-    job = asyncio.create_task(play())
+    async def quiet():  # настоящая модель шлёт звук непрерывно, и тишину тоже
+        while True:
+            await ws.send(json.dumps({"type": "session.output_audio.delta", "delta": base64.b64encode(b"\xd5" * 800).decode()}))
+            await asyncio.sleep(0.1)
+    job, hum = asyncio.create_task(play()), asyncio.create_task(quiet())
     async for raw in ws:
         if json.loads(raw)["type"] == "session.close":
             await ws.send(json.dumps({"type": "session.closed", "reason": "close_requested", "usage": {"seconds": 1}}))
             break
     job.cancel()
+    hum.cancel()
 
 
 async def call(drop: bool) -> dict:
