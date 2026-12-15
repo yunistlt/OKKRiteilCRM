@@ -82,6 +82,7 @@ const BASE_ROUTE_RULES: RouteRule[] = [
      * страница/API).
      */
     { prefix: '/api/public/docs', label: 'API уставных документов', description: 'Отдаёт клиенту документы нашей компании по публичной ссылке /docs/<код>.', category: 'Публичное', allowed: ['admin', 'buhgalter', 'okk', 'rop', 'manager', 'jurist', 'logistics', 'logistics_view', 'demo'] },
+    { prefix: '/api/public/mail-open', label: 'Отметка об открытии письма', description: 'Невидимая картинка из письма клиенту: загрузилась — письмо открыли.', category: 'Публичное', allowed: ['admin', 'buhgalter', 'okk', 'rop', 'manager', 'jurist', 'logistics', 'logistics_view', 'demo'] },
     { prefix: '/orders', label: 'Заказы', description: 'Рабочий список заказов с панелью фильтров и статусами, карточка заказа, правка состава и комментариев.', category: 'ОКК', allowed: ['admin', 'buhgalter', 'okk', 'rop', 'manager', 'logistics', 'logistics_view'] },
     { prefix: '/agents', label: 'Каталог ИИ-агентов', description: 'Справочная страница со всеми агентами, их ролями, связями и prompt contract.', category: 'Управление', allowed: ['admin', 'okk', 'rop'] },
     { prefix: '/settings/ai/training-examples', label: 'Примеры обучения', description: 'Управление обучающими примерами и датасетом.', category: 'Система', allowed: ['admin'] },

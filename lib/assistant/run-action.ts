@@ -1,5 +1,6 @@
 import { supabase } from '@/utils/supabase';
 import { sendOrderEmail } from '@/lib/email';
+import { recordOrderEmailSend } from '@/lib/order-email-log';
 import { initiateManagerOutgoingCall } from '@/lib/telphin';
 import { isClientDevManager } from '@/lib/client-dev-managers';
 import { CLIENT_DEV_CALL, CLIENT_DEV_NO_MAIL } from '@/lib/own-crm/client-dev-guard';
@@ -58,6 +59,17 @@ export async function runAssistantAction(actionId: string, managerId: number): P
                         : 'Письмо не удалось отправить.',
                 };
             }
+
+            await recordOrderEmailSend({
+                orderNumber: String(payload.orderNumber),
+                toEmail: payload.to,
+                subject: result.subject,
+                messageId: result.messageId,
+                appendedToSent: result.appendedToSent || Boolean(result.appendQueued),
+                sentBy: 'Помощник менеджера',
+                bodyHtml: textToHtml(payload.body),
+                bodyText: String(payload.body ?? ''),
+            });
 
             await finish(actionId, 'done', {
                 subject: result.subject,

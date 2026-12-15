@@ -5,6 +5,8 @@ import { linkifyHtml } from '@/lib/html-links';
 import { htmlToPlainText } from '@/lib/email/html-text';
 import { brandAttachment, wrapInBrand } from '@/lib/email-brand';
 import { appendToSentFolder } from './email/imap';
+import { messageIdOf, withOpenMarks } from './email/open-marks';
+import { withCatalog } from './templates/signature';
 
 /**
  * Общая отправка писем через Yandex SMTP (как в app/api/widget/wishlist-email).
@@ -143,8 +145,8 @@ export interface SendOrderEmailResult {
 /**
  * Отправляет письмо по заказу так, чтобы оно было ВИДНО в почте и привязалось к заказу в RetailCRM:
  *  1) тема получает служебный тег `[#N/NNNNN]` (привязка к заказу);
- *  2) письмо собирается в MIME один раз и отправляется по SMTP;
- *  3) та же самая копия (тот же Message-ID) дозаписывается в «Отправленные» по IMAP —
+ *  2) письмо собирается в MIME и отправляется по SMTP — с отметкой об открытии;
+ *  3) копия без этой отметки (тот же Message-ID) дозаписывается в «Отправленные» по IMAP —
  *     иначе прямая SMTP-отправка не попадает ни в Sent, ни в RetailCRM.
  *
  * Важно: дозапись в Sent идёт по IMAP (порт 993). В РФ-окружении IMAP часто режется DPI —
@@ -171,24 +173,31 @@ export async function sendTrackedEmail(
 
     const user = process.env.SMTP_USER as string;
     const fromName = input.fromName || 'ЗМК';
-    const messageId = `<${randomUUID()}@zmktlt.ru>`;
+    const token = randomUUID();
+    const messageId = messageIdOf(token);
+    const date = new Date();
+    const html = withCatalog(linkifyHtml(input.html));
+    const branded = wrapInBrand(html);
 
-    // Собираем MIME один раз — чтобы отправленная и дозаписанная в Sent копии были идентичны.
-    let raw: Buffer;
-    try {
+    /**
+     * Письмо клиенту и копия в «Отправленные» отличаются одним: в копии нет
+     * отметки об открытии. Иначе менеджер открывал бы её в нашем ящике, а ОКК
+     * считал, что письмо прочитал клиент.
+     */
+    const compose = (letter: string): Promise<Buffer> => {
         const composer = new MailComposer({
             from: `"${fromName}" <${user}>`,
             to: input.to,
             ...(input.cc?.length ? { cc: input.cc.join(', ') } : {}),
             ...(input.bcc?.length ? { bcc: input.bcc.join(', ') } : {}),
             subject,
-            html: wrapInBrand(linkifyHtml(input.html)),
+            html: letter,
             // Текстовая часть обязательна: без неё письмо в папке «Отправленные»
             // лежит одним HTML, и лента переписки по заказу показывает пустоту.
-            text: htmlToPlainText(input.html),
+            text: htmlToPlainText(html),
             replyTo: input.replyTo,
             messageId,
-            date: new Date(),
+            date,
             attachments: [
                 // Логотип письма вкладываем картинкой: ссылку почтовые клиенты
                 // блокируют, и шапка оставалась бы пустой.
@@ -200,14 +209,20 @@ export async function sendTrackedEmail(
                 })),
             ],
         });
-        raw = await new Promise<Buffer>((resolve, reject) =>
+        return new Promise<Buffer>((resolve, reject) =>
             composer.compile().build((err, msg) => (err ? reject(err) : resolve(msg)))
         );
+    };
+
+    let raw: Buffer;
+    let sentCopy: Buffer;
+    try {
+        [raw, sentCopy] = await Promise.all([compose(withOpenMarks(branded, token)), compose(branded)]);
     } catch (error: any) {
         return { sent: false, appendedToSent: false, subject, error: error?.message || 'compose_failed' };
     }
 
-    // 1) Отправка по SMTP той самой собранной копии.
+    // 1) Отправка по SMTP.
     try {
         const transporter = createTransporter();
         /**
@@ -241,12 +256,12 @@ export async function sendTrackedEmail(
      * очередь недоступна, дозаписываем здесь же: лучше подождать, чем
      * потерять копию.
      */
-    const queued = await queueSentAppend(raw, messageId, subject);
+    const queued = await queueSentAppend(sentCopy, messageId, subject);
     if (queued) {
         return { sent: true, appendedToSent: false, appendQueued: true, subject, messageId };
     }
 
-    const appended = await appendToSentFolder(raw, messageId);
+    const appended = await appendToSentFolder(sentCopy, messageId);
     if (!appended.appended) {
         console.warn('[email] sendOrderEmail: письмо отправлено, но НЕ дозаписано в Sent:', appended.error);
     }
