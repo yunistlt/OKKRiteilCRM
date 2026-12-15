@@ -20,6 +20,7 @@ import { catchUpFreshCalls } from '@/lib/calls/fresh-calls';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/sales-rop/missed-calls-rules';
 import { botSummary } from '@/lib/sales-rop/voicebot-rules';
+import { attachOrigins, datedReason } from '@/lib/sales-rop/now-reasons';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
     BLOCK_TITLES,
@@ -71,6 +72,8 @@ export type NowCard = QueueItem & {
     statusName: string;
     blockTitle: string;
     reason: string;
+    /** Откуда взялась задача: кто назначил, кто передал, последняя запись, совет ИИ-РОПа. */
+    origin?: string[];
     advice: { action: string; why: string | null; offer: string | null } | null;
     phone: string | null;
     contactDate: string | null;
@@ -825,8 +828,6 @@ export async function loadNow(params: {
         seen.add(orderId);
         const due = dueByNumber.get(String(o.number)) ?? [];
         const contact = String(o.contact_date ?? '').slice(0, 10);
-        const isDated = contact === date;
-        const overdue = Boolean(contact) && contact < date;
         if (isTaskOnly(o)) {
             const rows = tasksByNumber.get(String(o.number)) ?? [];
             const touched = rows.some((t) => taskTouchedToday(t, from)) || evBy('sim_step', orderId).length > 0;
@@ -887,12 +888,13 @@ export async function loadNow(params: {
             clientCardId: null,
             amount: Number(o.totalsumm ?? 0),
             reasonCode: null,
-            reason: [
-                isDated ? 'Дата следующего контакта — сегодня' : null,
-                overdue ? `Дата следующего контакта прошла: ${contact.split('-').reverse().join('.')} — не связались` : null,
-                due.length ? `Задача в карточке: ${due.join('; ')}` : null,
-                !isDated && !overdue && !due.length ? 'Заказ взят в работу — доведите до конца' : null,
-            ].filter(Boolean).join('. '),
+            reason: datedReason({
+                block: blockFor({ statusCode: o.status, map: blocks }),
+                createdDate: o.created_at ? moscowDate(new Date(String(o.created_at))) : null,
+                contactDate: contact || null,
+                date,
+                dueTasks: due,
+            }),
             fallbackStatusName: '',
         });
     }
@@ -1106,6 +1108,9 @@ export async function loadNow(params: {
         }
         current = { ...current, noAnswerGate: noAnswerGate({ phones, calls: dialed, since }) };
     }
+
+    // «Почему это в плане»: утром — всему списку, дальше — только карточке на экране.
+    await attachOrigins(planRead ? (current ? [current] : []) : ordered, params.managerId, date);
 
     // Взятый заказ запоминаем: карточка не должна прыгать при обновлении.
     if (!params.peek && current && takenKey !== current.key) {
