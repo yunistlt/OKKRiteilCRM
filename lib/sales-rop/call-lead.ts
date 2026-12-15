@@ -248,6 +248,7 @@ const SOURCE_NAMES: Record<string, string> = {
     'telphin-secretary': 'звонок',
     'call-ai': 'звонок (ИИ-РОП)',
     'missed-phone-call': 'неотвеченный звонок',
+    'voicebot-dev': 'звонок Василисы',
 };
 
 /** Заказы, заведённые рядом со звонком, — кандидаты в «тот же запрос». */

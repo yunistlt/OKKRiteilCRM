@@ -66,7 +66,7 @@ def wait_result(call_id: str, started_at: float) -> dict:
 
 
 def one_round() -> bool:
-    claim = okk("/api/telphin/voicebot/claim")
+    claim = okk("/api/telphin/voicebot/claim?dev=1")  # dev=1 — умеем звонить и своим клиентам
     task = claim.get("task")
     if not task:
         return False

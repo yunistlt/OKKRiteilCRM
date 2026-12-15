@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { claimBotCall } from '@/lib/sales-rop/voicebot';
+import { claimDevBotCall } from '@/lib/sales-rop/voicebot-dev';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -8,6 +9,9 @@ export const maxDuration = 30;
  * Голосовой бот (сервер в Москве, ops/voicebot) забирает одну задачу «перезвонить».
  * Машинный вход тем же ключом, что у воркера расшифровки на этом сервере
  * (X-Worker-Token = STT_WORKER_TOKEN): сессии у бота нет, /api/telphin публичный.
+ *
+ * Пропущенные — первыми; их нет — следующий свой клиент из списка на день. Только
+ * серверу, который умеет этот сценарий (`?dev=1`): старый сказал бы «вы звонили нам».
  */
 export async function GET(req: NextRequest) {
     const token = process.env.STT_WORKER_TOKEN;
@@ -15,7 +19,9 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     try {
-        return NextResponse.json(await claimBotCall());
+        const missed = await claimBotCall();
+        if (missed.task || req.nextUrl.searchParams.get('dev') !== '1') return NextResponse.json(missed);
+        return NextResponse.json(await claimDevBotCall());
     } catch (e: any) {
         console.error('[voicebot/claim]', e?.message);
         return NextResponse.json({ task: null, reason: 'ошибка ОКК' }, { status: 500 });

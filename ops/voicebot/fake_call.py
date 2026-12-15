@@ -44,6 +44,17 @@ SCENARIOS = {
         "Здравствуйте. Вы позвонили в компанию Ромашка. Если вы знаете внутренний номер сотрудника, наберите его в тоновом режиме.",
         "Время ожидания ввода.",
     ],
+    # Звонок своему клиенту (15.12.2026): тексты — из dev-texts.json.
+    "dev_need": [
+        "Алло, компания Вектор, слушаю.",
+        "Да, нам как раз нужен шкаф для газовых баллонов.",
+    ],
+    "dev_no": [
+        "Здравствуйте. Нет, сейчас ничего не нужно.",
+    ],
+    "dev_stop": [
+        "Не звоните нам больше, пожалуйста.",
+    ],
 }
 SCENARIO = os.environ.get("SCENARIO", "client")
 ANSWERS = SCENARIOS[SCENARIO]
@@ -76,7 +87,10 @@ async def main():
     r, w = await asyncio.open_connection("127.0.0.1", int(os.environ.get("BOT_PORT", "9092")))
     call_id = uuid.uuid4()
     if os.environ.get("EXT"):  # проверка перевода: задача с добавочным менеджера, как от dispatch.py
-        (ROOT / "tasks" / f"{call_id}.json").write_text(json.dumps({"task": {"extension": os.environ["EXT"]}}))
+        (ROOT / "tasks" / f"{call_id}.json").write_text(json.dumps({
+            "task": {"extension": os.environ["EXT"]},
+            **({"texts": json.loads((ROOT / "dev-texts.json").read_text())} if SCENARIO.startswith("dev_") else {}),
+        }, ensure_ascii=False))
     w.write(b"\x01" + struct.pack(">H", 16) + call_id.bytes)
     t0 = time.monotonic()
     track: list[tuple[float, bytes]] = []  # (время, кадр) — обе стороны

@@ -231,13 +231,13 @@ def dial_string(exts: list[str]) -> str:
     return "&".join(f"Local/{e}@vb-mgr/n" for e in exts if re.fullmatch(r"\d{2,6}|sim|busy", e))
 
 
-def llm_facts(dialog: list[dict]) -> dict:
+def llm_facts(dialog: list[dict], prompt: str = FACTS_PROMPT) -> dict:
     """Заявка для менеджера — один раз после звонка, на задержку разговора не влияет."""
     text = "\n".join(f"{'Помощник' if d['who'] == 'bot' else 'Клиент'}: {d['text']}"
                      for d in dialog if d.get("who") in ("bot", "client") and d.get("text"))
     if "Клиент:" not in text:
         return {}
-    return llm_json([{"role": "system", "content": FACTS_PROMPT}, {"role": "user", "content": text}], 300)
+    return llm_json([{"role": "system", "content": prompt}, {"role": "user", "content": text}], 300)
 
 
 # ---------- звонок ----------
@@ -408,6 +408,10 @@ class Call:
         texts = task.get("texts") or {}
         greeting = (texts.get("greeting") or "").strip() or GREETING
         self.system = (texts.get("prompt") or "").strip() or SYSTEM
+        # Звонок своему клиенту: свой разбор итога, прощание и подсказка менеджеру (15.12.2026).
+        self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
+        self.lead = (texts.get("lead") or "").strip() or "Клиент с пропущенного звонка"
+        silent_bye = (texts.get("silent") or "").strip() or GOODBYE_SILENT
         # ОКК дописывает, куда соединять по этой задаче (рекламация, сроки, продажа).
         routing = (texts.get("routing") or "").strip()
         if routing:
@@ -431,7 +435,7 @@ class Call:
                 if not answer:
                     silent += 1
                     if silent >= 2:
-                        await self.speak(GOODBYE_SILENT)
+                        await self.speak(silent_bye)
                         outcome = "silent"
                         break
                     barge = await self.speak(NOT_HEARD)
@@ -476,7 +480,7 @@ class Call:
             pump.cancel()
             if not self.facts:
                 try:
-                    self.facts = await asyncio.to_thread(llm_facts, self.log)
+                    self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
                 except Exception as e:  # noqa: BLE001
                     print("заявка не собралась:", e, flush=True)
             self.save(outcome)
@@ -498,13 +502,13 @@ class Call:
                 await self.speak(BUSY)
             return
         try:
-            self.facts = await asyncio.to_thread(llm_facts, self.log)
+            self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
         except Exception as e:  # noqa: BLE001
             print("заявка не собралась:", e, flush=True)
         what = (self.facts or {}).get("summary") or (self.facts or {}).get("product") or "клиент хочет поговорить"
         order = self.task_info.get("orderNumber")
         head = {"complaint": f"Звонок по рекламации{f' заказа {order}' if order else ''}",
-                "shipping": f"Вопрос по сроку и отгрузке{f' заказа {order}' if order else ''}"}.get(self.route, "Клиент с пропущенного звонка")
+                "shipping": f"Вопрос по сроку и отгрузке{f' заказа {order}' if order else ''}"}.get(self.route, self.lead)
         whisper = f"{head}. {what}. Соединяю."
         try:
             pcm = await asyncio.to_thread(lambda: b"".join(tts_stream(whisper)))

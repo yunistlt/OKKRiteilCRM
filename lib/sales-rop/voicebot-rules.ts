@@ -22,6 +22,8 @@ export type BotFacts = {
     summary?: string;
     /** Перевод на менеджера не удался: «менеджер не взял трубку». */
     transfer?: string;
+    /** Свой клиент попросил больше не звонить — его слова. */
+    stop?: string;
 };
 
 export type BotCallInfo = {

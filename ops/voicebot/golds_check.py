@@ -23,6 +23,10 @@ RULES = {
     # 14.12.2026 (Андрей: «чини»): ответ с названием компании — не реклама; автоответчик — «не дозвонилась».
     "company": {"kind": "client", "transfer": True, "say_not": "почт"},
     "machine": {"kind": "unknown", "transfer": False, "outcome": "no_answer", "silent_after_greeting": True},
+    # 15.12.2026: звонок своему клиенту. Тексты — dev-texts.json (как отдаёт ОКК).
+    "dev_need": {"kind": "client", "transfer": True},
+    "dev_no":   {"kind": "unknown", "transfer": False},
+    "dev_stop": {"kind": "unknown", "transfer": False, "stop": True},
 }
 
 
@@ -41,7 +45,10 @@ def run(sc: str) -> dict:
 def check(sc: str, d: dict) -> list[str]:
     r, bad = RULES[sc], []
     said = [x["text"] for x in d["dialog"] if x.get("who") == "bot" and x.get("text")]
-    if not said or said[0] != GREETING:
+    greeting = json.loads((ROOT / "dev-texts.json").read_text())["greeting"] if sc.startswith("dev_") else GREETING
+    if r.get("stop") and not (d.get("facts") or {}).get("stop"):
+        bad.append("не записал просьбу не звонить")
+    if not said or said[0] != greeting:
         bad.append(f"приветствие другое: {said[:1]}")
     if (d.get("facts") or {}).get("kind") != r["kind"]:
         bad.append(f"вид звонка {d.get('facts', {}).get('kind')} вместо {r['kind']}")

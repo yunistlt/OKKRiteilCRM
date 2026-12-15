@@ -34,6 +34,7 @@ import { busyExtensions } from '@/lib/telphin';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { editOrder } from '@/lib/own-crm/edit-order';
 import { createCallLead } from '@/lib/retailcrm/leads';
+import { EV_DEV_CALL, EV_DEV_RESULT } from '@/lib/sales-rop/voicebot-dev-rules';
 import {
     isBotTask,
     type ServiceKind,
@@ -63,7 +64,7 @@ export async function loadVoicebotSettings(): Promise<VoicebotSettings> {
 }
 
 /** Рабочие часы клиента — те же, что в «Моём дне» (now_client_from / now_client_to). */
-async function loadClientHours(): Promise<{ from: number; to: number }> {
+export async function loadClientHours(): Promise<{ from: number; to: number }> {
     const { data } = await supabase.from('sales_rop_settings').select('key, value').in('key', ['now_client_from', 'now_client_to']);
     const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), Number(r.value)]));
     const from = map.get('now_client_from');
@@ -86,8 +87,21 @@ export type BotClaim =
               service: ServiceKind | null;
               transfer: Record<TransferRoute, string[]>;
           };
-          texts: { greeting: string; prompt: string; routing: string };
+          texts: BotTexts;
       };
+
+/** Тексты звонка. `facts`, `silent` и `lead` нужны только звонку своему клиенту: у перезвона они встроены в бота. */
+export type BotTexts = {
+    greeting: string;
+    prompt: string;
+    routing: string;
+    /** Инструкция разбора разговора после звонка. */
+    facts?: string;
+    /** Прощание, если в трубке тишина. */
+    silent?: string;
+    /** Начало подсказки менеджеру перед соединением. */
+    lead?: string;
+};
 
 /**
  * Куда Василиса может соединить (владелец 13.12.2026):
@@ -95,7 +109,7 @@ export type BotClaim =
  *   рекламация — специалист по рекламациям, сроки и отгрузка — логист (добавочные в настройках).
  * Кто свободен, бот спрашивает в момент перевода (`freeExtensions`).
  */
-async function loadTransferRoutes(orderManagerId: number | null): Promise<Record<TransferRoute, string[]>> {
+export async function loadTransferRoutes(orderManagerId: number | null): Promise<Record<TransferRoute, string[]>> {
     const { data: rows } = await supabase
         .from('sales_rop_settings')
         .select('key, value')
@@ -371,7 +385,7 @@ async function openLead(
 const SPAM_STATUS = 'spam-zayavka';
 
 /** Активный менеджер с этим добавочным Телфина. */
-async function managerByExtension(ext: string): Promise<{ managerId: number; reason: string } | null> {
+export async function managerByExtension(ext: string): Promise<{ managerId: number; reason: string } | null> {
     const { data } = await supabase.from('managers').select('id, active').eq('telphin_extension', ext).eq('active', true).limit(1).maybeSingle();
     return data ? { managerId: Number((data as any).id), reason: `Василиса соединила — трубку взял добавочный ${ext}` } : null;
 }
@@ -402,6 +416,8 @@ export type VoicebotDay = {
     list: Array<{
         at: string;
         phone: string;
+        /** Свой клиент, которому Василиса звонила сама; null — перезвон по пропущенному. */
+        client: string | null;
         orderId: number | null;
         orderNumber: string | null;
         manager: string | null;
@@ -416,15 +432,15 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
         loadVoicebotSettings(),
         supabase
             .from('sales_rop_now_event')
-            .select('kind, manager_id, order_id, payload, created_at')
-            .in('kind', [EV_BOT_CALL, EV_BOT_RESULT])
+            .select('id, kind, manager_id, order_id, payload, created_at')
+            .in('kind', [EV_BOT_CALL, EV_BOT_RESULT, EV_DEV_CALL, EV_DEV_RESULT])
             .eq('plan_date', date)
             .order('created_at', { ascending: true }),
     ]);
     const rows = (data ?? []) as any[];
     const results = new Map<string, any>();
-    for (const r of rows) if (r.kind === EV_BOT_RESULT) results.set(String(r.payload?.task_id), r.payload ?? {});
-    const calls = rows.filter((r) => r.kind === EV_BOT_CALL);
+    for (const r of rows) if (r.kind === EV_BOT_RESULT || r.kind === EV_DEV_RESULT) results.set(String(r.payload?.task_id), r.payload ?? {});
+    const calls = rows.filter((r) => r.kind === EV_BOT_CALL || r.kind === EV_DEV_CALL);
 
     const orderIds = Array.from(new Set(calls.map((c) => Number(c.order_id)).filter((x) => x > 0)));
     const managerIds = Array.from(new Set(calls.map((c) => Number(c.manager_id)).filter((x) => x > 0)));
@@ -436,16 +452,19 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
     const nameBy = new Map(((managers ?? []) as any[]).map((m) => [Number(m.id), [m.last_name, m.first_name].filter(Boolean).join(' ') || null]));
 
     const list = calls.map((c) => {
-        const res = results.get(String(c.payload?.task_id));
+        const own = c.kind === EV_DEV_CALL;
+        // У звонка своему клиенту задача — само событие звонка.
+        const res = results.get(String(own ? c.id : c.payload?.task_id));
         const outcome = (res?.outcome ?? null) as BotOutcome | null;
         const facts = (res?.facts ?? {}) as BotFacts;
         return {
             at: String(c.payload?.claimed_at ?? c.created_at),
             phone: formatPhone(String(c.payload?.phone ?? '')),
+            client: own ? String(c.payload?.client_name ?? '') || 'свой клиент' : null,
             orderId: c.order_id == null ? null : Number(c.order_id),
             orderNumber: c.order_id == null ? null : numberBy.get(Number(c.order_id)) ?? null,
             manager: nameBy.get(Number(c.manager_id)) ?? null,
-            result: botOutcomeText(outcome, facts),
+            result: own && facts.stop ? 'просил больше не звонить' : botOutcomeText(outcome, facts),
             summary: facts.kind === 'client' || !facts.kind ? facts.summary || facts.product || null : null,
             _outcome: outcome,
             _facts: facts,
