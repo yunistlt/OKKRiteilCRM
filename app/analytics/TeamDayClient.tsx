@@ -88,7 +88,7 @@ type VoicebotDay = {
     transferred: number;
     notClient: number;
     noAnswer: number;
-    list: Array<{ at: string; phone: string; orderId: number | null; orderNumber: string | null; manager: string | null; result: string; summary: string | null }>;
+    list: Array<{ at: string; phone: string; client: string | null; orderId: number | null; orderNumber: string | null; manager: string | null; result: string; summary: string | null }>;
 };
 
 const num = (n: number) => n.toLocaleString('ru-RU');
@@ -698,7 +698,7 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                         {stat(v.noAnswer, 'не дозвонилась')}
                     </div>
                     <p className="mt-0.5 text-[11px] text-gray-500">
-                        перезванивает первой на пропущенные с новых номеров — в рабочее время клиента
+                        перезванивает первой на пропущенные с новых номеров и обзванивает своих клиентов — в рабочее время клиента
                     </p>
                 </td>
             </tr>
@@ -725,7 +725,10 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                                             <td className="px-2 py-1 tabular-nums">
                                                 {new Date(c.at).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' })}
                                             </td>
-                                            <td className="px-2 py-1 tabular-nums">{c.phone}</td>
+                                            <td className="px-2 py-1 tabular-nums">
+                                                {c.phone}
+                                                {c.client && <span className="block text-[11px] text-gray-500">свой клиент: {c.client}</span>}
+                                            </td>
                                             <td className="px-2 py-1">
                                                 {c.orderNumber ? <>№<OrderNumberLink number={c.orderNumber} from="my-day" /></> : '—'}
                                             </td>

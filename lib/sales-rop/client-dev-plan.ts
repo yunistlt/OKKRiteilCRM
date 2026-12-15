@@ -55,7 +55,7 @@ export type ClientDevCandidate = {
 };
 
 /** Сколько дней клиент не приходит менеджеру развития повторно и не возвращается другим в развитие. */
-const NO_REPEAT_DAYS = 90;
+export const NO_REPEAT_DAYS = 90;
 
 const money = (n: number) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
 
