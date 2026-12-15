@@ -622,6 +622,55 @@ class Call:
         print("звонок", name, outcome, flush=True)
 
 
+WARM: dict[str, dict] = {}  # id звонка → подключение, сделанное заранее
+WARM_FOR = 75    # гудки длятся до 45 с; не сняли трубку — закрываем
+WARM_FRESH = 20  # без звука OpenAI закрывает сессию через 30 с (замер 15.12.2026) — раньше открываем новую
+
+
+def live_for(conf: dict):
+    from live import Live
+    return Live((ROOT / "openai.key").read_text().strip(), conf["prompt"], conf["opening"], conf.get("voice") or "", first=True)
+
+
+async def warmer():
+    """Подключается к GPT, пока телефон клиента звонит: после «алло» отвечаем сразу, а не через секунду."""
+    async def connect(conf):
+        live = live_for(conf)
+        await live.start()
+        return live
+
+    async def drop(job):
+        try:
+            await (await job).stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+    seen = {f.stem for f in TASKS.glob("*.json")}
+    while True:
+        await asyncio.sleep(0.3)
+        try:
+            for f in TASKS.glob("*.json"):
+                if f.stem in seen or f.name.endswith(".result.json"):
+                    continue
+                conf = (json.loads(f.read_text()).get("texts") or {}).get("live")
+                seen.add(f.stem)
+                if conf and (ROOT / "openai.key").exists():
+                    now = time.monotonic()
+                    WARM[f.stem] = {"from": now, "at": now, "conf": conf, "job": asyncio.create_task(connect(conf))}
+        except (OSError, ValueError):
+            pass  # файл ещё дописывается — прочитаем в следующий раз
+        now = time.monotonic()
+        for cid, w in list(WARM.items()):
+            if now - w["from"] > WARM_FOR:
+                asyncio.create_task(drop(WARM.pop(cid)["job"]))
+            elif "next" in w:
+                if w["next"].done():  # новая готова — старую закрываем
+                    asyncio.create_task(drop(w["job"]))
+                    w["job"] = w.pop("next")
+            elif now - w["at"] > WARM_FRESH:
+                w["at"], w["next"] = now, asyncio.create_task(connect(w["conf"]))
+
+
 class LiveCall(Call):
     """Звонок живым голосом GPT-Live (live.py). Запись, итоги и перевод на менеджера — те же, что у обычного."""
 
@@ -633,10 +682,21 @@ class LiveCall(Call):
         conf = texts.get("live")
         if not conf:
             return await super().run()
-        from live import Live
+        warm = WARM.pop(self.id, None)
         try:
-            live = Live((ROOT / "openai.key").read_text().strip(), conf["prompt"], conf["opening"], conf.get("voice") or "", first=True)
-            await live.start()
+            live = None
+            if warm:
+                try:
+                    live = await warm["job"]
+                except Exception as e:  # noqa: BLE001
+                    print("заранее не подключился:", type(e).__name__, flush=True)
+                if "next" in warm:
+                    warm["next"].add_done_callback(lambda j: None if j.cancelled() or j.exception() else asyncio.ensure_future(j.result().stop()))
+            if live and not live.reader.done():
+                live.answered()
+            else:
+                live = live_for(conf)
+                await live.start()
         except Exception as e:  # noqa: BLE001
             print("GPT-Live не подключился, говорит обычный голос:", type(e).__name__, e, flush=True)
             return await super().run()
@@ -705,6 +765,7 @@ async def main():
             tts_cache_file(phrase).write_bytes(b"".join(tts_stream(phrase)))
     SPOOL.mkdir(parents=True, exist_ok=True)
     (SPOOL / "busy.sln").write_bytes(tts_cache_file(BUSY).read_bytes())  # «менеджер занят» для Asterisk
+    warm = asyncio.create_task(warmer())  # noqa: F841 — держим ссылку, чтобы задачу не убрал сборщик мусора
     server = await asyncio.start_server(handle, HOST, PORT)
     print(f"слушаю {HOST}:{PORT}", flush=True)
     async with server:

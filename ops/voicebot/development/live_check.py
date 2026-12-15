@@ -12,10 +12,8 @@ DEV = Path(__file__).resolve().parent
 sys.path[:0] = [str(DEV.parent), str(DEV)]
 from live import FRAME, SILENCE, Live  # noqa: E402
 from texts import build_live  # noqa: E402
+from live_card import CARD  # noqa: E402
 
-CARD = {"who": "Сергей Васильевич, компания «Вектор». Покупал сушильные шкафы в 2024 году.", "call": "Сергей Васильевич",
-        "accusative": "Сергея Васильевича", "took": "сушильным шкафам",
-        "forgot": "Вы у нас в двадцать четвёртом году покупали сушильные шкафы."}
 BASE = ("Ты играешь человека, которому позвонили по телефону. Ты клиент, а не помощник: не предлагай помощь, не веди разговор, "
         "только отвечай, коротко и буднично, как занятой мужчина на работе, по-русски. Не здоровайся дважды. Попрощались с тобой — скажи «до свидания» "
         "и молчи. Сказали «соединю» — скажи «хорошо» и молчи. Твоя роль: ")
@@ -42,6 +40,9 @@ async def talk(name: str, out: Path):
     bot = Live(key, t["prompt"], t["opening"], first=True)
     man = Live(key, BASE + role, "Зазвонил телефон, ты снял трубку. Скажи сейчас только «Алло» и жди.", voice=os.environ.get("CLIENT_VOICE", "cinder"))
     await asyncio.gather(bot.start(), man.start())
+    if os.environ.get("RING"):  # подключились заранее, идут гудки
+        await asyncio.sleep(float(os.environ["RING"]))
+        bot.answered(); man.answered()
     tracks, backlog, t0, n = ([], []), 0, time.monotonic(), 0
     await man.say_hidden("Скажи сейчас «Алло».")
     while not bot.outcome and n < 50 * 180:

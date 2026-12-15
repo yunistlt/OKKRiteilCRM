@@ -58,7 +58,10 @@ class Live:
 
     async def say_hidden(self, text: str):
         """Подсказка модели по ходу звонка — клиент её не слышит."""
-        await self.ws.send(json.dumps({"type": "session.instructions.append", "delegation_id": None, "content": text}))
+        try:
+            await self.ws.send(json.dumps({"type": "session.instructions.append", "delegation_id": None, "content": text}))
+        except websockets.ConnectionClosed:
+            pass  # tick увидит, что связи нет, и подключится заново
 
     async def start(self, hints: list[dict] | None = None):
         via = dict(zip(("host", "port"), VIA.rsplit(":", 1))) if VIA else {}
@@ -77,6 +80,13 @@ class Live:
         if not self.restarts:
             self.t0 = time.monotonic()
         self.alive = self.t()
+
+    def answered(self):
+        """Подключились заранее, пока шли гудки; трубку сняли — время разговора считаем отсюда."""
+        self.t0 = time.monotonic()
+        self.alive = self.heard = self.spoke = 0.0
+        self.out.clear()
+        self.log.clear()
 
     async def restart(self):
         """Связь встала посреди разговора (было 15.12.2026): новая сессия, разговор продолжаем с того же места."""

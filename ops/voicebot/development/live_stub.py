@@ -23,7 +23,10 @@ async def model(ws):
     assert json.loads(await ws.recv())["type"] == "session.start"
     await ws.send(json.dumps({"type": "session.started"}))
 
+    talk = asyncio.Event()  # трубку сняли — пошёл звук
+
     async def play():
+        await talk.wait()
         for who, text in script:
             await asyncio.sleep(0.6)
             await ws.send(json.dumps({"type": f"session.{'output' if who == 'bot' else 'input'}_transcript.delta", "delta": text}))
@@ -36,6 +39,7 @@ async def model(ws):
             await asyncio.sleep(0.1)
     job, hum = asyncio.create_task(play()), asyncio.create_task(quiet())
     async for raw in ws:
+        talk.set()
         if json.loads(raw)["type"] == "session.close":
             await ws.send(json.dumps({"type": "session.closed", "reason": "close_requested", "usage": {"seconds": 1}}))
             break
@@ -44,10 +48,11 @@ async def model(ws):
 
 
 async def call(drop: bool) -> dict:
-    r, w = await asyncio.open_connection("127.0.0.1", int(os.environ.get("BOT_PORT", "9093")))
     cid = uuid.uuid4()
     (ROOT / "tasks" / f"{cid}.json").write_text(json.dumps({"task": {"transfer": {"sales": ["sim"]}},
                                                             "texts": {"live": {"prompt": "x", "opening": "y"}}}))
+    await asyncio.sleep(float(os.environ.get("RING", "0")))  # гудки: бот подключается заранее
+    r, w = await asyncio.open_connection("127.0.0.1", int(os.environ.get("BOT_PORT", "9093")))
     w.write(b"\x01" + struct.pack(">H", 16) + cid.bytes)
     t0 = time.monotonic()
     while time.monotonic() - t0 < 40:
