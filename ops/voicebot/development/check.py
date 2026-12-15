@@ -66,6 +66,7 @@ def main():
     def write_task(email_step: str):
         task.write_text(json.dumps({"task": {"transfer": {"sales": ["sim"]}}, "texts": {
         "greeting": CARD["greeting"], "prompt": fill((DEV / "prompt.txt").read_text()).replace("{email_step}", email_step),
+        "roles": ["sales", "narrator", "formal"],  # выбор владельца 15.12.2026
         "short": {"Хотела уточнить, есть ли потребности в этом году, может быть, на следующий год планируете?":
                   "Так что скажете, есть потребности?"},
         "facts": (DEV / "facts.txt").read_text()}}, ensure_ascii=False))
@@ -103,12 +104,15 @@ def main():
             bad.append("повторяет одну и ту же фразу")
         if said.count(NEED) > 1:
             bad.append("зачитала вопрос про потребности дважды")
-        if sc == "angry" and not any(x.get("tone") == "support" for x in d["dialog"]):
-            bad.append("на жалобу не сменила манеру голоса")
+        if "[" in said:
+            bad.append("разметка паузы попала в запись разговора")
+        if said.count("эх") + said.count("эээ") > 2:
+            bad.append("слишком много «эх» и «эээ»")
         if d["outcome"] in ("too_long", "silent", "hung_up"):
             bad.append("разговор не закончен: " + d["outcome"])
         failed += bool(bad)
-        print("OK " if not bad else "BAD", sc, "; ".join(bad))
+        role = next((x["role"] for x in d["dialog"] if x["who"] == "voice"), "")
+        print("OK " if not bad else "BAD", sc, role, "; ".join(bad))
         for x in d["dialog"]:
             if x.get("text"):
                 print("   ", "Василиса:" if x["who"] == "bot" else "Клиент:", x["text"])

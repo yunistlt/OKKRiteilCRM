@@ -7,7 +7,7 @@ Asterisk отдаёт звук звонка по AudioSocket (TCP, 8 кГц, 16 
 Клиент может перебить бота — бот замолкает и слушает.
 Итог пишется в calls/<время>-<id>.json (+ .wav входящего звука).
 """
-import asyncio, base64, hashlib, json, os, re, struct, threading, time, urllib.request, uuid as uuidlib, wave
+import asyncio, base64, hashlib, json, os, random, re, struct, threading, time, urllib.request, uuid as uuidlib, wave
 from pathlib import Path
 
 import numpy as np
@@ -129,12 +129,23 @@ def yandex_post(url: str, body: dict, timeout=20):
 
 # ---------- голос ----------
 
+PAUSE = "[пауза]"  # так паузу пишет ИИ; голосу уходит разметкой, в запись разговора не попадает
+
+
+def for_voice(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace(PAUSE, " sil<[500]> ")).strip()
+
+
+def for_log(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace(PAUSE, " ")).strip()
+
+
 def tts_stream(text: str, role: str = ""):
     """Яндекс SpeechKit v3 отдаёт звук кусками — отдаём их по мере прихода."""
     role = role or YANDEX_ROLE
     hints = [{"voice": YANDEX_VOICE}, {"speed": YANDEX_SPEED}] + ([{"role": role}] if role else [])
     with yandex_post("https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis", {
-        "model": YANDEX_MODEL, "text": text, "hints": hints,
+        "model": YANDEX_MODEL, "text": for_voice(text), "hints": hints,
         "outputAudioSpec": {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": SR}},
     }) as resp:
         for raw in resp:
@@ -195,8 +206,7 @@ def llm_json(messages: list[dict], max_tokens=150) -> dict:
 def llm_turn(history: list[dict], system: str = SYSTEM) -> dict:
     data = llm_json([{"role": "system", "content": system}] + history)
     return {"say": str(data.get("say") or "").strip(), "end": bool(data.get("end")), "transfer": bool(data.get("transfer")),
-            "to": str(data.get("to") or "").strip(),
-            "tone": data.get("tone") if data.get("tone") in ROLES else ""}
+            "to": str(data.get("to") or "").strip()}
 
 
 # ---------- кто свободен (ОКК спрашивает Телфин) ----------
@@ -255,6 +265,7 @@ class Call:
         self.r, self.w = reader, writer
         self.id = "?"
         self.transfer = False       # ИИ решил соединить с менеджером
+        self.role = ""              # манера голоса — одна на весь разговор
         self.route = "sales"        # куда: sales / complaint / shipping
         self.transferring = False   # файлы для Asterisk готовы
         self.task_info: dict = {}
@@ -289,9 +300,10 @@ class Call:
         self.closed = True
         await self.inbox.put(None)
 
-    async def speak(self, text: str, role: str = "") -> bytes | None:
+    async def speak(self, text: str) -> bytes | None:
         """Говорит фразу. Если клиент перебил — замолкает и отдаёт начало его речи."""
-        self.log.append({"who": "bot", "text": text, "t": self.t(), **({"tone": role} if role else {})})
+        self.log.append({"who": "bot", "text": for_log(text), "t": self.t()})
+        role = self.role
         loop = asyncio.get_running_loop()
         audio: asyncio.Queue[bytes | None] = asyncio.Queue()
         cache = tts_cache_file(text, role)
@@ -426,6 +438,10 @@ class Call:
         self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
         if task:
             (TASKS / f"{self.id}.started").write_text(str(time.time()))
+        roles = [r for r in texts.get("roles") or [] if r in ROLES]
+        if roles:
+            self.role = random.choice(roles)
+            self.log.append({"who": "voice", "role": self.role})
         # Длинный вопрос второй раз не зачитываем: {вопрос: короткая замена}.
         short = {q: s for q, s in (texts.get("short") or {}).items() if q and s}
         asked: set[str] = set()
@@ -471,7 +487,7 @@ class Call:
                     say = say.replace(q, short[q])
                 turn["say"] = say
                 history.append({"role": "assistant", "content": json.dumps(turn, ensure_ascii=False)})
-                barge = await self.speak(say, turn.get("tone") or "")
+                barge = await self.speak(say)
                 if barge is None:  # перебили — клиент мог не дослушать, вопрос можно повторить целиком
                     asked |= {q for q in short if q in say}
                 # Решила закончить — заканчивает, даже если её перебили: иначе повторяет
