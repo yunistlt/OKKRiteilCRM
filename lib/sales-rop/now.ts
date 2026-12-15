@@ -11,6 +11,7 @@
  * документ.
  */
 import { supabase } from '@/utils/supabase';
+import { isClientDevManager } from '@/lib/client-dev-managers';
 import { byStatusCode } from '@/lib/own-crm/status-code';
 import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
@@ -134,7 +135,7 @@ export function moscowDate(now: Date): string {
     return new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
 }
 
-async function loadNowSettings(): Promise<{ s: NowSettings; blocks: Record<string, NowBlock> }> {
+async function loadNowSettings(managerId: number): Promise<{ s: NowSettings; blocks: Record<string, NowBlock> }> {
     const { data } = await supabase
         .from('sales_rop_settings')
         .select('key, value')
@@ -162,9 +163,11 @@ async function loadNowSettings(): Promise<{ s: NowSettings; blocks: Record<strin
             noAnswerReturnMinutes: num('now_no_answer_return_minutes', DEFAULT_NOW_SETTINGS.noAnswerReturnMinutes),
             noAnswerLimit: num('now_no_answer_limit', DEFAULT_NOW_SETTINGS.noAnswerLimit),
             dayEnd: map.get('now_day_end') || DEFAULT_NOW_SETTINGS.dayEnd,
-            developmentEnabled: map.has('now_development_enabled')
+            // Выключатель — для менеджеров ОП. У менеджера развития это вся его
+            // работа: 15.12.2026 план у него был, а экран показывал пустой день.
+            developmentEnabled: (map.has('now_development_enabled')
                 ? map.get('now_development_enabled') === 'true'
-                : DEFAULT_NOW_SETTINGS.developmentEnabled,
+                : DEFAULT_NOW_SETTINGS.developmentEnabled) || await isClientDevManager(managerId),
             dayMax: num('now_day_max', DEFAULT_NOW_SETTINGS.dayMax),
             partialNextMin: num('now_partial_next_min', DEFAULT_NOW_SETTINGS.partialNextMin),
         },
@@ -223,7 +226,7 @@ export async function loadNow(params: {
     const date = moscowDate(now);
     const from = new Date(`${date}T00:00:00+03:00`).toISOString();
     const to = new Date(`${date}T23:59:59+03:00`).toISOString();
-    const { s, blocks } = await loadNowSettings();
+    const { s, blocks } = await loadNowSettings(params.managerId);
     // В выходные и праздники план дня не формируется (владелец 13.12.2026).
     if (!params.peek && !params.preview && isWorkingDay(date, await loadWorkCalendar())) {
         await ensureCarryOver(params.managerId, date);
