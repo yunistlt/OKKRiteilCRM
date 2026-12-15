@@ -96,6 +96,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
                     read: message.read,
                     // Письмо у клиента есть, а в почтовом ящике его не видно.
                     sentCopyMissing: message.sentCopyMissing ?? false,
+                    marks: message.marks ?? null,
                 };
             }),
         })),

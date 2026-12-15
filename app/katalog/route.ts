@@ -7,12 +7,15 @@
  */
 import { NextResponse } from 'next/server';
 import { catalogBytes } from '@/lib/catalog';
+import { markLetter } from '@/lib/email/open-marks-store';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-export async function GET() {
-    const catalog = await catalogBytes();
+export async function GET(req: Request) {
+    // Номер письма в ссылке: отмечаем «смотрел каталог» у того письма, откуда пришли.
+    const letter = req.method === 'GET' ? new URL(req.url).searchParams.get('p') : null;
+    const [catalog] = await Promise.all([catalogBytes(), letter ? markLetter(letter, 'catalog_at') : null]);
 
     if (!catalog) {
         // Человеческим языком: ссылку увидит клиент, а не разработчик.

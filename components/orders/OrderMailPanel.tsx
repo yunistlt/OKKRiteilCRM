@@ -12,6 +12,8 @@
  * и об этом сказано в интерфейсе.
  */
 import { useAuth } from '@/components/auth/AuthProvider';
+import LetterMarksLine from '@/components/LetterMarksLine';
+import type { LetterMarks } from '@/lib/email/letter-marks';
 import { isClientDevRole } from '@/lib/sales-roles';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import OrderReplyForm from '@/components/orders/OrderReplyForm';
@@ -38,6 +40,7 @@ type Message = {
     read: boolean;
     /** Ушло клиенту, но копии в «Отправленных» ящика нет. */
     sentCopyMissing?: boolean;
+    marks?: LetterMarks | null;
 };
 
 type Thread = {
@@ -520,6 +523,8 @@ export default function OrderMailPanel({ orderNumber, onUnread }: { orderNumber:
                                     {message.cc?.length > 0 && (
                                         <p className="text-[10px] text-gray-500">Копия: {message.cc.join(', ')}</p>
                                     )}
+
+                                    {message.marks && <LetterMarksLine marks={message.marks} />}
 
                                     {/* Письмо клиент получил, но в самой почте его
                                         не видно: копия в «Отправленные» ещё не легла.
