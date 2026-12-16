@@ -21,6 +21,7 @@ const BodySchema = z.object({
                 input_per_1m: z.number().min(0),
                 cached_input_per_1m: z.number().min(0),
                 output_per_1m: z.number().min(0),
+                per_minute_usd: z.number().min(0).optional(),
             })
         )
         .optional(),
@@ -36,7 +37,7 @@ export async function GET() {
     }
     const [{ data: cfg }, { data: pricing }] = await Promise.all([
         supabase.from('ai_cost_settings').select('usd_to_rub').maybeSingle(),
-        supabase.from('ai_model_pricing').select('model, input_per_1m, cached_input_per_1m, output_per_1m, note').order('model'),
+        supabase.from('ai_model_pricing').select('model, input_per_1m, cached_input_per_1m, output_per_1m, per_minute_usd, note').order('model'),
     ]);
     return NextResponse.json({ usd_to_rub: Number(cfg?.usd_to_rub) || 90, pricing: pricing || [] });
 }
@@ -68,6 +69,7 @@ export async function POST(req: Request) {
                 input_per_1m: p.input_per_1m,
                 cached_input_per_1m: p.cached_input_per_1m,
                 output_per_1m: p.output_per_1m,
+                ...(p.per_minute_usd === undefined ? {} : { per_minute_usd: p.per_minute_usd }),
                 updated_at: new Date().toISOString(),
             },
             { onConflict: 'model' }

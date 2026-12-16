@@ -4,6 +4,8 @@ python sim.py busy       — клиент, менеджер не берёт 25 �
 python sim.py pair       — звонят двое: первый не берёт, второй берёт (кто взял — в <uuid>.peer)
 python sim.py complaint  — известный клиент с рекламацией → специалист по рекламациям
 python sim.py shipping   — известный клиент спрашивает дату отгрузки → логист
+python sim.py person     — просят Катерину, она берёт трубку
+python sim.py person_no  — просят Катерину, она не берёт 25 с → «не отвечает» → менеджер
 Маршрут (texts.routing) — из sim-routing.json: его пишет ОКК (routingText), как в бою.
 Итог: tasks/<uuid>.result.json, /var/spool/voicebot/<uuid>.dial (ANSWER / NOANSWER),
 записи sim-<uuid>.wav (клиент) и sim-manager-*.wav (что услышал менеджер).
@@ -22,7 +24,9 @@ SCENARIOS = {
                   "Да, соедините, пожалуйста."],
     "shipping": ["Здравствуйте. Хотел узнать, когда наш заказ будет готов к отгрузке.",
                  "Да, соедините, пожалуйста."],
+    "person": ["Соедините меня, пожалуйста, с Катериной.", "Да, с Катериной."],
 }
+SCENARIOS["person_no"] = SCENARIOS["person"]
 
 def say(text, name, voice="filipp"):
     old = bot.YANDEX_VOICE, bot.YANDEX_MODEL
@@ -44,10 +48,13 @@ if __name__ == "__main__":
     cid = str(uuid.uuid4())
     texts = json.loads(Path("/root/voicebot/sim-texts.json").read_text())
     routing = json.loads(Path("/root/voicebot/sim-routing.json").read_text()) if Path("/root/voicebot/sim-routing.json").exists() else {}
-    texts["routing"] = routing.get(service or "sales", "")
+    texts["routing"] = routing.get(service or ("person" if mode.startswith("person") else "sales"), "")
     sales = {"busy": ["busy"], "pair": ["busy", "sim"]}.get(mode, ["sim"])
     task = {"id": 0, "phone": "sim", "orderNumber": "45664" if service else None, "service": service,
             "extension": sales[0], "transfer": {"sales": sales, "complaint": ["sim"], "shipping": ["sim"]}}
+    if mode.startswith("person"):
+        task["staff"] = [{"ext": "117", "name": "Екатерина", "surname": "Симонова"}, {"ext": "120", "name": "Ирина", "surname": "Гордеева"}]
+        task["transfer"].update({"117": ["sim" if mode == "person" else "busy"], "sales": ["busy" if mode == "person" else "sim"]})
     (bot.TASKS / f"{cid}.json").write_text(json.dumps({"task": task, "texts": texts}, ensure_ascii=False))
     f = Path(f"/tmp/sim-{cid}.call")
     f.write_text("Channel: Local/s@vb-sim-client/n\nMaxRetries: 0\nWaitTime: 20\n"

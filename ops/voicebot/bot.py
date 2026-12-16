@@ -245,6 +245,25 @@ def free_extensions(exts: list[str]) -> list[str]:
         return exts
 
 
+def person_in(text: str, staff: list[dict]) -> str:
+    """Добавочный сотрудника, которого назвала Василиса («соединю с Екатериной»); никого или двоих — пусто."""
+    words = re.findall(r"[а-яё]+", text.lower())
+    def has(name: str) -> bool:
+        stem = name.lower()
+        stem = stem[:-1] if stem[-1:] in "аяйь" else stem
+        return len(stem) > 2 and any(w.startswith(stem) and len(w) <= len(stem) + 3 for w in words)
+    found = [m for m in staff if has(str(m.get("name") or ""))]
+    if len(found) > 1:
+        found = [m for m in found if has(str(m.get("surname") or ""))]
+    return str(found[0]["ext"]) if len(found) == 1 else ""
+
+
+def promised(say: str, staff: list[dict]) -> str:
+    """С кем Василиса пообещала соединить: имя ищем только после слова «соединю»."""
+    m = re.search(r"соедин\S*\s+(.*)", say, re.I | re.S)
+    return person_in(m.group(1), staff) if m else ""
+
+
 def dial_string(exts: list[str]) -> str:
     """Строка набора для Asterisk: звоним всем свободным сразу, берёт первый.
     Каждый — своим звеном vb-mgr: оно пишет, кто взял трубку (<uuid>.peer)."""
@@ -542,7 +561,10 @@ class Call:
                 if turn["end"]:
                     outcome = "done"
                     self.transfer = bool(turn.get("transfer"))
-                    self.route = turn.get("to") or "sales"
+                    # пообещала человека — соединяем с ним, даже если в ответе осталось общее направление
+                    self.route = promised(say, self.task_info.get("staff") or []) or turn.get("to") or "sales"
+                    if not self.person() and [self.route] == (self.task_info.get("transfer") or {}).get("complaint"):
+                        self.route = "complaint"  # назвала добавочный специалиста — подсказка ему та же, что по рекламации
                     break
             else:
                 outcome = "too_long"
@@ -572,9 +594,27 @@ class Call:
             exts = [str(self.task_info["extension"])]
         return [str(e) for e in exts if str(e).strip()]
 
+    def person(self) -> str:
+        """Имя, если соединяем с конкретным человеком: route — его добавочный."""
+        return next((str(m.get("name") or "") for m in self.task_info.get("staff") or [] if str(m.get("ext")) == self.route), "")
+
+    def spare_exts(self) -> list[str]:
+        """Просили человека, а он занят или не ответил — свободные менеджеры продаж."""
+        if not self.person():
+            return []
+        sales = (self.task_info.get("transfer") or {}).get("sales") or []
+        return [str(e) for e in sales if str(e).strip() and str(e) != self.route]
+
     async def prepare_transfer(self):
         """Перед переводом: кто свободен, заявка для подсказки, файл со строкой набора для Asterisk."""
-        free = await asyncio.to_thread(free_extensions, self.transfer_exts())
+        person, spare = self.person(), self.spare_exts()
+        free = await asyncio.to_thread(free_extensions, self.transfer_exts() + spare)
+        spare = [e for e in free if e in spare]
+        free = [e for e in free if e not in spare]
+        if person and not free and spare:  # человек разговаривает — не обещаем его, соединяем с менеджером
+            if not self.closed:
+                await self.speak(f"{person} сейчас разговаривает. Соединяю вас с менеджером, минутку.")
+            free, spare = spare, []
         if not free:
             self.facts = {**(self.facts or {}), "transfer": "все заняты"}
             if not self.closed:
@@ -590,8 +630,13 @@ class Call:
                 "shipping": f"Вопрос по сроку и отгрузке{f' заказа {order}' if order else ''}"}.get(self.route, self.lead)
         whisper = f"{head}. {what}. Соединяю."
         try:
-            pcm = await asyncio.to_thread(lambda: b"".join(tts_stream(whisper)))
-            (SPOOL / f"{self.id}.whisper.sln").write_bytes(pcm)
+            # spare: человек не возьмёт трубку — Asterisk скажет об этом и позвонит менеджерам
+            phrases = [whisper] + ([f"{person} не отвечает. Соединяю вас с менеджером, минутку."] if spare else [])
+            pcm = await asyncio.gather(*(asyncio.to_thread(lambda x=x: b"".join(tts_stream(x))) for x in phrases))
+            (SPOOL / f"{self.id}.whisper.sln").write_bytes(pcm[0])
+            if spare:
+                (SPOOL / f"{self.id}.next.sln").write_bytes(pcm[1])
+                (SPOOL / f"{self.id}.transfer2").write_text(dial_string(spare))
             (SPOOL / f"{self.id}.transfer").write_text(dial_string(free))
             self.transferring = True
         except Exception as e:  # noqa: BLE001
@@ -622,9 +667,9 @@ class Call:
         print("звонок", name, outcome, flush=True)
 
 
-WARM: dict[str, dict] = {}  # id звонка → подключение, сделанное заранее
+WARM: dict[str, dict] = {}  # id звонка → канал связи с GPT, открытый заранее
 WARM_FOR = 75    # гудки длятся до 45 с; не сняли трубку — закрываем
-WARM_FRESH = 20  # без звука OpenAI закрывает сессию через 30 с (замер 15.12.2026) — раньше открываем новую
+WARM_FRESH = 20  # простаивающий канал могут закрыть с той стороны — держим свежий
 
 
 def live_for(conf: dict):
@@ -633,10 +678,10 @@ def live_for(conf: dict):
 
 
 async def warmer():
-    """Подключается к GPT, пока телефон клиента звонит: после «алло» отвечаем сразу, а не через секунду."""
+    """Пока телефон клиента звонит, открывает канал до GPT — и только: сессия (и оплата) начинается, когда сняли трубку."""
     async def connect(conf):
         live = live_for(conf)
-        await live.start()
+        await live.connect()
         return live
 
     async def drop(job):
@@ -674,6 +719,15 @@ async def warmer():
 class LiveCall(Call):
     """Звонок живым голосом GPT-Live (live.py). Запись, итоги и перевод на менеджера — те же, что у обычного."""
 
+    def live_route(self, live) -> str:
+        """Куда соединять: человек, которого Василиса назвала, иначе рекламации, иначе продажи."""
+        last = next((x["text"] for x in reversed(live.log) if x["who"] == "bot"), "")
+        client = " ".join(x["text"] for x in live.log if x["who"] == "client")
+        ext = promised(last, self.task_info.get("staff") or [])
+        if ext:
+            return ext
+        return "complaint" if re.search(r"рекламац|брак|слома|жалоб|претензи|плох\S* качеств", client, re.I) else "sales"
+
     async def run(self):
         head = await self.r.readexactly(3)  # первым кадром Asterisk присылает id звонка
         self.id = str(uuidlib.UUID(bytes=await self.r.readexactly(struct.unpack(">H", head[1:])[0])))
@@ -692,11 +746,8 @@ class LiveCall(Call):
                     print("заранее не подключился:", type(e).__name__, flush=True)
                 if "next" in warm:
                     warm["next"].add_done_callback(lambda j: None if j.cancelled() or j.exception() else asyncio.ensure_future(j.result().stop()))
-            if live and not live.reader.done():
-                live.answered()
-            else:
-                live = live_for(conf)
-                await live.start()
+            live = live or live_for(conf)
+            await live.start()  # трубку уже сняли: Asterisk отдаёт звонок боту только после ответа
         except Exception as e:  # noqa: BLE001
             print("GPT-Live не подключился, говорит обычный голос:", type(e).__name__, e, flush=True)
             return await super().run()
@@ -720,7 +771,8 @@ class LiveCall(Call):
                 await self.w.drain()
                 await live.tick()
                 if live.outcome:
-                    if live.transfer and not warned and not await asyncio.to_thread(free_extensions, self.transfer_exts()):
+                    self.route = self.live_route(live)
+                    if live.transfer and not warned and not await asyncio.to_thread(free_extensions, self.transfer_exts() + self.spare_exts()):
                         warned = True
                         await live.no_managers()
                         continue
@@ -732,8 +784,7 @@ class LiveCall(Call):
         outcome = live.outcome or "hung_up"
         self.log = [{"who": "voice", "role": "gpt-live"}] + [{**x, "text": x["text"].strip()} for x in live.log]
         self.transfer = live.transfer and not self.closed
-        self.route = "complaint" if self.transfer and re.search(r"рекламац|брак|слома|жалоб|претензи|плох\S* качеств", " ".join(
-            x["text"] for x in live.log if x["who"] == "client"), re.I) else "sales"
+        self.route = self.live_route(live)
         closing = asyncio.create_task(live.stop())
         try:
             if self.transfer and self.transfer_exts():
@@ -751,7 +802,7 @@ class LiveCall(Call):
             except Exception as e:  # noqa: BLE001
                 print("заявка не собралась:", e, flush=True)
         await closing
-        self.log.append({"who": "usage", "v": live.usage})
+        self.log.append({"who": "usage", "model": live.model, "v": {"seconds": live.billed()}})
         self.save(outcome)
 
 

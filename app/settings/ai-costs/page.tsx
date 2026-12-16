@@ -23,7 +23,7 @@ export default async function AiCostsPage() {
     const [costs, fx, { data: pricing }] = await Promise.all([
         getAgentCosts(),
         getUsdToRub(),
-        supabase.from('ai_model_pricing').select('model, input_per_1m, cached_input_per_1m, output_per_1m, note').order('model'),
+        supabase.from('ai_model_pricing').select('model, input_per_1m, cached_input_per_1m, output_per_1m, per_minute_usd, note').order('model'),
     ]);
 
     const monthLabel = new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
@@ -41,7 +41,7 @@ export default async function AiCostsPage() {
             <h1 className="text-3xl font-black tracking-tight text-slate-950">Расходы на ИИ</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
                 Фактическая стоимость каждого ИИ-агента — «зарплата ИИ». Считается по токенам каждого вызова модели
-                и тарифам ниже, переводится в рубли по курсу. За {monthLabel}.
+                (живой голос Василисы — по секундам разговора) и тарифам ниже, переводится в рубли по курсу. За {monthLabel}.
             </p>
 
             {/* Ведомость по агентам */}

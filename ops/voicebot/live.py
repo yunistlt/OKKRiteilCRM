@@ -30,6 +30,7 @@ class Live:
 
     def __init__(self, key: str, prompt: str, opening: str, voice: str = "", start_after: float = 1.8, first: bool = False):
         self.key, self.prompt, self.opening, self.voice = key, prompt, opening, voice or VOICE
+        self.model = MODEL
         self.start_after, self.first = start_after, first
         self.out = bytearray()        # звук Василисы, который ещё не прозвучал
         self.log: list[dict] = []     # {"who": "bot"|"client", "text", "t"}
@@ -37,6 +38,7 @@ class Live:
         self.transfer = False
         self.cut = 0                  # реплики до этого места в расчёт конца разговора уже не идут
         self.usage: dict = {}
+        self.spent = 0.0              # секунды прежних сессий: после обрыва связи счётчик OpenAI начинается заново
         self.ready = asyncio.Event()
         self.t0 = time.monotonic()
         self.heard = self.spoke = 0.0  # когда последний раз говорил клиент и когда звучала она
@@ -45,10 +47,14 @@ class Live:
         self.kinds: dict = {}
         self.events: list = []        # необычные события — для разбора сбоев
         self.restarts, self.repair = 0, None
-        self.ws = None
+        self.ws = self.reader = None
 
     def t(self) -> float:
         return round(time.monotonic() - self.t0, 2)
+
+    def billed(self) -> float:
+        """Секунды GPT за весь звонок — по ним OpenAI берёт деньги."""
+        return round(self.spent + float(self.usage.get("seconds") or 0), 2)
 
     def add(self, who: str, text: str):
         if self.log and self.log[-1]["who"] == who:
@@ -63,10 +69,13 @@ class Live:
         except websockets.ConnectionClosed:
             pass  # tick увидит, что связи нет, и подключится заново
 
-    async def start(self, hints: list[dict] | None = None):
+    async def connect(self):
+        """Только канал связи. Разговора с GPT ещё нет: деньги OpenAI берёт за время сессии, а её начинает start."""
         via = dict(zip(("host", "port"), VIA.rsplit(":", 1))) if VIA else {}
         self.ws = await websockets.connect(URL, **via, additional_headers={"Authorization": f"Bearer {self.key}"},
                                            max_size=None, open_timeout=10)
+
+    async def start(self, hints: list[dict] | None = None):
         session = {"model": MODEL, "instructions": self.prompt,
                    "audio": {"format": {"type": "audio/pcma", "rate": 8000}, "output": {"voice": self.voice}},
                    "delegation": {"type": "client"}}
@@ -74,23 +83,24 @@ class Live:
         if hints:
             session["input"] = [{"type": "message", "role": h["role"], "content": [
                 {"type": "output_text" if h["role"] == "assistant" else "input_text", "text": h["text"]}]} for h in hints]
-        await self.ws.send(json.dumps({"type": "session.start", "session": session}))
+        begin = json.dumps({"type": "session.start", "session": session})
+        if self.ws is None:
+            await self.connect()
+        try:
+            await self.ws.send(begin)
+        except websockets.ConnectionClosed:  # канал открыли заранее, и он успел закрыться
+            await self.connect()
+            await self.ws.send(begin)
         self.reader = asyncio.create_task(self.read(self.ws))
         await asyncio.wait_for(self.ready.wait(), 10)
         if not self.restarts:
             self.t0 = time.monotonic()
         self.alive = self.t()
 
-    def answered(self):
-        """Подключились заранее, пока шли гудки; трубку сняли — время разговора считаем отсюда."""
-        self.t0 = time.monotonic()
-        self.alive = self.heard = self.spoke = 0.0
-        self.out.clear()
-        self.log.clear()
-
     async def restart(self):
         """Связь встала посреди разговора (было 15.12.2026): новая сессия, разговор продолжаем с того же места."""
         self.restarts += 1
+        self.spent, self.usage = self.billed(), {}
         self.ready.clear()
         self.reader.cancel()
         old, self.ws = self.ws, None
@@ -203,6 +213,10 @@ class Live:
             self.outcome = "too_long"
 
     async def stop(self):
+        if self.reader is None:  # трубку не сняли: был только канал
+            if self.ws:
+                await self.ws.close()
+            return
         try:
             await self.ws.send(json.dumps({"type": "session.close"}))
             await asyncio.wait_for(asyncio.shield(self.reader), 5)

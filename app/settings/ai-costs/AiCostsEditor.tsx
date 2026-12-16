@@ -8,6 +8,8 @@ interface PricingRow {
     input_per_1m: number;
     cached_input_per_1m: number;
     output_per_1m: number;
+    /** Живой голос: цена за минуту разговора. */
+    per_minute_usd: number;
     note?: string | null;
 }
 
@@ -37,6 +39,7 @@ export default function AiCostsEditor({ initialFx, initialPricing }: { initialFx
                         input_per_1m: Number(r.input_per_1m),
                         cached_input_per_1m: Number(r.cached_input_per_1m),
                         output_per_1m: Number(r.output_per_1m),
+                        per_minute_usd: Number(r.per_minute_usd),
                     })),
                 }),
             });
@@ -116,7 +119,7 @@ export default function AiCostsEditor({ initialFx, initialPricing }: { initialFx
             </div>
 
             <div className="mt-5 overflow-x-auto border border-slate-200 bg-white p-5">
-                <div className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-400">Тарифы моделей (USD за 1М токенов)</div>
+                <div className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-400">Тарифы моделей (USD за 1М токенов; голос — за минуту)</div>
                 <table className="mt-4 w-full text-left text-sm">
                     <thead>
                         <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
@@ -124,6 +127,7 @@ export default function AiCostsEditor({ initialFx, initialPricing }: { initialFx
                             <th className="py-2 pr-4">Вход</th>
                             <th className="py-2 pr-4">Кэш-вход</th>
                             <th className="py-2 pr-4">Выход</th>
+                            <th className="py-2 pr-4">За минуту</th>
                             <th className="py-2 pr-4">Примечание</th>
                         </tr>
                     </thead>
@@ -134,6 +138,7 @@ export default function AiCostsEditor({ initialFx, initialPricing }: { initialFx
                                 <td className="py-2 pr-4"><input value={r.input_per_1m} onChange={(e) => setCell(r.model, 'input_per_1m', e.target.value)} inputMode="decimal" className={inputCls} /></td>
                                 <td className="py-2 pr-4"><input value={r.cached_input_per_1m} onChange={(e) => setCell(r.model, 'cached_input_per_1m', e.target.value)} inputMode="decimal" className={inputCls} /></td>
                                 <td className="py-2 pr-4"><input value={r.output_per_1m} onChange={(e) => setCell(r.model, 'output_per_1m', e.target.value)} inputMode="decimal" className={inputCls} /></td>
+                                <td className="py-2 pr-4"><input value={r.per_minute_usd} onChange={(e) => setCell(r.model, 'per_minute_usd', e.target.value)} inputMode="decimal" className={inputCls} /></td>
                                 <td className="py-2 pr-4 text-xs text-slate-400">{r.note}</td>
                             </tr>
                         ))}

@@ -17,10 +17,16 @@ CASES = {  # кто говорит и что; чем должен кончить
     "drop": ([("bot", "Алло")], ("hung_up", False)),
 }
 script: list = []
+started = [0]  # сколько сессий GPT начато: за них и платим
 
 
 async def model(ws):
-    assert json.loads(await ws.recv())["type"] == "session.start"
+    try:
+        first = json.loads(await ws.recv())
+    except websockets.ConnectionClosed:
+        return  # канал открыли и закрыли, разговора не было
+    assert first["type"] == "session.start"
+    started[0] += 1
     await ws.send(json.dumps({"type": "session.started"}))
 
     talk = asyncio.Event()  # трубку сняли — пошёл звук
@@ -52,6 +58,7 @@ async def call(drop: bool) -> dict:
     (ROOT / "tasks" / f"{cid}.json").write_text(json.dumps({"task": {"transfer": {"sales": ["sim"]}},
                                                             "texts": {"live": {"prompt": "x", "opening": "y"}}}))
     await asyncio.sleep(float(os.environ.get("RING", "0")))  # гудки: бот подключается заранее
+    assert started[0] == 0, "сессия началась во время гудков"
     r, w = await asyncio.open_connection("127.0.0.1", int(os.environ.get("BOT_PORT", "9093")))
     w.write(b"\x01" + struct.pack(">H", 16) + cid.bytes)
     t0 = time.monotonic()
@@ -84,10 +91,15 @@ async def call(drop: bool) -> dict:
 async def main():
     async with websockets.serve(model, "127.0.0.1", 9555):
         for name, (lines, want) in CASES.items():
-            script[:] = lines
+            script[:], started[0] = lines, 0
             d = await call(name == "drop")
             got = (d.get("outcome"), d.get("transfer"))
-            print("OK " if got == want else "BAD", name, got, d.get("seconds"), [x["who"] for x in d.get("dialog", [])])
+            print("OK " if got == want else "BAD", name, got, d.get("seconds"), [x["who"] for x in d.get("dialog", [])], "сессий:", started[0])
+        started[0] = 0  # трубку не сняли вовсе
+        cid = uuid.uuid4()
+        (ROOT / "tasks" / f"{cid}.json").write_text(json.dumps({"task": {}, "texts": {"live": {"prompt": "x", "opening": "y"}}}))
+        await asyncio.sleep(float(os.environ.get("NO_PICKUP", "80")))
+        print("OK " if started[0] == 0 else "BAD", "трубку не сняли, сессий:", started[0])
     script[:] = []
 
 

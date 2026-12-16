@@ -19,6 +19,7 @@ export const AiAgent = {
     ELENA: 'elena',
     SEMEN: 'semen',
     TAMARA: 'tamara',
+    VASILISA: 'vasilisa',           // живой голос в звонках — оплата за минуту
     DARYA: 'darya',
     SALES_ANALYST: 'sales_analyst', // второй слой бота-РОПа: о чём говорить с клиентом
     TRANSCRIPTION: 'transcription', // служебная: AMD/диаризация/каналы
@@ -118,6 +119,44 @@ export async function recordAiUsage(opts: {
     } catch (e: any) {
         // Учёт не должен влиять на работу агента.
         console.warn('[ai-usage] record failed:', e?.message || e);
+    }
+}
+
+/** Стоимость живого голоса: OpenAI берёт за время разговора посекундно. */
+export function voiceCostUsd(seconds: number, perMinuteUsd: number): number {
+    if (!(seconds > 0) || !(perMinuteUsd > 0)) return 0;
+    return Number(((seconds / 60) * perMinuteUsd).toFixed(6));
+}
+
+/**
+ * Разговор живым голосом (GPT-Live): тариф — ai_model_pricing.per_minute_usd.
+ * Пишет строку в журнал расходов и возвращает стоимость; тарифа нет — null:
+ * «не знаем» не должно выглядеть как «бесплатно».
+ */
+export async function recordAiVoice(opts: { agentId: string; model: string; seconds: number; purpose?: string }): Promise<number | null> {
+    try {
+        const { data, error } = await supabase.from('ai_model_pricing').select('per_minute_usd').eq('model', opts.model).maybeSingle();
+        if (error) throw new Error(error.message);
+        const rate = Number((data as any)?.per_minute_usd) || 0;
+        if (!rate) {
+            console.warn('[ai-usage] нет цены за минуту у модели', opts.model);
+            return null;
+        }
+        const costUsd = voiceCostUsd(opts.seconds, rate);
+        const { error: insErr } = await supabase.from('ai_usage_events').insert({
+            agent_id: opts.agentId,
+            model: opts.model,
+            purpose: opts.purpose || null,
+            prompt_tokens: 0,
+            cached_tokens: 0,
+            completion_tokens: 0,
+            cost_usd: costUsd,
+        });
+        if (insErr) console.warn('[ai-usage] голос не записан в журнал:', insErr.message);
+        return costUsd;
+    } catch (e: any) {
+        console.warn('[ai-usage] голос не посчитан:', e?.message || e);
+        return null;
     }
 }
 

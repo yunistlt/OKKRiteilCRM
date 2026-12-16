@@ -13,6 +13,7 @@
  * Своих таблиц нет — события в журнале «Моего дня», как у задач пропущенных.
  * Нагрузка: бот спрашивает раз в 20 с и только в рабочее время (≈3 запроса в минуту).
  */
+import { AiAgent, getUsdToRub, recordAiVoice } from '@/lib/ai-usage';
 import { supabase } from '@/utils/supabase';
 import { sendNotification } from '@/lib/notify/send';
 import {
@@ -37,7 +38,9 @@ import { createCallLead } from '@/lib/retailcrm/leads';
 import { EV_DEV_CALL, EV_DEV_RESULT } from '@/lib/sales-rop/voicebot-dev-rules';
 import {
     isBotTask,
+    staffText,
     type ServiceKind,
+    type StaffMember,
     type TransferRoute,
     botOutcomeText,
     botSummary,
@@ -85,7 +88,10 @@ export type BotClaim =
               orderNumber: string | null;
               extension: string | null;
               service: ServiceKind | null;
-              transfer: Record<TransferRoute, string[]>;
+              /** Направления и, кроме них, каждый сотрудник своим добавочным: «117» → ["117"]. */
+              transfer: Record<string, string[]>;
+              /** Кого как зовут: бот говорит «Екатерина сейчас разговаривает». */
+              staff: StaffMember[];
           };
           texts: BotTexts;
       };
@@ -136,10 +142,33 @@ export async function loadTransferRoutes(orderManagerId: number | null): Promise
     };
 }
 
+/** Активные сотрудники с добавочным — с ними Василиса соединяет по имени. */
+export async function loadStaff(): Promise<StaffMember[]> {
+    const { data, error } = await supabase
+        .from('managers')
+        .select('first_name, last_name, telphin_extension')
+        .eq('active', true)
+        .not('telphin_extension', 'is', null)
+        .order('id');
+    if (error) console.warn('[voicebot] список сотрудников не прочитан:', error.message);
+    const seen = new Set<string>();
+    return ((data ?? []) as any[])
+        .map((m) => ({ ext: String(m.telphin_extension).trim(), name: String(m.first_name ?? '').trim(), surname: String(m.last_name ?? '').trim() }))
+        .filter((m) => /^\d{2,6}$/.test(m.ext) && m.name && !seen.has(m.ext) && seen.add(m.ext));
+}
+
+/** Направления плюс каждый сотрудник и служебный добавочный — своим номером. */
+export function withStaff(routes: Record<TransferRoute, string[]>, staff: StaffMember[]): Record<string, string[]> {
+    const own = [...staff.map((m) => m.ext), ...routes.complaint, ...routes.shipping];
+    return { ...Object.fromEntries(own.map((ext) => [ext, [ext]])), ...routes };
+}
+
+const ANSWER_FORMAT = 'Отвечай строго JSON: {"say": "что сказать вслух", "end": false, "transfer": false, "to": ""}';
+
 /** Дополнение к инструкции Василисы: куда соединять по этой задаче. Поле «to» в её ответе. */
-export function routingText(service: ServiceKind | null, orderNumber: string | null): string {
+export function routingText(service: ServiceKind | null, orderNumber: string | null, staff = ''): string {
     const sales = 'Нужна продукция, хочет купить или посчитать — соединяй с менеджером: transfer=true, to="sales".';
-    if (!service) return `Куда соединять. ${sales}`;
+    if (!service) return [`Куда соединять. ${sales}`, staff, staff && ANSWER_FORMAT].filter(Boolean).join('\n');
     const about = service === 'complaint'
         ? `У этого человека уже есть заказ${orderNumber ? ` №${orderNumber}` : ''}, по нему идёт рекламация.`
         : `У этого человека уже есть заказ${orderNumber ? ` №${orderNumber}` : ''}, он в производстве или доставке.`;
@@ -148,8 +177,9 @@ export function routingText(service: ServiceKind | null, orderNumber: string | n
         '- Рекламация, брак, жалоба, что-то не так с полученным товаром → «Сейчас соединю со специалистом по рекламациям, минутку.», end=true, transfer=true, to="complaint".',
         '- Сроки изготовления, готовность, дата отгрузки, доставка, документы на отгрузку → «Сейчас соединю с логистом, минутку.», end=true, transfer=true, to="shipping".',
         `- ${sales}`,
-        'Отвечай строго JSON: {"say": "что сказать вслух", "end": false, "transfer": false, "to": ""}',
-    ].join('\n');
+        staff,
+        ANSWER_FORMAT,
+    ].filter(Boolean).join('\n');
 }
 
 /** Кто из добавочных свободен прямо сейчас. Телфин не ответил — считаем свободными всех. */
@@ -209,7 +239,7 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
         phone: pick.phone,
         claimed_at: now.toISOString(),
     });
-    const transfer = await loadTransferRoutes(pick.managerId);
+    const [routes, staff] = await Promise.all([loadTransferRoutes(pick.managerId), loadStaff()]);
     return {
         task: {
             id: pick.id,
@@ -217,11 +247,12 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
             phone: pick.phone,
             orderNumber: pick.orderNumber,
             // Старое поле — первый добавочный продаж; сервер бота до 14.12 знал только его.
-            extension: transfer.sales[0] ?? null,
+            extension: routes.sales[0] ?? null,
             service: pick.service ?? null,
-            transfer,
+            transfer: withStaff(routes, staff),
+            staff,
         },
-        texts: { greeting: vb.greeting, prompt: vb.prompt, routing: routingText(pick.service ?? null, pick.orderNumber) },
+        texts: { greeting: vb.greeting, prompt: vb.prompt, routing: routingText(pick.service ?? null, pick.orderNumber, staffText(staff, routes.complaint[0] ?? null)) },
     };
 }
 
@@ -231,10 +262,19 @@ export type BotResultInput = {
     seconds: number;
     facts: BotFacts;
     dialog: Array<{ who: string; text?: string; t?: number }>;
+    /** Живой голос GPT: модель и секунды по счётчику OpenAI. */
+    gpt?: { model: string; seconds: number };
     endedAt?: string;
     /** Добавочный, с которого взяли трубку при соединении. */
     answeredBy?: string;
 };
+
+/** Поля стоимости GPT для события итога; звонок обычным голосом — пусто. */
+export async function gptCost(gpt: BotResultInput['gpt'], purpose: string): Promise<Record<string, unknown>> {
+    if (!gpt) return {};
+    const costUsd = await recordAiVoice({ agentId: AiAgent.VASILISA, model: gpt.model, seconds: gpt.seconds, purpose });
+    return { gpt_model: gpt.model, gpt_seconds: gpt.seconds, gpt_cost_usd: costUsd };
+}
 
 /** Итог звонка бота: событие в журнал и сообщение менеджеру. Задачу не закрывает. */
 export async function saveBotResult(input: BotResultInput, now = new Date()): Promise<{ ok: boolean; reason?: string }> {
@@ -256,6 +296,7 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         phone_key: task.phoneKey,
         outcome: input.outcome,
         seconds: input.seconds,
+        ...(await gptCost(input.gpt, 'missed_call_voice')),
         facts: input.facts ?? {},
         dialog,
         ended_at: endedAt,
@@ -284,14 +325,16 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
     const noOrder = newNumber && !task.orderId;
     let orderNumber = task.orderNumber;
     if (noOrder && input.outcome === 'transferred' && input.answeredBy) {
-        await move(() => managerByExtension(input.answeredBy as string));
+        await move(() => leadOwner(input.answeredBy as string));
     } else if (noOrder && input.outcome !== 'transferred' && kind !== 'spam' && kind !== 'wrong') {
         await move(async () => {
             const a = await assignManagerForNewOrder({});
             return { managerId: a.managerId, reason: `Василиса не соединила — по правилу распределения: ${a.reason}` };
         });
     }
-    if (noOrder && kind !== 'spam' && kind !== 'wrong' && (input.outcome === 'transferred' || kind === 'client')) {
+    // Попросил по имени логиста или другого не-продавца — это не заявка, пока сам не сказал, что нужна продукция.
+    const soldTo = input.outcome === 'transferred' && (!input.answeredBy || (await isSalesExtension(input.answeredBy)));
+    if (noOrder && kind !== 'spam' && kind !== 'wrong' && (soldTo || kind === 'client')) {
         try {
             orderNumber = await openLead(task, managerId, input.facts ?? {});
         } catch (e: any) {
@@ -325,7 +368,7 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         return { ok: true };
     }
     if (newLead && input.outcome === 'transferred' && input.answeredBy) {
-        await move(() => managerByExtension(input.answeredBy as string));
+        await move(() => leadOwner(input.answeredBy as string));
     } else if (newLead && input.outcome !== 'transferred' && kind !== 'spam' && kind !== 'wrong') {
         await move(async () => {
             const a = await assignManagerForNewOrder({});
@@ -389,6 +432,16 @@ export async function managerByExtension(ext: string): Promise<{ managerId: numb
     return data ? { managerId: Number((data as any).id), reason: `Василиса соединила — трубку взял добавочный ${ext}` } : null;
 }
 
+/** Добавочный менеджера, который ведёт заявки (план отдела продаж). */
+export async function isSalesExtension(ext: string): Promise<boolean> {
+    return (await loadTransferRoutes(null)).sales.includes(ext);
+}
+
+/** Кому отдать заявку: взявшему трубку, если он продаёт. Логист и другие заявок не ведут — остаётся менеджер задачи. */
+export async function leadOwner(ext: string): Promise<{ managerId: number; reason: string } | null> {
+    return (await isSalesExtension(ext)) ? managerByExtension(ext) : null;
+}
+
 /**
  * Передать заявку с нового номера и задачу по ней другому менеджеру. Заказ —
  * через editOrder (в истории «Система»), задача — сменой менеджера у события.
@@ -412,6 +465,8 @@ export type VoicebotDay = {
     transferred: number;
     notClient: number;
     noAnswer: number;
+    /** Голос GPT за день, ₽ по курсу из «Расходов на ИИ». null — сегодня GPT не говорил. */
+    gptRub: number | null;
     list: Array<{
         at: string;
         phone: string;
@@ -422,13 +477,16 @@ export type VoicebotDay = {
         manager: string | null;
         result: string;
         summary: string | null;
+        /** Голос GPT: секунды и ₽; null — обычный голос. rub null — цена не посчиталась. */
+        gpt: { seconds: number; rub: number | null } | null;
     }>;
 };
 
 export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
     const date = new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
-    const [vb, { data }] = await Promise.all([
+    const [vb, usdToRub, { data }] = await Promise.all([
         loadVoicebotSettings(),
+        getUsdToRub(),
         supabase
             .from('sales_rop_now_event')
             .select('id, kind, manager_id, order_id, payload, created_at')
@@ -465,16 +523,19 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
             manager: nameBy.get(Number(c.manager_id)) ?? null,
             result: own && facts.stop ? 'просил больше не звонить' : botOutcomeText(outcome, facts),
             summary: facts.kind === 'client' || !facts.kind ? facts.summary || facts.product || null : null,
+            gpt: res?.gpt_seconds == null ? null : { seconds: Number(res.gpt_seconds), rub: res.gpt_cost_usd == null ? null : Number(res.gpt_cost_usd) * usdToRub },
             _outcome: outcome,
             _facts: facts,
         };
     });
+    const priced = list.filter((x) => x.gpt?.rub != null);
     return {
         enabled: vb.enabled,
         calls: list.filter((x) => x._outcome && x._outcome !== 'no_answer' && x._outcome !== 'failed').length,
         transferred: list.filter((x) => x._outcome === 'transferred').length,
         notClient: list.filter((x) => x._facts.kind === 'spam' || x._facts.kind === 'wrong').length,
         noAnswer: list.filter((x) => x._outcome === 'no_answer' || x._outcome === 'failed').length,
+        gptRub: priced.length ? priced.reduce((s, x) => s + (x.gpt?.rub ?? 0), 0) : null,
         list: list.reverse().map(({ _outcome, _facts, ...rest }) => rest),
     };
 }
