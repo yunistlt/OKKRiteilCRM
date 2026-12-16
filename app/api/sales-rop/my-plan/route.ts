@@ -14,6 +14,7 @@ import { TASK_DONE_RULE } from '@/lib/sales-rop/touch-rules';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { compareByPriority, taskBlock } from '@/lib/sales-rop/rules';
+import { isPlanGated, PLAN_GATED } from '@/lib/training/talk';
 import { loadNow } from '@/lib/sales-rop/now';
 import { planFromNowDay } from '@/lib/sales-rop/now-plan';
 import { normalizeWorkMode } from '@/lib/sales-rop/work-mode';
@@ -87,6 +88,11 @@ export async function GET(request: Request) {
 
     const columns =
         'order_id, order_number, client, amount, reason_text, status_name, touched, touch_kind, manager_id, reason_code, weight, client_card_id';
+
+    // Менеджеру развития до тренировки «Разговор» клиентов не выдаём.
+    if (ownManagerId && !isChief && await isPlanGated(ownManagerId)) {
+        return NextResponse.json({ scope: 'own', date, tasks: [], total: 0, done: 0, rule: PLAN_GATED, letter: null });
+    }
 
     // «Работа по Моему дню»: план — тот же, что у экрана, со всеми заказами дня
     // (дата контакта, задачи в карточках, ИИ-РОП) и отложенными (владелец 11.12.2026).

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { hasAnyRole } from '@/lib/rbac';
 import { actorName, ClientLetterProblem, saveContactNote } from '@/lib/client-contact';
+import { bindLooseCalls } from '@/lib/own-crm/client-loose-calls';
 import { supabase } from '@/utils/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +19,8 @@ export const dynamic = 'force-dynamic';
 const BodySchema = z.object({
     comment: z.string().trim().min(1).max(5000),
     nextContactAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    /** «Перенести без звонка» — только менеджер по развитию (владелец 16.12.2026). */
+    withoutCall: z.boolean().optional(),
 });
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
@@ -38,6 +41,11 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         return NextResponse.json({ error: 'Нужны комментарий и дата следующего контакта' }, { status: 400 });
     }
 
+    if (parsed.data.withoutCall && !hasAnyRole(session, ['client_dev'])) {
+        return NextResponse.json({ error: 'Переносить без звонка может менеджер по развитию клиентов' }, { status: 403 });
+    }
+
+    const managerId = Number(session.user.retail_crm_manager_id);
     try {
         const result = await saveContactNote({
             clientId,
@@ -45,7 +53,11 @@ export async function POST(req: Request, { params }: { params: { id: string } })
             nextContactAt: parsed.data.nextContactAt,
             author: actorName(session.user),
             authorRole: session.user.role ?? null,
+            managerId: Number.isFinite(managerId) && managerId > 0 ? managerId : null,
+            withoutCall: parsed.data.withoutCall,
         });
+        // Звонил с телефона, а не из карточки — разговор найдём по номеру.
+        await bindLooseCalls(clientId, Number.isFinite(managerId) && managerId > 0 ? managerId : null, actorName(session.user));
         return NextResponse.json({ ok: true, ...result });
     } catch (e: any) {
         const status = e instanceof ClientLetterProblem ? 400 : 500;

@@ -254,6 +254,8 @@ export type QueueItem = {
      * время он встаёт первым.
      */
     callBackAt?: string | null;
+    /** Клиент развития вернулся в день, который менеджер назначил сам: первым в блоке. */
+    dueByDate?: boolean;
     /** Дата создания заказа (ГГГГ-ММ-ДД): внутри блока свежие первыми. */
     createdDate?: string | null;
     /**
@@ -575,6 +577,8 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
             // Перезвоны — по назначенному времени: раньше обещали — раньше звоним.
             || String(a.callBackAt ?? '').localeCompare(String(b.callBackAt ?? ''))
             || blockRank(a) - blockRank(b)
+            // Клиенту обещали позвонить именно сегодня — раньше остальных в развитии.
+            || Number(b.dueByDate ?? false) - Number(a.dueByDate ?? false)
             || Number(b.clock.closesSoon) - Number(a.clock.closesSoon)
             // Тендеры — с наименьшей просрочкой первыми (владелец 13.12.2026).
             || (a.block === 'tender' && b.block === 'tender'

@@ -24,6 +24,8 @@
  */
 import { supabase } from '@/utils/supabase';
 import { bindCallStrict } from '@/lib/call-binding';
+import { isClientDevManager } from '@/lib/client-dev-managers';
+import { bindFreshCallsToPlan } from '@/lib/own-crm/client-loose-calls';
 import { releaseRuntimeSyncLock, tryAcquireRuntimeSyncLock } from '@/lib/runtime-sync-locks';
 import { runTelphinSync } from '@/lib/sync/telphin';
 
@@ -54,13 +56,13 @@ export function talkedCallIds(rows: Array<{ call_id?: string | null; payload?: a
 async function loadRaw(ids: string[]) {
     const { data } = await supabase
         .from('raw_telphin_calls')
-        .select('telphin_call_id, direction, from_number, to_number, from_number_normalized, to_number_normalized')
+        .select('telphin_call_id, started_at, direction, from_number, to_number, from_number_normalized, to_number_normalized')
         .in('telphin_call_id', [...ids, ...ids.map((x) => x.toLowerCase())]);
     return (data ?? []) as any[];
 }
 
 /** Забрать звонки из Телфина сейчас, если никто этого только что не делал. */
-async function syncNow(): Promise<boolean> {
+export async function syncNow(): Promise<boolean> {
     const holder = `telphin-on-demand:${Date.now()}`;
     // Замок-ограничитель не отпускаем: он сам истечёт через 15 секунд.
     if (!(await tryAcquireRuntimeSyncLock({ lockKey: 'sync.telphin_on_demand', holder, ttlSeconds: SYNC_THROTTLE_SECONDS }))) return false;
@@ -105,7 +107,12 @@ export async function catchUpFreshCalls(managerId: number, now: Date = new Date(
         if (raw.length < open.length && (await syncNow())) raw = await loadRaw(open);
 
         // Только его звонки последних минут, не привязанные: обычно один-два.
-        for (const call of raw) await bindCallStrict(call);
+        // Менеджер развития работает с клиентом, а не с заказом: сначала ищем
+        // клиента в его плане (набрал с телефона, а не из карточки).
+        const toClient = await isClientDevManager(managerId)
+            ? await bindFreshCallsToPlan(raw, managerId, new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10))
+            : new Set<string>();
+        for (const call of raw) if (!toClient.has(String(call.telphin_call_id).toUpperCase())) await bindCallStrict(call);
     } catch (e: any) {
         console.warn('[fresh-calls] свежий разговор не догнали, догонит опрос:', e?.message);
     }

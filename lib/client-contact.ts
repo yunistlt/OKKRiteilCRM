@@ -18,6 +18,7 @@ import { isNoReplyAddress, splitAddresses } from '@/lib/order-mail/recipients';
 import { decodeHtmlEntities } from '@/lib/email/html-text';
 import { letterMarks, type LetterMarks } from '@/lib/email/letter-marks';
 import { writeClientHistory } from '@/lib/own-crm/client-history';
+import { ownPhoneFailure } from '@/lib/calls/own-phone';
 
 /** Кто сделал — по-человечески: фамилия и имя, а не логин. */
 export function actorName(user: { last_name?: string | null; first_name?: string | null; username?: string | null; email?: string | null } | null | undefined): string | null {
@@ -165,6 +166,10 @@ export async function saveContactNote(input: {
     nextContactAt: string;
     author: string | null;
     authorRole?: string | null;
+    /** Кто записал: ему клиент вернётся в назначенный день. */
+    managerId?: number | null;
+    /** «Перенести без звонка»: задача дня закрыта, контактом не считается. */
+    withoutCall?: boolean;
 }): Promise<{ relationUpdated: boolean }> {
     const comment = input.comment.trim();
     if (!comment) throw new ClientLetterProblem('Напишите комментарий: чем закончился разговор');
@@ -180,6 +185,8 @@ export async function saveContactNote(input: {
         comment,
         next_contact_at: input.nextContactAt,
         author: input.author,
+        manager_id: input.managerId ?? null,
+        without_call: Boolean(input.withoutCall),
     });
     if (error) throw new Error(`Итог не сохранился: ${error.message}`);
 
@@ -206,7 +213,7 @@ export async function saveContactNote(input: {
         input.clientId,
         [
             { field: 'Следующий контакт', oldValue: ruDate(before), newValue: ruDate(input.nextContactAt) },
-            { field: 'Итог контакта', oldValue: null, newValue: comment },
+            { field: input.withoutCall ? 'Перенесено без звонка' : 'Итог контакта', oldValue: null, newValue: comment },
         ],
         { name: input.author, role: input.authorRole ?? null },
     );
@@ -224,6 +231,8 @@ export type ClientContactEvent = {
     nextContactAt?: string | null;
     /** Для звонка — дозвонились ли. */
     answered?: boolean;
+    /** Для звонка — куда звонили: по нему отмечают «не тот номер». */
+    phone?: string | null;
     /** Для письма — открыл ли клиент; null — письмо ушло без отметки. */
     marks?: LetterMarks | null;
 };
@@ -235,7 +244,7 @@ function duration(seconds: number | null): string {
 
 /** Что делали из карточки клиента: звонки, письма, итоги — одной лентой. */
 export async function loadClientContactLog(clientId: number, limit = 30): Promise<ClientContactEvent[]> {
-    const [callsRes, lettersRes, notesRes] = await Promise.all([
+    const [callsRes, lettersRes, notesRes, requestsRes] = await Promise.all([
         supabase
             .from('client_call_bindings')
             .select('call_key, phone, bound_by, bound_at')
@@ -250,16 +259,24 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             .limit(limit),
         supabase
             .from('client_contact_notes')
-            .select('comment, next_contact_at, author, created_at')
+            .select('comment, next_contact_at, author, created_at, without_call')
             .eq('client_id', clientId)
             .order('created_at', { ascending: false })
             .limit(limit),
+        // Заявки на письмо, которые ждут разговора или не ушли.
+        supabase
+            .from('system_jobs')
+            .select('status, created_at, result, last_error, payload')
+            .eq('job_type', 'dev_letter')
+            .eq('payload->>clientId', String(clientId))
+            .order('created_at', { ascending: false })
+            .limit(5),
     ]);
 
     const calls = (callsRes.data ?? []) as any[];
     // Состоялся ли разговор — правило одно на систему: длительность в CDR или
     // запись. Ног у звонка несколько, берём лучшую.
-    const talk = new Map<string, { answered: boolean; durationSec: number | null }>();
+    const talk = new Map<string, { answered: boolean; durationSec: number | null; ownPhone?: boolean }>();
     if (calls.length) {
         const keys = calls.map((c) => String(c.call_key));
         const { data: raw } = await supabase
@@ -273,7 +290,11 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             const prev = talk.get(key);
             const sec = row.duration_sec ?? null;
             if (!prev || (answered && !prev.answered) || (sec ?? 0) > (prev.durationSec ?? 0)) {
-                talk.set(key, { answered: answered || Boolean(prev?.answered), durationSec: sec ?? prev?.durationSec ?? null });
+                talk.set(key, {
+                    answered: answered || Boolean(prev?.answered),
+                    durationSec: sec ?? prev?.durationSec ?? null,
+                    ownPhone: ownPhoneFailure(row.raw_payload) !== null,
+                });
             }
         }
     }
@@ -285,9 +306,12 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             return {
                 at: String(c.bound_at),
                 kind: 'call' as const,
-                text: `Звонок на ${c.phone ?? 'номер не записан'} — ${answered ? `разговор ${duration(t?.durationSec ?? null) || 'состоялся'}` : 'без разговора'}`,
+                text: `Звонок на ${c.phone ?? 'номер не записан'} — ${answered
+                    ? `разговор ${duration(t?.durationSec ?? null) || 'состоялся'}`
+                    : t?.ownPhone ? 'не ответил телефон менеджера, клиенту не звонили' : 'без разговора'}`,
                 by: c.bound_by ?? null,
                 answered,
+                phone: c.phone ?? null,
             };
         }),
         ...((lettersRes.data ?? []) as any[]).map((l) => ({
@@ -297,10 +321,20 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             by: l.sent_by ?? null,
             marks: letterMarks(l),
         })),
+        ...((requestsRes.data ?? []) as any[])
+            .filter((j) => !(j.status === 'completed' && j.result?.ok))
+            .map((j) => ({
+                at: String(j.created_at),
+                kind: 'letter' as const,
+                text: j.status === 'completed' || j.status === 'dead_letter'
+                    ? `Письмо по заявке не ушло: ${j.result?.reason ?? j.last_error ?? 'причина не записана'}`
+                    : 'Заявка на письмо принята — уйдёт, когда разговор придёт из телефонии',
+                by: j.payload?.sentBy ?? null,
+            })),
         ...((notesRes.data ?? []) as any[]).map((n) => ({
             at: String(n.created_at),
             kind: 'note' as const,
-            text: String(n.comment),
+            text: n.without_call ? `Перенесено без звонка: ${n.comment}` : String(n.comment),
             by: n.author ?? null,
             nextContactAt: n.next_contact_at ?? null,
         })),

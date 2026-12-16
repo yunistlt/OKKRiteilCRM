@@ -4,6 +4,7 @@ import { safeEnqueueCallTranscriptionJob, safeEnqueueSystemJob } from '@/lib/sys
 import { telphinCallToRaw } from '@/lib/sync/telphin-map';
 import { resolveTranscriptionStatus } from '@/lib/telphin-call-outcome';
 import { processCallsForMissed } from '@/lib/sales-rop/missed-calls';
+import { watchOwnPhones } from '@/lib/calls/own-phone';
 
 // Helper to format date for Telphin: YYYY-MM-DD HH:mm:ss
 function formatTelphinDate(date: Date) {
@@ -299,6 +300,13 @@ async function runTelphinCallHistorySync(options: TelphinSyncOptions): Promise<S
                 await processCallsForMissed(rawCalls as any);
             } catch (e: any) {
                 console.warn(`[TelphinSync:${options.source}] пропущенные звонки не разобраны:`, e?.message);
+            }
+
+            // Телефон менеджера три раза подряд не принял звонок — говорим владельцу.
+            try {
+                await watchOwnPhones(rawCalls);
+            } catch (e: any) {
+                console.warn(`[TelphinSync:${options.source}] телефоны менеджеров не проверены:`, e?.message);
             }
 
             return rawCalls.length;

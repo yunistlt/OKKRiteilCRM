@@ -34,7 +34,7 @@ export type TaskResultRow = {
     call_seconds: number;
     call_first_at: string | null;
     emails_count: number;
-    /** Откуда взята привязка звонка к заказу: 'crm' или 'match'. */
+    /** Откуда взята привязка звонка: к заказу ('own', 'crm', 'match') или к карточке клиента ('client'). */
     call_source: string | null;
     client_replied: boolean;
     client_reply_at: string | null;
@@ -103,6 +103,56 @@ export function levelOf(row: Omit<TaskResultRow, 'result_level' | 'result_status
     return { level: 0, status: 'not_touched' };
 }
 
+type TaskCall = { key: string; started_at: string; duration_sec: number; direction: string; from_number: string; to_number: string };
+
+/** Разговоры и письма из карточек клиентов за день. Попытки без разговора в счёт не идут. */
+async function loadClientWork(clientIds: number[], dayFrom: string, dayTo: string) {
+    const calls = new Map<number, TaskCall[]>();
+    const letters = new Map<number, number>();
+    if (!clientIds.length) return { calls, letters };
+
+    const [bound, sent] = await Promise.all([
+        supabase.from('client_call_bindings').select('call_key, client_id')
+            .in('client_id', clientIds).gte('bound_at', dayFrom).lte('bound_at', dayTo),
+        supabase.from('client_email_sends').select('client_id')
+            .in('client_id', clientIds).gte('created_at', dayFrom).lte('created_at', dayTo),
+    ]);
+    if (bound.error) throw new Error(bound.error.message);
+    if (sent.error) throw new Error(sent.error.message);
+
+    for (const l of (sent.data ?? []) as any[]) {
+        letters.set(Number(l.client_id), (letters.get(Number(l.client_id)) ?? 0) + 1);
+    }
+    const clientOf = new Map(((bound.data ?? []) as any[]).map((b) => [String(b.call_key).toUpperCase(), Number(b.client_id)]));
+    const keys = Array.from(clientOf.keys());
+    for (let i = 0; i < keys.length; i += 100) {
+        const part = keys.slice(i, i + 100);
+        const { data: raw, error } = await supabase
+            .from('raw_telphin_calls')
+            .select('telphin_call_id, started_at, duration_sec, direction, recording_url, raw_payload')
+            .in('telphin_call_id', [...part, ...part.map((k) => k.toLowerCase())]);
+        if (error) throw new Error(error.message);
+        for (const r of (raw ?? []) as any[]) {
+            const cdr = Array.isArray(r.raw_payload?.cdr) ? r.raw_payload.cdr : [];
+            if (!r.recording_url && !cdr.some((c: any) => Number(c?.duration ?? 0) > 0)) continue;
+            const key = String(r.telphin_call_id).toUpperCase();
+            const clientId = clientOf.get(key)!;
+            const arr = calls.get(clientId) ?? [];
+            if (arr.some((c) => c.key === key)) continue;
+            arr.push({
+                key,
+                started_at: String(r.started_at),
+                duration_sec: Number(r.duration_sec ?? 0),
+                direction: r.direction === 'incoming' ? 'incoming' : 'outgoing',
+                from_number: '',
+                to_number: '',
+            });
+            calls.set(clientId, arr);
+        }
+    }
+    return { calls, letters };
+}
+
 /**
  * Посчитать результаты по всем задачам дня и записать их.
  *
@@ -112,7 +162,7 @@ export function levelOf(row: Omit<TaskResultRow, 'result_level' | 'result_status
 export async function computeTaskResults(date: string): Promise<{ rows: number; byStatus: Record<string, number> }> {
     const { data: tasks, error } = await supabase
         .from('sales_rop_task')
-        .select('order_id, order_number, manager_id, reason_code, amount, touched, touch_kind')
+        .select('order_id, order_number, manager_id, reason_code, amount, touched, touch_kind, client_card_id')
         .eq('plan_date', date);
     if (error) throw new Error(error.message);
     const list = (tasks ?? []) as any[];
@@ -146,6 +196,7 @@ export async function computeTaskResults(date: string): Promise<{ rows: number; 
             const id = Number(l.order_id);
             const arr = callsByOrder.get(id) ?? [];
             arr.push({
+                key: String(l.telphin_call_id).toUpperCase(),
                 started_at: String(l.started_at),
                 duration_sec: Number(l.duration_sec ?? 0),
                 direction: l.direction === 'incoming' ? 'incoming' : 'outgoing',
@@ -158,6 +209,23 @@ export async function computeTaskResults(date: string): Promise<{ rows: number; 
             if (!callSourceByOrder.has(id)) callSourceByOrder.set(id, String(l.source));
         }
     }
+
+    /**
+     * Задача развития ведёт в карточку клиента, и звонок оттуда привязан к
+     * клиенту, а не к заказу. Без этого шага разговоры терялись: 15.12.2026 у
+     * Ярослава было шесть разговоров на 509 секунд, а в дне стояло два на 199.
+     */
+    const cardOf = new Map<number, number>();
+    for (const t of list) if (t.client_card_id) cardOf.set(Number(t.order_id), Number(t.client_card_id));
+    const clientWork = await loadClientWork(Array.from(new Set(Array.from(cardOf.values()))), dayFrom, dayTo);
+    cardOf.forEach((clientId, orderId) => {
+        const extra = clientWork.calls.get(clientId) ?? [];
+        if (!extra.length) return;
+        const arr = callsByOrder.get(orderId) ?? [];
+        const seen = new Set(arr.map((c) => c.key));
+        callsByOrder.set(orderId, [...arr, ...extra.filter((c) => !seen.has(c.key))]);
+        if (!callSourceByOrder.has(orderId)) callSourceByOrder.set(orderId, 'client');
+    });
 
     // Письма: наши исходящие по заказу и входящие от клиента.
     const { data: sent } = await supabase
@@ -240,7 +308,7 @@ export async function computeTaskResults(date: string): Promise<{ rows: number; 
             calls_count: collapsed.length,
             call_seconds: collapsed.reduce((s, c) => s + c.duration_sec, 0),
             call_first_at: collapsed[0]?.started_at ?? null,
-            emails_count: emailsByOrder.get(orderId) ?? 0,
+            emails_count: (emailsByOrder.get(orderId) ?? 0) + (clientWork.letters.get(cardOf.get(orderId) ?? 0) ?? 0),
             call_source: callSource,
             client_replied: Boolean(replyAt || incomingCall),
             client_reply_at: replyAt ?? incomingCall?.started_at ?? null,

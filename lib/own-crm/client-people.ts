@@ -94,6 +94,47 @@ export async function savePerson(
     return person;
 }
 
+/** Номера своих людей — выше любых номеров RetailCRM, как у своих карточек клиентов. */
+const OWN_PERSON_ID_BASE = 900_000_000;
+
+/**
+ * Новый человек клиента: имя и телефон из карточки. Помечен как наш
+ * (`okk_edited_at`), синхронизация его не перепишет. Номер занял кто-то
+ * одновременно — берём следующий.
+ */
+export async function addClientPerson(
+    clientId: number,
+    person: { name: string; phone: string },
+    actor: string | null,
+): Promise<number> {
+    const now = new Date().toISOString();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+        const { data } = await supabase
+            .from('customers').select('id').gte('id', OWN_PERSON_ID_BASE).order('id', { ascending: false }).limit(1);
+        const id = Math.max(Number((data as any[])?.[0]?.id ?? 0), OWN_PERSON_ID_BASE) + 1;
+        const { error } = await supabase.from('customers').insert({
+            id,
+            // Как назвали, так и пишем: делить на имя и фамилию не гадаем.
+            firstName: person.name,
+            phones: [normalizePhone(person.phone)],
+            isContact: true,
+            createdAt: now,
+            updated_at: now,
+            okk_edited_at: now,
+            okk_edited_by: actor,
+        });
+        if (error?.code === '23505') continue;
+        if (error) throw new Error(`Человек не записался: ${error.message}`);
+        const { error: linkError } = await supabase.from('client_contacts').insert({ client_id: clientId, contact_id: id });
+        if (linkError) {
+            await supabase.from('customers').delete().eq('id', id);
+            throw new Error(`Человек не привязался к клиенту: ${linkError.message}`);
+        }
+        return id;
+    }
+    throw new Error('Человек не записался: номер занят');
+}
+
 /**
  * Какие из строк правили у нас. Нужно синхронизации: её данные для таких
  * людей устарели — в CRM правку не отправляли.

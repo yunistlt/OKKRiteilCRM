@@ -28,6 +28,11 @@ DEAD = re.compile(r"оставьте\s+(?:ваше\s+)?сообщение|пос
 class Live:
     USUAL = {"session.output_audio.delta", "session.output_transcript.delta", "session.input_transcript.delta", "session.usage.updated"}
 
+    # Тренажёр (trainer.py) говорит за клиента — эти подсказки у него свои.
+    NO_DATA = "Других сведений нет. Ответь сама по правилам; чего не знаешь — скажет менеджер."
+    RESTART = ("Связь на пару секунд прервалась, разговор уже идёт. Не здоровайся заново. Свою последнюю фразу клиент мог не дослушать: "
+               "коротко повтори её и слушай.")
+
     def __init__(self, key: str, prompt: str, opening: str, voice: str = "", start_after: float = 1.8, first: bool = False):
         self.key, self.prompt, self.opening, self.voice = key, prompt, opening, voice or VOICE
         self.model = MODEL
@@ -106,8 +111,7 @@ class Live:
         old, self.ws = self.ws, None
         said = [{"role": "assistant" if x["who"] == "bot" else "user", "text": x["text"].strip()}
                 for x in self.log if x["who"] in ("bot", "client") and x["text"].strip()]
-        hint = ("Связь на пару секунд прервалась, разговор уже идёт. Не здоровайся заново. Свою последнюю фразу клиент мог не дослушать: "
-                "коротко повтори её и слушай.") if said else self.opening
+        hint = self.RESTART if said else self.opening
         try:
             await asyncio.wait_for(self.start(said + [{"role": "developer", "text": hint}]), 6)
             if said:
@@ -141,7 +145,7 @@ class Live:
                     # Помощника за спиной нет: всё, что можно говорить, уже в карточке.
                     await self.ws.send(json.dumps({
                         "type": "session.thinking.append", "delegation_id": (e.get("delegation") or {}).get("id"),
-                        "content": "Других сведений нет. Ответь сама по правилам; чего не знаешь — скажет менеджер."}))
+                        "content": self.NO_DATA}))
                 elif kind in ("session.usage.updated", "session.closed"):
                     self.usage = e.get("usage") or self.usage
                     if kind == "session.closed":

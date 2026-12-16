@@ -1,3 +1,4 @@
+import { isPlanGated } from '@/lib/training/talk';
 import { supabase } from '@/utils/supabase';
 import { ensureLeadShares } from '@/lib/own-crm/lead-shares';
 import { loadMonthFacts, revenueNoVatForOrders } from '@/lib/salary/month-fact';
@@ -1298,7 +1299,8 @@ export async function collectTasks(params: {
                 today,
             }),
             touchDays: t.clientDevTouchDays,
-            skip: (id) => behind.has(id) || Boolean(absenceOn(absences, id, today)),
+            skip: (id) => behind.has(id),
+            absent: (id) => Boolean(absenceOn(absences, id, today)),
         });
     } catch (e: any) {
         logError('sales-rop/morning', e, { step: 'клиенты развития' });
@@ -1837,6 +1839,9 @@ export async function runMorning(today: string, opts: { dryRun?: boolean } = {})
              * дошлёт его, как только разбор подтверждён. Нечего читать или
              * действует отсрочка — план уходит сразу, как раньше.
              */
+            // Менеджер развития без тренировки «Разговор»: клиентов ему не выдаём
+            // и письмом тоже. Пройдёт — план откроется на экране сразу.
+            if (bucket.managerId !== null && await isPlanGated(Number(bucket.managerId)).catch(() => false)) continue;
             const planAllowed = await planAllowedForManager(bucket.managerId ?? null);
             if (text && !planAllowed && bucket.managerId !== null) {
                 // Придерживаем план, а не выбрасываем: иначе человек останется
@@ -2385,7 +2390,7 @@ export async function runEvening(today: string, opts: { dryRun?: boolean } = {})
     // Менеджеры развития клиентов: обзвон, ответы, переданные заявки и деньги.
     let devReport: ClientDevReportRow[] = [];
     try {
-        devReport = await loadClientDevReport(today, callsById, (id) => who.get(id)?.name);
+        devReport = await loadClientDevReport(today, callsById, (id) => who.get(id)?.name, { score: !opts.dryRun });
     } catch (e: any) {
         degraded.push(`развитие клиентов: ${String(e?.message ?? e).slice(0, 120)}`);
     }

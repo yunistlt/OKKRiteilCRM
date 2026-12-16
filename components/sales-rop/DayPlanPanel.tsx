@@ -17,6 +17,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { formatRub } from '@/lib/format';
+import DayReviewButton from '@/components/sales-rop/DayReviewButton';
 import TaskTargetLink from '@/components/sales-rop/TaskTargetLink';
 import { useNowLock } from '@/lib/sales-rop/now-lock';
 import { useNowDay } from '@/lib/sales-rop/now-day-store';
@@ -157,6 +158,8 @@ export default function DayPlanPanel({
                     <p className="truncate text-sm font-bold text-white">
                         {plan ? new Date(plan.date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : '—'}
                     </p>
+                    {/* Разбор личный: у плана отдела его нет. */}
+                    {plan?.scope === 'own' && <DayReviewButton />}
                 </div>
                 <div className="flex items-center gap-3">
                     {plan && tasks.length > 0 && (

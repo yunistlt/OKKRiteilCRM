@@ -7,7 +7,8 @@ import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { isClientDevRole } from '@/lib/sales-roles';
 import { actorName } from '@/lib/client-contact';
-import { sendDevLetter } from '@/lib/own-crm/dev-letter';
+import { bindLooseCalls } from '@/lib/own-crm/client-loose-calls';
+import { queueDevLetter, saveClientEmail, sendDevLetter } from '@/lib/own-crm/dev-letter';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -27,7 +28,20 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     const body = await req.json().catch(() => null);
     const request = typeof body?.request === 'string' ? body.request : '';
-    const result = await sendDevLetter({ clientId, managerId, sentBy: actorName(session.user), request });
-    if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 400 });
+    const sentBy = actorName(session.user);
+
+    if (typeof body?.email === 'string' && body.email.trim()) {
+        const problem = await saveClientEmail(clientId, body.email, { name: sentBy, role: session.user.role ?? null });
+        if (problem) return NextResponse.json({ error: problem, code: 'need_email' }, { status: 400 });
+    }
+
+    // Звонил с телефона, а не из карточки — разговор найдём по номеру.
+    await bindLooseCalls(clientId, managerId, sentBy);
+    const result = await sendDevLetter({ clientId, managerId, sentBy, request });
+    if (!result.ok && result.code === 'wait' && result.callKey) {
+        await queueDevLetter({ clientId, managerId, sentBy, request: request.trim(), callKey: result.callKey });
+        return NextResponse.json({ ok: true, queued: true });
+    }
+    if (!result.ok) return NextResponse.json({ error: result.reason, code: result.code ?? null }, { status: 400 });
     return NextResponse.json(result);
 }

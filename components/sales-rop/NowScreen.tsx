@@ -24,9 +24,11 @@ import { publishNowDay } from '@/lib/sales-rop/now-day-store';
 import { doneChecklist, MAIL_LATER_MINUTES } from '@/lib/sales-rop/now-rules';
 import { FormError } from '@/components/ui/FormError';
 import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
+import { TRAINER_OPEN_EVENT } from '@/components/training/Trainer';
+import { TALK_PASSED_EVENT } from '@/components/training/TalkSteps';
 import MyDayClient, { type DayTender } from '@/app/analytics/MyDayClient';
 
-type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> };
+type View = (NowDay & { managers: Array<{ id: number; name: string }> }) | { needManager: true; managers: Array<{ id: number; name: string }> } | { trainingGate: true; managers: Array<{ id: number; name: string }> };
 
 const BLOCK_ORDER = ['missed', 'mail', 'hot', 'new', 'work', 'postponed', 'tender', 'development'] as const;
 
@@ -82,6 +84,13 @@ function NowScreen() {
         return () => document.removeEventListener('visibilitychange', onVisible);
     }, [load]);
 
+    // Прошёл тренировку «Разговор» — план дня появляется сразу.
+    useEffect(() => {
+        const onPassed = () => { void load(); };
+        window.addEventListener(TALK_PASSED_EVENT, onPassed);
+        return () => window.removeEventListener(TALK_PASSED_EVENT, onPassed);
+    }, [load]);
+
     // Возвращает текст ошибки: кнопка показывает его у себя, рядом с действием,
     // а не только вверху экрана (владелец 11.12.2026: причина — подсказкой).
     const act = useCallback(async (body: Record<string, unknown>): Promise<string | null> => {
@@ -132,6 +141,25 @@ function NowScreen() {
                         </button>
                     ))}
                 </div>
+            </div>
+        );
+    }
+
+    if ('trainingGate' in view) {
+        return (
+            <div data-train="now-gate" className="mx-auto max-w-xl p-6">
+                <h1 className="text-lg font-black text-gray-900">Сначала пройдите тренировку</h1>
+                <p className="mt-2 text-sm text-gray-700">
+                    Урок «Разговор»: ваши звонки, подготовка и учебный звонок с ИИ-клиентом. Попыток сколько угодно.
+                    Пройдёте учебный звонок — план дня появится здесь сразу.
+                </p>
+                <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent(TRAINER_OPEN_EVENT, { detail: { lesson: 'talk' } }))}
+                    className="mt-4 bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800"
+                >
+                    Начать урок «Разговор»
+                </button>
             </div>
         );
     }

@@ -12,7 +12,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { isClientDevManager } from '@/lib/client-dev-managers';
-import { CARRIED_PREFIX, issueClientDevDay, shouldIssueAfterLeftovers } from '@/lib/sales-rop/client-dev-plan';
+import { CARRIED_PREFIX, DUE_PREFIX, issueClientDevDay, shouldIssueAfterLeftovers } from '@/lib/sales-rop/client-dev-plan';
 import { byStatusCode } from '@/lib/own-crm/status-code';
 import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
 import { orderPhonesOf } from '@/lib/own-crm/phones';
@@ -495,6 +495,8 @@ export async function loadNow(params: {
         .map((t) => String(t.client_card_id))));
     const devDone = new Set<number>();
     const devTalked = new Set<number>();
+    /** «Перенести без звонка»: карточка → дата, на которую перенесли. */
+    const devPostponed = new Map<number, string>();
     if (devCards.length) {
         const { data: clientOrders } = await supabase
             .from('orders')
@@ -536,11 +538,14 @@ export async function loadNow(params: {
         const [{ data: boundCalls }, { data: cardLetters }, { data: cardNotes }] = await Promise.all([
             supabase.from('client_call_bindings').select('call_key, client_id').in('client_id', cardIds).gte('bound_at', from).lte('bound_at', to),
             supabase.from('client_email_sends').select('client_id').in('client_id', cardIds).gte('created_at', from).lte('created_at', to),
-            supabase.from('client_contact_notes').select('client_id, next_contact_at').in('client_id', cardIds).gte('created_at', from).lte('created_at', to),
+            supabase.from('client_contact_notes').select('client_id, next_contact_at, without_call').in('client_id', cardIds).gte('created_at', from).lte('created_at', to),
         ]);
         for (const l of (cardLetters ?? []) as any[]) devTalked.add(Number(l.client_id));
         for (const n of (cardNotes ?? []) as any[]) {
-            if (String(n.next_contact_at ?? '') > date) devDone.add(Number(n.client_id));
+            if (String(n.next_contact_at ?? '') > date) {
+                devDone.add(Number(n.client_id));
+                if (n.without_call) devPostponed.set(Number(n.client_id), String(n.next_contact_at).slice(0, 10));
+            }
         }
         const bound = (boundCalls ?? []) as any[];
         if (bound.length) {
@@ -706,7 +711,7 @@ export async function loadNow(params: {
         // Развитие — по клиенту, а не по одному заказу (см. devDone выше).
         if (block === 'development' && p.clientCardId) {
             const done = devDone.has(p.clientCardId) || evBy('sim_step', p.orderId).length > 0;
-            parts.action = parts.action || devTalked.has(p.clientCardId);
+            parts.action = parts.action || devTalked.has(p.clientCardId) || devPostponed.has(p.clientCardId);
             parts.note = done || evBy('sim_note', p.orderId).length > 0;
             parts.step = done;
         }
@@ -726,6 +731,7 @@ export async function loadNow(params: {
             key: cardKey,
             rework: ev.some((e) => e.kind === 'next' && e.payload?.partial === true && String(e.payload?.key ?? '') === cardKey),
             kind: 'call',
+            dueByDate: p.reason.startsWith(DUE_PREFIX),
             block: block as Exclude<NowBlock, 'off'>,
             blockTitle: BLOCK_TITLES[block],
             amount: p.amount,
@@ -769,8 +775,12 @@ export async function loadNow(params: {
             doneBy: null,
         };
         card.done = isDone(card, s);
+        const postponedTo = block === 'development' && p.clientCardId && !devTalked.has(p.clientCardId)
+            ? devPostponed.get(p.clientCardId) : undefined;
         card.doneBy = handedOver
             ? 'передан другому менеджеру'
+            : card.done && postponedTo
+            ? `перенесён без звонка на ${postponedTo.split('-').reverse().join('.')}`
             : card.done
                 ? (card.noAnswers >= s.noAnswerLimit
                     ? `недозвон ×${card.noAnswers}`
@@ -1256,6 +1266,30 @@ async function lastPlanLeft(managerId: number, date: string): Promise<{ prev: st
             .in('order_id', Array.from(left));
         for (const o of (dated ?? []) as any[]) {
             if (!carriesOver(o.data_kontakta, date)) left.delete(Number(o.order_id));
+        }
+        // В развитии дату ставят клиенту, а не заказу. Она в будущем — клиент
+        // вернётся в свой день сам (`sales_client_dev_due`). На сегодня —
+        // остаётся остатком: он и так не прозвонен.
+        const devOf = new Map<number, number[]>();
+        for (const t of (prevTasks ?? []) as any[]) {
+            if (!t.client_card_id || !left.has(Number(t.order_id))) continue;
+            const card = Number(t.client_card_id);
+            devOf.set(card, [...(devOf.get(card) ?? []), Number(t.order_id)]);
+        }
+        if (devOf.size) {
+            const { data: notes } = await supabase
+                .from('client_contact_notes')
+                .select('client_id, next_contact_at')
+                .in('client_id', Array.from(devOf.keys()))
+                .order('created_at', { ascending: false })
+                .limit(1000);
+            const seenCards = new Set<number>();
+            for (const n of (notes ?? []) as any[]) {
+                const card = Number(n.client_id);
+                if (seenCards.has(card)) continue; // решает последний итог
+                seenCards.add(card);
+                if (String(n.next_contact_at ?? '') > date) for (const id of devOf.get(card) ?? []) left.delete(id);
+            }
         }
     }
     return { prev, prevTasks: (prevTasks ?? []) as any[], left };

@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { addNowEvent, isEventKind, loadNow, moscowDate, resetPreview } from '@/lib/sales-rop/now';
+import { isPlanGated, PLAN_GATED } from '@/lib/training/talk';
 import { callLaterTimeError, MAIL_LATER_MINUTES, missingParts, moscowMinutes, parseClock } from '@/lib/sales-rop/now-rules';
 
 export const dynamic = 'force-dynamic';
@@ -82,6 +83,11 @@ export async function GET(request: Request) {
     const who = await resolve(request);
     if (who instanceof NextResponse) return who;
     try {
+        // Менеджеру развития до тренировки «Разговор» клиентов не выдаём
+        // (владелец 15.12.2026). Руководитель в режиме проверки день видит.
+        if (!who.preview && await isPlanGated(who.managerId)) {
+            return NextResponse.json({ trainingGate: true, managers: [] });
+        }
         const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, actor: who.actor });
         return NextResponse.json({ ...day, managers: who.leader ? await salesManagers() : [] });
     } catch (e: any) {
@@ -117,6 +123,7 @@ export async function POST(request: Request) {
         }
 
         if (!isEventKind(b.kind) || b.kind === 'take' || b.kind === 'carry_over') return NextResponse.json({ error: 'Неизвестное действие' }, { status: 400 });
+        if (!who.preview && await isPlanGated(who.managerId)) return NextResponse.json({ error: PLAN_GATED }, { status: 409 });
         if (SIM_KINDS.includes(b.kind) && !who.preview) {
             return NextResponse.json({ error: 'Имитация есть только в режиме проверки' }, { status: 400 });
         }

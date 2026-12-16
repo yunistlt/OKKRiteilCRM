@@ -10,13 +10,15 @@ const h = vi.hoisted(() => ({
     sent: [] as any[],
     call: {} as any,
     mailed: 0,
+    bound: '',
+    email: null as string | null,
 }));
 
 vi.mock('@/utils/supabase', () => {
     const rows: Record<string, () => any> = {
-        client_call_bindings: () => [{ call_key: 'A1', phone: '+79270000001', bound_at: '2026-12-15T08:00:00Z' }],
+        client_call_bindings: () => [{ call_key: 'A1', phone: '+79270000001', bound_at: h.bound }],
         raw_telphin_calls: () => [h.call],
-        clients: () => ({ email: 'client@example.com', contact_email: null }),
+        clients: () => ({ email: h.email, contact_email: null }),
         orders: () => [],
         managers: () => ({ telphin_extension: '143' }),
         assistant_actions: () => ({ id: 'x', manager_id: 139, status: 'pending', kind: 'email', payload: {} }),
@@ -63,6 +65,7 @@ const send = (request: string) => sendDevLetter({ clientId: 1, managerId: 139, s
 
 beforeEach(() => {
     h.answers = []; h.asked = []; h.sent = []; h.mailed = 0;
+    h.bound = new Date(Date.now() - 3600_000).toISOString(); h.email = 'client@example.com';
     h.call = { telphin_call_id: 'A1', recording_url: 'r', transcript: '' };
 });
 
@@ -91,9 +94,27 @@ describe('заявка на письмо клиенту развития', () =>
         expect(h.sent).toHaveLength(0);
     });
     it('разговора не было — письма нет', async () => {
-        h.call = { telphin_call_id: 'A1', recording_url: null, transcript: null };
+        h.call = { telphin_call_id: 'A1', recording_url: null, transcript: null, cdr: [{ duration: 0 }] };
         expect((await send('ссылку на сайт')).ok).toBe(false);
         expect(h.sent).toHaveLength(0);
+    });
+});
+
+describe('чего не хватает — говорим прямо', () => {
+    it('нет почты — просим вписать её в том же окне', async () => {
+        h.email = null;
+        expect(await send('ссылку на сайт')).toMatchObject({ ok: false, code: 'need_email' });
+    });
+    it('разговор только что кончился и ещё не пришёл — ждём, а не отказываем', async () => {
+        h.bound = new Date().toISOString();
+        h.call = {};
+        expect(await send('ссылку на сайт')).toMatchObject({ ok: false, code: 'wait', callKey: 'A1' });
+        expect(h.sent).toHaveLength(0);
+    });
+    it('недозвон минуту назад — ждать нечего', async () => {
+        h.bound = new Date().toISOString();
+        h.call = { telphin_call_id: 'A1', recording_url: null, transcript: null, cdr: [{ duration: 0 }] };
+        expect((await send('ссылку на сайт') as any).code).toBeUndefined();
     });
 });
 

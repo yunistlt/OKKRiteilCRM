@@ -2,6 +2,9 @@ import { supabase } from '@/utils/supabase';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { runDayChecks, renderChecks, type DayChecks } from '@/lib/sales-rop/day-checks';
+import { isClientDevManager } from '@/lib/client-dev-managers';
+import { dayAverage, scoreDay, type ScoredCall } from '@/lib/training/talk';
+import { dayErrors } from '@/lib/training/talk-rules';
 import { byStatusCode } from '@/lib/own-crm/status-code';
 
 // ============================================================================
@@ -388,12 +391,66 @@ async function fillMissingPhrases(data: any, client: any): Promise<{ data: any; 
     return { data, dropped };
 }
 
+/**
+ * Разбор дня менеджера развития. Документ тот же и лежит там же, но судим по
+ * его критериям: общий разбор требует сроков, объёма и цены, а ему выяснять их
+ * запрещено. Две-три главные ошибки с цитатой и готовой фразой (ТЗ 15.12.2026).
+ */
+export function renderClientDevReview(calls: ScoredCall[], facts: DayFacts, managerName: string, date: string, checks?: DayChecks): string {
+    const total = calls[0]?.score.total ?? 0;
+    const avg = dayAverage(calls);
+    const short = [
+        `Средняя оценка разговоров: ${String(avg).replace('.', ',')} из ${total}`,
+        `${facts.talks} разговоров, ${facts.minutes} минут в трубке`,
+        facts.firstTalk ? `Первый разговор в ${facts.firstTalk}` : null,
+        calls.length < facts.talks ? `Оценено разговоров: ${calls.length}` : null,
+    ].filter(Boolean) as string[];
+    const parts = [`== ${short[0]}\n${short.slice(1).map((l) => `- ${l}`).join('\n')}`];
+
+    const errors = dayErrors(calls.map((c) => ({ items: c.score.items, client: c.client })));
+    if (errors.length) {
+        parts.push('## Главное, что поправить сегодня');
+        errors.forEach((e, i) => {
+            parts.push(`### ${i + 1}. ${e.best.why}`);
+            parts.push(`Разговоров с этой ошибкой: ${e.times}. Пример — ${e.client}.`);
+            if (e.best.said) parts.push(`!! Вы сказали: «${e.best.said}»`);
+            parts.push(`?? Как сказать: «${e.best.better}»`);
+        });
+    } else {
+        parts.push('## Главное за день', 'По всем критериям разговоры прошли без ошибок.');
+    }
+
+    const checkLines = checks ? renderChecks(checks) : [];
+    if (checkLines.length) parts.push('## Проверено системой', ...checkLines);
+
+    parts.push('## Оценка по разговорам');
+    for (const c of calls) parts.push(`- ${mskTime(c.startedAt)} — ${c.client}: ${c.score.done} из ${c.score.total}`);
+    parts.push('## Откуда цифры');
+    parts.push(`Время и длительность — из телефонии, время московское. Оценка — сколько критериев выполнено; критерий, который в разговоре возникнуть не мог, засчитан. Разбор за ${date}, ${managerName}. Если считаете замечание несправедливым — скажите руководителю, разберём по записи.`);
+    return parts.join('\n\n');
+}
+
+async function buildClientDevReview(managerId: number, managerName: string, date: string, calls: any[]): Promise<ReviewResult> {
+    const { calls: scored } = await scoreDay(managerId, date, { score: true });
+    if (!scored.length) return { ok: false, reason: 'Ни одного расшифрованного разговора' };
+    const orderOf = await orderNumbersByCall(calls, date);
+    const checks = await runDayChecks(managerId, date, calls, Array.from(new Set(Array.from(orderOf.values()).map((v) => v.number))));
+    const body = renderClientDevReview(scored, buildFacts(calls, orderOf), managerName, date, checks);
+    const { error } = await supabase
+        .from('sales_rop_day_review')
+        .upsert({ manager_id: managerId, review_date: date, title: 'Разбор вчерашнего дня', body }, { onConflict: 'manager_id,review_date' });
+    if (error) return { ok: false, reason: error.message };
+    return { ok: true, score: dayAverage(scored) ?? undefined, body };
+}
+
 export async function buildDayReview(managerId: number, managerName: string, date: string): Promise<ReviewResult> {
     if (!isOpenAIConfigured()) return { ok: false, reason: 'Модель не настроена' };
 
     const { ext, calls } = await loadDay(managerId, date);
     if (!ext) return { ok: false, reason: 'У менеджера не указан добавочный телефонии' };
     if (!calls.length) return { ok: false, reason: 'Разговоров за день нет' };
+
+    if (await isClientDevManager(managerId)) return buildClientDevReview(managerId, managerName, date, calls);
 
     const orderOf = await orderNumbersByCall(calls, date);
     const facts = buildFacts(calls, orderOf);

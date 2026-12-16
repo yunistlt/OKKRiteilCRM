@@ -13,6 +13,7 @@ import { sameCompany } from '@/lib/own-crm/same-company';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import CompanyGroupPanel from '@/components/clients/CompanyGroupPanel';
 import { FormError } from '@/components/ui/FormError';
+import { phoneOwner } from '@/lib/own-crm/phone-owner';
 import ClientContactPanel, { type ContactLogEvent } from '@/components/clients/ClientContactPanel';
 import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import ClientCallTranscript from '@/components/clients/ClientCallTranscript';
@@ -211,6 +212,8 @@ export default function ClientCard({ clientId }: { clientId: string }) {
     const [phonesNote, setPhonesNote] = useState<string | null>(null);
     const [contacts, setContacts] = useState<ContactRow[]>([]);
     const [phoneLastTalk, setPhoneLastTalk] = useState<Record<string, string>>({});
+    // Отмечены «не тот номер»: в «Позвонить» их не предлагаем.
+    const [wrongPhones, setWrongPhones] = useState<string[]>([]);
     // Правка человека: открыт один контакт за раз.
     const [personEditId, setPersonEditId] = useState<number | null>(null);
     const [personDraft, setPersonDraft] = useState<PersonDraft | null>(null);
@@ -465,8 +468,10 @@ export default function ClientCard({ clientId }: { clientId: string }) {
         }
     };
 
-    const load = useCallback(async () => {
-        setLoading(true);
+    // quiet — обновить после действия, не убирая карточку с экрана: иначе
+    // пропадают ответ «что получилось» и недописанный комментарий.
+    const load = useCallback(async (quiet = false) => {
+        if (!quiet) setLoading(true);
         try {
             const response = await fetch(`/api/clients/${clientId}`);
             const payload = await response.json();
@@ -490,6 +495,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
             setPhones(Array.isArray(payload.client?.phones) ? payload.client.phones.filter(Boolean) : []);
             setContacts(payload.contacts || []);
             setPhoneLastTalk(payload.phoneLastTalk || {});
+            setWrongPhones(payload.wrongPhones || []);
             setError(null);
         } catch (err: any) {
             setError(err.message);
@@ -505,17 +511,25 @@ export default function ClientCard({ clientId }: { clientId: string }) {
     // Куда звонить и писать: телефоны и почта компании и её людей, без повторов.
     const contactPhones = (() => {
         const seen = new Set<string>();
-        const list: Array<{ value: string; label: string }> = [];
+        const list: Array<{ value: string; label: string; name?: string | null; otherPhones?: string[] }> = [];
         const add = (value: string | null | undefined, label: string) => {
             const v = String(value ?? '').trim();
             const key = v.replace(/\D/g, '').slice(-10);
             if (!v || key.length < 6 || seen.has(key)) return;
             seen.add(key);
-            list.push({ value: v, label });
+            // Имя важнее слов «Телефон компании»: видно, кого спросить.
+            const owner = phoneOwner(contacts, v);
+            list.push({
+                value: v,
+                label: owner?.name || label,
+                name: owner?.name ?? null,
+                otherPhones: (owner?.phones ?? []).filter((p) => p.replace(/\D/g, '').slice(-10) !== key),
+            });
         };
         phones.forEach((p) => add(p, 'Телефон компании'));
         contacts.forEach((c) => c.phones.forEach((p) => add(p, c.name || 'Контактное лицо')));
-        if (!list.length) add(phone, 'Из последнего заказа');
+        // Всегда, а не только когда других нет: добавили новый номер — прежний не пропадает.
+        add(phone, 'Из последнего заказа');
         // Живые номера первыми: по последнему разговору, без разговоров — в конце
         // в прежнем порядке (Андрей 11.12.2026). Дату на экран не выводим.
         const talk = (v: string) => phoneLastTalk[v.replace(/\D/g, '').slice(-10)] || '';
@@ -524,6 +538,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
             .sort((a, b) => (a.at === b.at ? a.index - b.index : a.at < b.at ? 1 : -1))
             .map((row) => row.item);
     })();
+    const isWrongPhone = (value: string) => wrongPhones.includes(value.replace(/\D/g, '').slice(-10));
     const contactEmails = (() => {
         const seen = new Set<string>();
         const list: Array<{ value: string; label: string }> = [];
@@ -594,10 +609,11 @@ export default function ClientCard({ clientId }: { clientId: string }) {
             <ClientContactPanel
                 clientId={String(clientId)}
                 clientName={client?.company_name || 'клиента'}
-                phones={contactPhones}
+                phones={contactPhones.filter((p) => !isWrongPhone(p.value))}
+                wrongPhones={contactPhones.filter((p) => isWrongPhone(p.value))}
                 emails={contactEmails}
                 log={contactLog}
-                onChanged={() => void load()}
+                onChanged={() => void load(true)}
             />
 
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-px overflow-auto bg-gray-200 lg:grid-cols-3">
