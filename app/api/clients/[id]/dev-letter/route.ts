@@ -7,6 +7,7 @@ import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { isClientDevRole } from '@/lib/sales-roles';
 import { actorName } from '@/lib/client-contact';
+import { bindLooseCalls } from '@/lib/own-crm/client-loose-calls';
 import { queueDevLetter, saveClientEmail, sendDevLetter } from '@/lib/own-crm/dev-letter';
 
 export const dynamic = 'force-dynamic';
@@ -34,6 +35,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         if (problem) return NextResponse.json({ error: problem, code: 'need_email' }, { status: 400 });
     }
 
+    // Звонил с телефона, а не из карточки — разговор найдём по номеру.
+    await bindLooseCalls(clientId, managerId, sentBy);
     const result = await sendDevLetter({ clientId, managerId, sentBy, request });
     if (!result.ok && result.code === 'wait' && result.callKey) {
         await queueDevLetter({ clientId, managerId, sentBy, request: request.trim(), callKey: result.callKey });

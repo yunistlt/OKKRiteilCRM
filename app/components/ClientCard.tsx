@@ -467,8 +467,10 @@ export default function ClientCard({ clientId }: { clientId: string }) {
         }
     };
 
-    const load = useCallback(async () => {
-        setLoading(true);
+    // quiet — обновить после действия, не убирая карточку с экрана: иначе
+    // пропадают ответ «что получилось» и недописанный комментарий.
+    const load = useCallback(async (quiet = false) => {
+        if (!quiet) setLoading(true);
         try {
             const response = await fetch(`/api/clients/${clientId}`);
             const payload = await response.json();
@@ -518,7 +520,8 @@ export default function ClientCard({ clientId }: { clientId: string }) {
         };
         phones.forEach((p) => add(p, 'Телефон компании'));
         contacts.forEach((c) => c.phones.forEach((p) => add(p, c.name || 'Контактное лицо')));
-        if (!list.length) add(phone, 'Из последнего заказа');
+        // Всегда, а не только когда других нет: добавили новый номер — прежний не пропадает.
+        add(phone, 'Из последнего заказа');
         // Живые номера первыми: по последнему разговору, без разговоров — в конце
         // в прежнем порядке (Андрей 11.12.2026). Дату на экран не выводим.
         const talk = (v: string) => phoneLastTalk[v.replace(/\D/g, '').slice(-10)] || '';
@@ -602,7 +605,7 @@ export default function ClientCard({ clientId }: { clientId: string }) {
                 wrongPhones={contactPhones.filter((p) => isWrongPhone(p.value))}
                 emails={contactEmails}
                 log={contactLog}
-                onChanged={() => void load()}
+                onChanged={() => void load(true)}
             />
 
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-px overflow-auto bg-gray-200 lg:grid-cols-3">

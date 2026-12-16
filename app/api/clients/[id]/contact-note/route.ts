@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { hasAnyRole } from '@/lib/rbac';
 import { actorName, ClientLetterProblem, saveContactNote } from '@/lib/client-contact';
+import { bindLooseCalls } from '@/lib/own-crm/client-loose-calls';
 import { supabase } from '@/utils/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -55,6 +56,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
             managerId: Number.isFinite(managerId) && managerId > 0 ? managerId : null,
             withoutCall: parsed.data.withoutCall,
         });
+        // Звонил с телефона, а не из карточки — разговор найдём по номеру.
+        await bindLooseCalls(clientId, Number.isFinite(managerId) && managerId > 0 ? managerId : null, actorName(session.user));
         return NextResponse.json({ ok: true, ...result });
     } catch (e: any) {
         const status = e instanceof ClientLetterProblem ? 400 : 500;

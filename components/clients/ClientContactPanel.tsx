@@ -47,34 +47,39 @@ function tomorrow(): string {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Набрать номер из карточки клиента. Что получилось — словами и, если набор пошёл, с номером звонка. */
+async function startCall(phone: string, clientId: string, managerId: number | null): Promise<{ note: string; callId?: string; ok: boolean }> {
+    try {
+        const res = await fetch('/api/calls/initiate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phoneNumber: phone.trim(), managerId, clientId }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) throw new Error(data?.error || 'Звонок не пошёл');
+        return data.mock
+            ? { ok: true, note: 'Демо-режим: звонок не совершён, ключи телефонии не заданы.' }
+            : { ok: true, note: `Сначала звонит ваш телефон — ответьте в Linphone, и ОКК наберёт ${phone}.`, callId: data.callSid };
+    } catch (e: any) {
+        return { ok: false, note: e?.message || 'Звонок не пошёл' };
+    }
+}
+
+type CallOutcome = Awaited<ReturnType<typeof startCall>>;
+
 function CallButton({ phone, clientId, managerId, onDone }: {
     phone: ContactPhone;
     clientId: string;
     managerId: number | null;
-    onDone: (note: string, callId?: string) => void;
+    onDone: (outcome: CallOutcome) => void;
 }) {
     const [busy, setBusy] = useState(false);
     const digits = phone.value.replace(/\D/g, '');
 
     const call = async () => {
         setBusy(true);
-        try {
-            const res = await fetch('/api/calls/initiate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phoneNumber: phone.value.trim(), managerId, clientId }),
-            });
-            const data = await res.json().catch(() => null);
-            if (!res.ok || !data?.success) throw new Error(data?.error || 'Звонок не пошёл');
-            onDone(data.mock
-                ? 'Демо-режим: звонок не совершён, ключи телефонии не заданы.'
-                : `Сначала звонит ваш телефон — ответьте в Linphone, и ОКК наберёт ${phone.value}.`,
-            data.mock ? undefined : data.callSid);
-        } catch (e: any) {
-            onDone(e?.message || 'Звонок не пошёл');
-        } finally {
-            setBusy(false);
-        }
+        onDone(await startCall(phone.value, clientId, managerId));
+        setBusy(false);
     };
 
     return (
@@ -182,6 +187,47 @@ export default function ClientContactPanel({
     }, [watched]);
     const onChangedRef = useRef(onChanged);
     onChangedRef.current = onChanged;
+    const onDialed = (outcome: CallOutcome) => {
+        setCallNote(outcome.ok ? outcome.note : null);
+        setCallProblem(outcome.ok ? null : outcome.note);
+        setWatched(outcome.callId ?? null);
+        onChanged();
+    };
+
+    // Новый номер клиента — не уходя из «Позвонить» (Ярослав, 16.12.2026).
+    const [adding, setAdding] = useState(false);
+    const [newPhone, setNewPhone] = useState('');
+    const [newName, setNewName] = useState('');
+    const [addBusy, setAddBusy] = useState(false);
+    const [addNote, setAddNote] = useState<string | null>(null);
+    const [addError, setAddError] = useState<string | null>(null);
+    const addPhone = async (thenCall: boolean) => {
+        setAddBusy(true);
+        setAddNote(null);
+        setAddError(null);
+        try {
+            const res = await fetch(`/api/clients/${clientId}/new-phone`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone: newPhone, name: newName.trim() || undefined }),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(data?.error || 'Номер не сохранился');
+            setAddNote([
+                data.already ? `Номер ${data.phone} уже есть в карточке.` : `Номер ${data.phone} добавлен.`,
+                data.boundCalls ? 'Ваш разговор по нему привязан к клиенту.' : null,
+            ].filter(Boolean).join(' '));
+            setAdding(false);
+            setNewPhone('');
+            setNewName('');
+            if (thenCall) onDialed(await startCall(data.phone, clientId, managerId));
+            else onChanged();
+        } catch (e: any) {
+            setAddError(e?.message || 'Номер не сохранился');
+        } finally {
+            setAddBusy(false);
+        }
+    };
 
     // «Не тот номер» — по последнему номеру, на который звонили сегодня.
     const [marking, setMarking] = useState(false);
@@ -342,19 +388,14 @@ export default function ClientContactPanel({
                 <div data-train="client-call" className="bg-white px-3 py-2">
                     <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gray-500">Позвонить</div>
                     {phones.length === 0 && (
-                        <div className="text-gray-500">Телефонов нет — добавьте номер в «Телефоны компании» или контактному лицу.</div>
+                        <div className="text-gray-500">Телефонов нет — добавьте новый номер.</div>
                     )}
                     {phones.length > 0 && (
                         <div className="flex items-start gap-1">
                             {/* Одна строка; остальное — разворотом (Андрей 11.12.2026). */}
                             <div ref={phonesRow} className={`flex min-w-0 flex-1 gap-1 ${allPhones ? 'flex-wrap' : 'flex-nowrap overflow-hidden'}`}>
                                 {phones.map((p) => (
-                                    <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={(note, callId) => {
-                                        setCallNote(callId || note.startsWith('Демо') ? note : null);
-                                        setCallProblem(callId || note.startsWith('Демо') ? null : note);
-                                        setWatched(callId ?? null);
-                                        onChanged();
-                                    }} />
+                                    <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={onDialed} />
                                 ))}
                             </div>
                             {(phonesOverflow || allPhones) && (
@@ -372,6 +413,43 @@ export default function ClientContactPanel({
                     {!managerId && phones.length > 0 && (
                         <div className="mt-1 text-[11px] text-red-700">Ваша учётная запись не связана с менеджером — звонить нечем. Скажите администратору.</div>
                     )}
+                    {!adding && (
+                        <button type="button" onClick={() => { setAdding(true); setAddNote(null); }} className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline">
+                            + Новый номер
+                        </button>
+                    )}
+                    {adding && (
+                        <div className="mt-1 space-y-1">
+                            <div className="flex gap-1">
+                                <input type="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="Телефон" aria-label="Новый телефон клиента" className="min-w-0 flex-1 border border-gray-300 px-2 py-1 tabular-nums" />
+                                <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Как зовут" aria-label="Как зовут" maxLength={100} className="min-w-0 flex-1 border border-gray-300 px-2 py-1" />
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => addPhone(true)}
+                                    disabled={addBusy || !managerId || newPhone.replace(/\D/g, '').length < 10}
+                                    className="flex items-center gap-1 bg-gray-900 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
+                                >
+                                    {addBusy ? <Loader size={11} className="animate-spin" /> : <Phone size={11} />} Добавить и позвонить
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => addPhone(false)}
+                                    disabled={addBusy || newPhone.replace(/\D/g, '').length < 10}
+                                    title="Уже поговорили по этому номеру — разговор привяжется к клиенту"
+                                    className="text-[11px] font-semibold text-blue-700 hover:underline disabled:opacity-40"
+                                >
+                                    Только добавить
+                                </button>
+                                <button type="button" onClick={() => { setAdding(false); setAddError(null); }} className="text-[11px] text-gray-500 hover:underline">
+                                    Отменить
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                    {addError && <FormError>{addError}</FormError>}
+                    {addNote && <div className="mt-1 text-[11px] text-green-800">{addNote}</div>}
                     {callNote && <div className="mt-2 text-[11px] text-gray-700">{callNote}</div>}
                     {callProblem && <FormError>{callProblem}</FormError>}
                     {wrongPhones.map((p) => (

@@ -155,7 +155,7 @@ export async function lastTalk(clientId: number, managerId: number) {
         ...((bindings ?? []) as Array<{ call_key: string; phone: string | null; bound_at: string }>),
         ...fromOrders,
     ].sort((a, b) => Date.parse(b.bound_at) - Date.parse(a.bound_at));
-    if (!list.length) return { problem: 'Сначала позвоните клиенту из его карточки: заявка на письмо — после разговора.' } as const;
+    if (!list.length) return { problem: 'Разговора с клиентом ОКК не видит. Говорили по другому номеру — добавьте его в «Позвонить», иначе сначала позвоните.' } as const;
 
     const { data: calls } = await supabase
         .from('raw_telphin_calls')
