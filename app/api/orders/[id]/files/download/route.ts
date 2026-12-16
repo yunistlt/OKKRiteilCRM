@@ -9,6 +9,7 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
+import { isOurSignatureImage } from '@/lib/email/attachments';
 import { ATTACHMENT_BUCKET, fileHeaders, loadLetterAttachment, safeStorageName } from '@/lib/email/attachment-file';
 
 export const dynamic = 'force-dynamic';
@@ -103,7 +104,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
      * галочкой, ни отправить в цех. Присланный клиентом чертёж — такой же
      * файл заказа, как загруженный руками.
      */
-    if (loaded.fromMailbox) {
+    // Логотип нашей подписи из ответа клиента открыть можно, но файлом заказа он
+    // не становится (доработка 111).
+    if (loaded.fromMailbox && !isOurSignatureImage(loaded.bytes as Uint8Array)) {
         const { data: known } = await supabase
             .from('order_files')
             .select('id')
