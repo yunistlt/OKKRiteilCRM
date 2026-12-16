@@ -11,13 +11,20 @@
  * или письмо И итог: комментарий и дата следующего контакта.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Mail, Phone, Loader, Check, ChevronDown, ChevronUp } from 'lucide-react';
+import { Mail, Phone, Loader, Check, ChevronDown, ChevronUp, Pencil } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { FormError } from '@/components/ui/FormError';
 import LetterMarksLine from '@/components/LetterMarksLine';
 import type { LetterMarks } from '@/lib/email/letter-marks';
 
-export type ContactPhone = { value: string; label: string };
+export type ContactPhone = {
+    value: string;
+    label: string;
+    /** Имя человека, у которого записан номер; нет — номер без имени. */
+    name?: string | null;
+    /** Другие номера того же человека: они останутся за прежним именем. */
+    otherPhones?: string[];
+};
 export type ContactEmail = { value: string; label: string };
 export type ContactLogEvent = {
     at: string;
@@ -229,6 +236,32 @@ export default function ClientContactPanel({
         }
     };
 
+    // Имя у телефона — правка на месте (Ярослав, 16.12.2026).
+    const [naming, setNaming] = useState<ContactPhone | null>(null);
+    const [nameDraft, setNameDraft] = useState('');
+    const [nameBusy, setNameBusy] = useState(false);
+    const [nameError, setNameError] = useState<string | null>(null);
+    const saveName = async () => {
+        if (!naming) return;
+        setNameBusy(true);
+        setNameError(null);
+        try {
+            const res = await fetch(`/api/clients/${clientId}/phone-name`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone: naming.value, name: nameDraft }),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(data?.error || 'Имя не сохранилось');
+            setNaming(null);
+            onChanged();
+        } catch (e: any) {
+            setNameError(e?.message || 'Имя не сохранилось');
+        } finally {
+            setNameBusy(false);
+        }
+    };
+
     // «Не тот номер» — по последнему номеру, на который звонили сегодня.
     const [marking, setMarking] = useState(false);
     const lastCall = log.find((event) => event.kind === 'call' && event.phone);
@@ -395,7 +428,18 @@ export default function ClientContactPanel({
                             {/* Одна строка; остальное — разворотом (Андрей 11.12.2026). */}
                             <div ref={phonesRow} className={`flex min-w-0 flex-1 gap-1 ${allPhones ? 'flex-wrap' : 'flex-nowrap overflow-hidden'}`}>
                                 {phones.map((p) => (
-                                    <CallButton key={`${p.value}-${p.label}`} phone={p} clientId={clientId} managerId={managerId} onDone={onDialed} />
+                                    <span key={`${p.value}-${p.label}`} className="flex max-w-full items-center">
+                                        <CallButton phone={p} clientId={clientId} managerId={managerId} onDone={onDialed} />
+                                        <button
+                                            type="button"
+                                            onClick={() => { setNaming(p); setNameDraft(p.name ?? ''); setNameError(null); }}
+                                            title={p.name ? `Исправить имя: ${p.name}` : 'Подписать, кто отвечает по номеру'}
+                                            aria-label={`Имя у телефона ${p.value}`}
+                                            className="shrink-0 p-1 text-gray-400 hover:text-gray-900"
+                                        >
+                                            <Pencil size={11} />
+                                        </button>
+                                    </span>
                                 ))}
                             </div>
                             {(phonesOverflow || allPhones) && (
@@ -412,6 +456,40 @@ export default function ClientContactPanel({
                     )}
                     {!managerId && phones.length > 0 && (
                         <div className="mt-1 text-[11px] text-red-700">Ваша учётная запись не связана с менеджером — звонить нечем. Скажите администратору.</div>
+                    )}
+                    {naming && (
+                        <form className="mt-1" onSubmit={(e) => { e.preventDefault(); void saveName(); }}>
+                            <div className="text-[11px] text-gray-500">
+                                Кто отвечает по <span className="tabular-nums">{naming.value}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <input
+                                    autoFocus
+                                    value={nameDraft}
+                                    onChange={(e) => setNameDraft(e.target.value)}
+                                    placeholder="Как зовут"
+                                    aria-label="Как зовут по этому номеру"
+                                    maxLength={100}
+                                    className="min-w-0 flex-1 border border-gray-300 px-2 py-1"
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={nameBusy || nameDraft.trim().length < 2 || nameDraft.trim() === (naming.name ?? '')}
+                                    className="shrink-0 bg-gray-900 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
+                                >
+                                    {nameBusy ? 'Сохраняем…' : 'Сохранить'}
+                                </button>
+                                <button type="button" onClick={() => setNaming(null)} className="shrink-0 text-[11px] text-gray-500 hover:underline">
+                                    Отменить
+                                </button>
+                            </div>
+                            {!!naming.name && !!naming.otherPhones?.length && (
+                                <div className="mt-0.5 text-[11px] text-gray-500">
+                                    Сменится только у этого номера. Остальные останутся за «{naming.name}».
+                                </div>
+                            )}
+                            {nameError && <FormError>{nameError}</FormError>}
+                        </form>
                     )}
                     {!adding && (
                         <button type="button" onClick={() => { setAdding(true); setAddNote(null); }} className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline">

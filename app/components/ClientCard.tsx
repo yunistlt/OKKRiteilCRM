@@ -13,6 +13,7 @@ import { sameCompany } from '@/lib/own-crm/same-company';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import CompanyGroupPanel from '@/components/clients/CompanyGroupPanel';
 import { FormError } from '@/components/ui/FormError';
+import { phoneOwner } from '@/lib/own-crm/phone-owner';
 import ClientContactPanel, { type ContactLogEvent } from '@/components/clients/ClientContactPanel';
 import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import ClientCallTranscript from '@/components/clients/ClientCallTranscript';
@@ -510,13 +511,20 @@ export default function ClientCard({ clientId }: { clientId: string }) {
     // Куда звонить и писать: телефоны и почта компании и её людей, без повторов.
     const contactPhones = (() => {
         const seen = new Set<string>();
-        const list: Array<{ value: string; label: string }> = [];
+        const list: Array<{ value: string; label: string; name?: string | null; otherPhones?: string[] }> = [];
         const add = (value: string | null | undefined, label: string) => {
             const v = String(value ?? '').trim();
             const key = v.replace(/\D/g, '').slice(-10);
             if (!v || key.length < 6 || seen.has(key)) return;
             seen.add(key);
-            list.push({ value: v, label });
+            // Имя важнее слов «Телефон компании»: видно, кого спросить.
+            const owner = phoneOwner(contacts, v);
+            list.push({
+                value: v,
+                label: owner?.name || label,
+                name: owner?.name ?? null,
+                otherPhones: (owner?.phones ?? []).filter((p) => p.replace(/\D/g, '').slice(-10) !== key),
+            });
         };
         phones.forEach((p) => add(p, 'Телефон компании'));
         contacts.forEach((c) => c.phones.forEach((p) => add(p, c.name || 'Контактное лицо')));
