@@ -128,6 +128,26 @@ export type BotCandidate = {
 export type TransferRoute = 'sales' | 'complaint' | 'shipping';
 export type ServiceKind = Exclude<TransferRoute, 'sales'>;
 
+/** Сотрудник, с которым Василиса соединяет по имени или добавочному. */
+export type StaffMember = { ext: string; name: string; surname: string };
+
+/**
+ * Часть инструкции: кто у нас работает. Список — из раздела «Менеджеры» ОКК,
+ * в ответе «to» стоит добавочный человека (Андрей 16.12.2026: просили
+ * Екатерину Симонову, а соединяла с отделом продаж).
+ */
+export function staffText(staff: StaffMember[], complaintExt: string | null): string {
+    if (!staff.length) return '';
+    const list = staff.map((m) => `${[m.name, m.surname].filter(Boolean).join(' ')} — ${m.ext}`);
+    if (complaintExt && !staff.some((m) => m.ext === complaintExt)) list.push(`специалист по рекламациям — ${complaintExt}`);
+    return [
+        `Кто у нас работает и добавочные: ${list.join('; ')}.`,
+        'Просит соединить с человеком из списка — по имени, фамилии, короткому имени (Катя, Катерина — это Екатерина) или по добавочному — соединяй именно с ним, это важнее остальных правил: «Конечно, сейчас соединю с <имя>, минутку.», end=true, transfer=true, в "to" — его добавочный цифрами. Не спрашивай, по какому он вопросу.',
+        'Просто упомянул имя, но соединить не просит — это не просьба. Подходят двое — спроси фамилию. Такого человека в списке нет — не обещай его: «Соединю вас с менеджером, он подскажет», to="sales".',
+        'Добавочные и список вслух не перечисляй.',
+    ].join('\n');
+}
+
 /** Задача — Василисы: новый номер или известный с заказом в рекламации / производстве. */
 export function isBotTask(t: { orderCreated: boolean; clientKnown: boolean; service?: ServiceKind | null }): boolean {
     // Новый номер — с заказом-заготовкой (до 13.12.2026) или без заказа.

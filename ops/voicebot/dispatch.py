@@ -93,7 +93,7 @@ def one_round() -> bool:
             return True
         claim["texts"] = dev_texts.build(card)
         if (ROOT / "openai.key").exists():  # живой голос подключён; не ответит — бот скажет обычным
-            claim["texts"]["live"] = dev_texts.build_live(card)
+            claim["texts"]["live"] = dev_texts.build_live(card, task.get("staff") or [])
     call_id = str(uuid.uuid4())
     (TASKS / f"{call_id}.json").write_text(json.dumps({"task": task, "texts": claim.get("texts") or {}}, ensure_ascii=False))
     t0 = time.time()
@@ -107,7 +107,7 @@ def one_round() -> bool:
     answered_by = ""
     if res.get("transfer"):  # бот соединяет с менеджером — ждём, чем кончился набор
         dial = SHARED / f"{call_id}.dial"
-        for _ in range(60):
+        for _ in range(100):  # человек 25 с, фраза, потом менеджеры 25 с
             if dial.exists():
                 break
             time.sleep(1)

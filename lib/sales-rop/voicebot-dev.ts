@@ -26,13 +26,16 @@ import { addEvent, loadMissedSettings, spamMarkOf } from '@/lib/sales-rop/missed
 import { formatPhone, isWorkTime } from '@/lib/sales-rop/missed-calls-rules';
 import { enqueueVasilisaLetter } from '@/lib/sales-rop/vasilisa-letter';
 import { letterKind } from '@/lib/sales-rop/vasilisa-letter-rules';
-import { botSummary, dialNumber } from '@/lib/sales-rop/voicebot-rules';
+import { botSummary, dialNumber, staffText } from '@/lib/sales-rop/voicebot-rules';
 import {
     freeExtensions,
+    isSalesExtension,
+    leadOwner,
     loadClientHours,
+    loadStaff,
     loadTransferRoutes,
     gptCost,
-    managerByExtension,
+    withStaff,
     type BotClaim,
     type BotResultInput,
 } from '@/lib/sales-rop/voicebot';
@@ -159,6 +162,7 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
     if (freshErr) throw new Error(freshErr.message);
     if (fresh?.length) return { task: null, reason: 'у клиента сегодня новый заказ — пропускаем' };
 
+    const staff = await loadStaff();
     const phone = pick.phone as string;
     const dial = dialNumber(phone) as string;
     const name = pick.candidate.client_name ? String(pick.candidate.client_name).replace(/\s+/g, ' ').trim() : null;
@@ -178,12 +182,13 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
             orderNumber: null,
             extension: transfer.sales[0] ?? null,
             service: null,
-            transfer,
+            transfer: withStaff(transfer, staff),
+            staff,
         },
         texts: {
             greeting: s.greeting,
             prompt: s.prompt,
-            routing: devRoutingText({ name, categories: (pick.candidate.own_categories ?? []).map(String) }),
+            routing: devRoutingText({ name, categories: (pick.candidate.own_categories ?? []).map(String), staff: staffText(staff, transfer.complaint[0] ?? null) }),
             facts: DEV_FACTS_PROMPT,
             silent: DEV_SILENT,
             lead: DEV_LEAD,
@@ -254,12 +259,9 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
     }
     if (!devHasDemand(input.outcome, facts)) return { ok: true };
 
-    // Соединила с рекламациями или логистом — это не продажа, заявка не нужна.
-    const picked = input.outcome === 'transferred' && input.answeredBy ? await managerByExtension(input.answeredBy) : null;
-    if (input.outcome === 'transferred' && input.answeredBy && facts.kind !== 'client') {
-        const { complaint, shipping } = await loadTransferRoutes(null);
-        if ([...complaint, ...shipping].includes(input.answeredBy)) return { ok: true };
-    }
+    // Соединила с рекламациями, логистом или другим не-продавцом — это не продажа, заявка не нужна.
+    const picked = input.outcome === 'transferred' && input.answeredBy ? await leadOwner(input.answeredBy) : null;
+    if (input.outcome === 'transferred' && input.answeredBy && facts.kind !== 'client' && !(await isSalesExtension(input.answeredBy))) return { ok: true };
     const summary = [facts.product && `Нужно: ${facts.product}`, facts.details, facts.callback && `Перезвонить: ${facts.callback}`, facts.summary]
         .filter(Boolean)
         .join('. ');

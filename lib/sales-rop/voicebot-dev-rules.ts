@@ -36,7 +36,7 @@ export function devHasDemand(outcome: BotOutcome, facts: BotFacts): boolean {
 }
 
 /** Дополнение к инструкции: кто это, что брал и куда соединять. */
-export function devRoutingText(c: { name: string | null; categories: string[] }): string {
+export function devRoutingText(c: { name: string | null; categories: string[]; staff?: string }): string {
     const own = c.categories.filter((x) => x && x !== 'Прочее' && x !== 'Доставка');
     const about = [
         c.name ? `Звонишь в компанию «${c.name.replace(/\s+/g, ' ').trim()}».` : null,
@@ -48,6 +48,7 @@ export function devRoutingText(c: { name: string | null; categories: string[] })
         '- Нужна продукция, хотят купить или посчитать — с менеджером: transfer=true, to="sales".',
         '- Рекламация, брак, жалоба на полученный товар → «Сейчас соединю со специалистом по рекламациям, минутку.», end=true, transfer=true, to="complaint".',
         '- Сроки, отгрузка, доставка по заказу → «Сейчас соединю с логистом, минутку.», end=true, transfer=true, to="shipping".',
+        c.staff,
         'Отвечай строго JSON: {"say": "что сказать вслух", "end": false, "transfer": false, "to": ""}',
     ].filter(Boolean).join('\n');
 }

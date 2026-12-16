@@ -38,7 +38,9 @@ import { createCallLead } from '@/lib/retailcrm/leads';
 import { EV_DEV_CALL, EV_DEV_RESULT } from '@/lib/sales-rop/voicebot-dev-rules';
 import {
     isBotTask,
+    staffText,
     type ServiceKind,
+    type StaffMember,
     type TransferRoute,
     botOutcomeText,
     botSummary,
@@ -86,7 +88,10 @@ export type BotClaim =
               orderNumber: string | null;
               extension: string | null;
               service: ServiceKind | null;
-              transfer: Record<TransferRoute, string[]>;
+              /** Направления и, кроме них, каждый сотрудник своим добавочным: «117» → ["117"]. */
+              transfer: Record<string, string[]>;
+              /** Кого как зовут: бот говорит «Екатерина сейчас разговаривает». */
+              staff: StaffMember[];
           };
           texts: BotTexts;
       };
@@ -137,10 +142,33 @@ export async function loadTransferRoutes(orderManagerId: number | null): Promise
     };
 }
 
+/** Активные сотрудники с добавочным — с ними Василиса соединяет по имени. */
+export async function loadStaff(): Promise<StaffMember[]> {
+    const { data, error } = await supabase
+        .from('managers')
+        .select('first_name, last_name, telphin_extension')
+        .eq('active', true)
+        .not('telphin_extension', 'is', null)
+        .order('id');
+    if (error) console.warn('[voicebot] список сотрудников не прочитан:', error.message);
+    const seen = new Set<string>();
+    return ((data ?? []) as any[])
+        .map((m) => ({ ext: String(m.telphin_extension).trim(), name: String(m.first_name ?? '').trim(), surname: String(m.last_name ?? '').trim() }))
+        .filter((m) => /^\d{2,6}$/.test(m.ext) && m.name && !seen.has(m.ext) && seen.add(m.ext));
+}
+
+/** Направления плюс каждый сотрудник и служебный добавочный — своим номером. */
+export function withStaff(routes: Record<TransferRoute, string[]>, staff: StaffMember[]): Record<string, string[]> {
+    const own = [...staff.map((m) => m.ext), ...routes.complaint, ...routes.shipping];
+    return { ...Object.fromEntries(own.map((ext) => [ext, [ext]])), ...routes };
+}
+
+const ANSWER_FORMAT = 'Отвечай строго JSON: {"say": "что сказать вслух", "end": false, "transfer": false, "to": ""}';
+
 /** Дополнение к инструкции Василисы: куда соединять по этой задаче. Поле «to» в её ответе. */
-export function routingText(service: ServiceKind | null, orderNumber: string | null): string {
+export function routingText(service: ServiceKind | null, orderNumber: string | null, staff = ''): string {
     const sales = 'Нужна продукция, хочет купить или посчитать — соединяй с менеджером: transfer=true, to="sales".';
-    if (!service) return `Куда соединять. ${sales}`;
+    if (!service) return [`Куда соединять. ${sales}`, staff, staff && ANSWER_FORMAT].filter(Boolean).join('\n');
     const about = service === 'complaint'
         ? `У этого человека уже есть заказ${orderNumber ? ` №${orderNumber}` : ''}, по нему идёт рекламация.`
         : `У этого человека уже есть заказ${orderNumber ? ` №${orderNumber}` : ''}, он в производстве или доставке.`;
@@ -149,8 +177,9 @@ export function routingText(service: ServiceKind | null, orderNumber: string | n
         '- Рекламация, брак, жалоба, что-то не так с полученным товаром → «Сейчас соединю со специалистом по рекламациям, минутку.», end=true, transfer=true, to="complaint".',
         '- Сроки изготовления, готовность, дата отгрузки, доставка, документы на отгрузку → «Сейчас соединю с логистом, минутку.», end=true, transfer=true, to="shipping".',
         `- ${sales}`,
-        'Отвечай строго JSON: {"say": "что сказать вслух", "end": false, "transfer": false, "to": ""}',
-    ].join('\n');
+        staff,
+        ANSWER_FORMAT,
+    ].filter(Boolean).join('\n');
 }
 
 /** Кто из добавочных свободен прямо сейчас. Телфин не ответил — считаем свободными всех. */
@@ -210,7 +239,7 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
         phone: pick.phone,
         claimed_at: now.toISOString(),
     });
-    const transfer = await loadTransferRoutes(pick.managerId);
+    const [routes, staff] = await Promise.all([loadTransferRoutes(pick.managerId), loadStaff()]);
     return {
         task: {
             id: pick.id,
@@ -218,11 +247,12 @@ export async function claimBotCall(now = new Date()): Promise<BotClaim> {
             phone: pick.phone,
             orderNumber: pick.orderNumber,
             // Старое поле — первый добавочный продаж; сервер бота до 14.12 знал только его.
-            extension: transfer.sales[0] ?? null,
+            extension: routes.sales[0] ?? null,
             service: pick.service ?? null,
-            transfer,
+            transfer: withStaff(routes, staff),
+            staff,
         },
-        texts: { greeting: vb.greeting, prompt: vb.prompt, routing: routingText(pick.service ?? null, pick.orderNumber) },
+        texts: { greeting: vb.greeting, prompt: vb.prompt, routing: routingText(pick.service ?? null, pick.orderNumber, staffText(staff, routes.complaint[0] ?? null)) },
     };
 }
 
@@ -295,14 +325,16 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
     const noOrder = newNumber && !task.orderId;
     let orderNumber = task.orderNumber;
     if (noOrder && input.outcome === 'transferred' && input.answeredBy) {
-        await move(() => managerByExtension(input.answeredBy as string));
+        await move(() => leadOwner(input.answeredBy as string));
     } else if (noOrder && input.outcome !== 'transferred' && kind !== 'spam' && kind !== 'wrong') {
         await move(async () => {
             const a = await assignManagerForNewOrder({});
             return { managerId: a.managerId, reason: `Василиса не соединила — по правилу распределения: ${a.reason}` };
         });
     }
-    if (noOrder && kind !== 'spam' && kind !== 'wrong' && (input.outcome === 'transferred' || kind === 'client')) {
+    // Попросил по имени логиста или другого не-продавца — это не заявка, пока сам не сказал, что нужна продукция.
+    const soldTo = input.outcome === 'transferred' && (!input.answeredBy || (await isSalesExtension(input.answeredBy)));
+    if (noOrder && kind !== 'spam' && kind !== 'wrong' && (soldTo || kind === 'client')) {
         try {
             orderNumber = await openLead(task, managerId, input.facts ?? {});
         } catch (e: any) {
@@ -336,7 +368,7 @@ export async function saveBotResult(input: BotResultInput, now = new Date()): Pr
         return { ok: true };
     }
     if (newLead && input.outcome === 'transferred' && input.answeredBy) {
-        await move(() => managerByExtension(input.answeredBy as string));
+        await move(() => leadOwner(input.answeredBy as string));
     } else if (newLead && input.outcome !== 'transferred' && kind !== 'spam' && kind !== 'wrong') {
         await move(async () => {
             const a = await assignManagerForNewOrder({});
@@ -398,6 +430,16 @@ const SPAM_STATUS = 'spam-zayavka';
 export async function managerByExtension(ext: string): Promise<{ managerId: number; reason: string } | null> {
     const { data } = await supabase.from('managers').select('id, active').eq('telphin_extension', ext).eq('active', true).limit(1).maybeSingle();
     return data ? { managerId: Number((data as any).id), reason: `Василиса соединила — трубку взял добавочный ${ext}` } : null;
+}
+
+/** Добавочный менеджера, который ведёт заявки (план отдела продаж). */
+export async function isSalesExtension(ext: string): Promise<boolean> {
+    return (await loadTransferRoutes(null)).sales.includes(ext);
+}
+
+/** Кому отдать заявку: взявшему трубку, если он продаёт. Логист и другие заявок не ведут — остаётся менеджер задачи. */
+export async function leadOwner(ext: string): Promise<{ managerId: number; reason: string } | null> {
+    return (await isSalesExtension(ext)) ? managerByExtension(ext) : null;
 }
 
 /**

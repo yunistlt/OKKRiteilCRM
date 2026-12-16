@@ -16,7 +16,10 @@ vi.mock('@/lib/sales-rop/voicebot', () => ({
     loadClientHours: async () => ({ from: 9, to: 18 }),
     loadTransferRoutes: async () => ({ sales: ['105'], complaint: ['118'], shipping: ['117'] }),
     gptCost: async (g: any) => (g ? { gpt_model: g.model, gpt_seconds: g.seconds, gpt_cost_usd: 0.1 } : {}),
-    managerByExtension: async (e: string) => (e === '120' ? { managerId: 98, reason: '' } : null),
+    loadStaff: async () => [],
+    withStaff: (r: any) => r,
+    isSalesExtension: async (e: string) => e === '105' || e === '120',
+    leadOwner: async (e: string) => (e === '120' ? { managerId: 98, reason: '' } : null),
 }));
 vi.mock('@/utils/supabase', () => ({
     supabase: {
