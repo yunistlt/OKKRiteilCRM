@@ -166,6 +166,10 @@ export async function saveContactNote(input: {
     nextContactAt: string;
     author: string | null;
     authorRole?: string | null;
+    /** Кто записал: ему клиент вернётся в назначенный день. */
+    managerId?: number | null;
+    /** «Перенести без звонка»: задача дня закрыта, контактом не считается. */
+    withoutCall?: boolean;
 }): Promise<{ relationUpdated: boolean }> {
     const comment = input.comment.trim();
     if (!comment) throw new ClientLetterProblem('Напишите комментарий: чем закончился разговор');
@@ -181,6 +185,8 @@ export async function saveContactNote(input: {
         comment,
         next_contact_at: input.nextContactAt,
         author: input.author,
+        manager_id: input.managerId ?? null,
+        without_call: Boolean(input.withoutCall),
     });
     if (error) throw new Error(`Итог не сохранился: ${error.message}`);
 
@@ -207,7 +213,7 @@ export async function saveContactNote(input: {
         input.clientId,
         [
             { field: 'Следующий контакт', oldValue: ruDate(before), newValue: ruDate(input.nextContactAt) },
-            { field: 'Итог контакта', oldValue: null, newValue: comment },
+            { field: input.withoutCall ? 'Перенесено без звонка' : 'Итог контакта', oldValue: null, newValue: comment },
         ],
         { name: input.author, role: input.authorRole ?? null },
     );
@@ -253,7 +259,7 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             .limit(limit),
         supabase
             .from('client_contact_notes')
-            .select('comment, next_contact_at, author, created_at')
+            .select('comment, next_contact_at, author, created_at, without_call')
             .eq('client_id', clientId)
             .order('created_at', { ascending: false })
             .limit(limit),
@@ -328,7 +334,7 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
         ...((notesRes.data ?? []) as any[]).map((n) => ({
             at: String(n.created_at),
             kind: 'note' as const,
-            text: String(n.comment),
+            text: n.without_call ? `Перенесено без звонка: ${n.comment}` : String(n.comment),
             by: n.author ?? null,
             nextContactAt: n.next_contact_at ?? null,
         })),

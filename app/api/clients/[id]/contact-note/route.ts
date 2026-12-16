@@ -18,6 +18,8 @@ export const dynamic = 'force-dynamic';
 const BodySchema = z.object({
     comment: z.string().trim().min(1).max(5000),
     nextContactAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    /** «Перенести без звонка» — только менеджер по развитию (владелец 16.12.2026). */
+    withoutCall: z.boolean().optional(),
 });
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
@@ -38,6 +40,11 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         return NextResponse.json({ error: 'Нужны комментарий и дата следующего контакта' }, { status: 400 });
     }
 
+    if (parsed.data.withoutCall && !hasAnyRole(session, ['client_dev'])) {
+        return NextResponse.json({ error: 'Переносить без звонка может менеджер по развитию клиентов' }, { status: 403 });
+    }
+
+    const managerId = Number(session.user.retail_crm_manager_id);
     try {
         const result = await saveContactNote({
             clientId,
@@ -45,6 +52,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
             nextContactAt: parsed.data.nextContactAt,
             author: actorName(session.user),
             authorRole: session.user.role ?? null,
+            managerId: Number.isFinite(managerId) && managerId > 0 ? managerId : null,
+            withoutCall: parsed.data.withoutCall,
         });
         return NextResponse.json({ ok: true, ...result });
     } catch (e: any) {

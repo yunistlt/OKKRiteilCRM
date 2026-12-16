@@ -45,6 +45,12 @@ export async function loadClientDevReport(
     // Дата по Москве: «сегодня» отчёта — московский день.
     const mskDay = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() + 3 * 3600_000).toISOString().slice(0, 10) : '');
 
+    const { data: postponed } = await supabase.from('client_contact_notes').select('manager_id')
+        .in('manager_id', ids).eq('without_call', true)
+        .gte('created_at', new Date(`${today}T00:00:00+03:00`).toISOString())
+        .lte('created_at', new Date(`${today}T23:59:59+03:00`).toISOString());
+    const postponedBy = (id: number) => ((postponed ?? []) as any[]).filter((n) => Number(n.manager_id) === id).length;
+
     // Оценка разговоров и допуск. Их сбой строку о звонках и деньгах не роняет.
     const extra = new Map(await Promise.all(ids.map(async (id) => {
         const [scored, admission, gated] = await Promise.all([
@@ -71,6 +77,7 @@ export async function loadClientDevReport(
             calls: Number(call?.calls_total ?? 0),
             talks: Number(call?.talks ?? 0),
             handedToday: mine.filter((h) => mskDay(h.created_at) === today).length,
+            postponedToday: postponedBy(id),
             acceptedMonth: acc.length,
             amountMonth: acc.reduce((s, h) => s + (sumByOrder.get(Number(h.order_id)) ?? 0), 0),
             ...extra.get(id),

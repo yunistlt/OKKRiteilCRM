@@ -492,6 +492,8 @@ export interface ClientDevReportRow {
     calls: number;
     talks: number;
     handedToday: number;
+    /** Сколько клиентов сегодня перенёс без звонка. */
+    postponedToday?: number;
     acceptedMonth: number;
     amountMonth: number;
     /** Средняя оценка разговоров за день. null — оценённых нет. */
@@ -510,6 +512,7 @@ export function formatClientDevLines(rows: ClientDevReportRow[]): string[] {
                 `передано заявок сегодня ${r.handedToday}; ` +
                 `за месяц принято ${r.acceptedMonth} на ${money(r.amountMonth)} ₽`,
         );
+        if (r.postponedToday) lines.push(`   перенесено без звонка: ${r.postponedToday}`);
         if (r.talkScore) {
             lines.push(`   средняя оценка разговоров ${String(r.talkScore.avg).replace('.', ',')} из ${r.talkScore.total} (оценено ${r.talkScore.calls})`);
         }

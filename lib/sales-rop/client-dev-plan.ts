@@ -234,10 +234,50 @@ async function loadPreparedClients(today: string, limit: number): Promise<Client
 /** Задача перенесена со вчера — по этой пометке её ставит «Мой день» (ensureCarryOver). */
 export const CARRIED_PREFIX = 'Перенесено с ';
 
+/** Клиент вернулся в день, который менеджер назначил сам (владелец 16.12.2026). */
+export const DUE_PREFIX = 'По вашей дате ';
+
+export type ClientDevDue = {
+    manager_id: number | string;
+    client_id: number | string;
+    due_on: string;
+    comment: string | null;
+    order_id: number | string;
+    order_number: string | null;
+    client_name: string | null;
+    amount: number | string | null;
+    reason_text: string | null;
+};
+
+/** Прошлое пояснение задачи — без пометок о переносе и прежней дате. */
+const plainReason = (text: string | null | undefined) =>
+    String(text ?? '')
+        .replace(/^Перенесено с \d\d\.\d\d, не сделано\. /, '')
+        .replace(/^По вашей дате [^\n]*\n/, '');
+
+/** Дата следующего контакта наступила — задача тому, кто её поставил. */
+export function dueTask(r: ClientDevDue): Task {
+    const ddmm = String(r.due_on).slice(0, 10).split('-').reverse().slice(0, 2).join('.');
+    const comment = String(r.comment ?? '').replace(/\s+/g, ' ').trim();
+    return {
+        orderId: Number(r.order_id),
+        number: String(r.order_number ?? ''),
+        client: r.client_name ?? '',
+        statusCode: 'development',
+        statusName: 'Развитие',
+        amount: Number(r.amount ?? 0),
+        managerId: Number(r.manager_id),
+        reasonCode: 'development',
+        reasonText: `${DUE_PREFIX}${ddmm}${comment ? `: «${comment}»` : ''}.\n${plainReason(r.reason_text)}`.trim(),
+        weight: Number(r.amount ?? 0),
+        clientCardId: Number(r.client_id),
+    } as Task;
+}
+
 /**
  * Менеджер развития прозвонил перенесённый остаток — пора выдать новых
  * (владелец 15.12.2026: «завтрашних не даём, пока не прозвонит вчерашних»).
- * Да, только если весь план дня — перенос и ни одного несделанного в нём нет:
+ * Да, только если весь план дня — перенос и клиенты по его же датам, и ни одного несделанного в нём нет:
  * новых сегодня уже давали — второй раз не выдаём.
  */
 export function shouldIssueAfterLeftovers(
@@ -245,7 +285,8 @@ export function shouldIssueAfterLeftovers(
     openDevelopment: number,
 ): boolean {
     const dev = tasks.filter((t) => t.reason_code === 'development');
-    return openDevelopment === 0 && dev.length > 0 && dev.every((t) => String(t.reason_text ?? '').startsWith(CARRIED_PREFIX));
+    const notNew = (text: string) => text.startsWith(CARRIED_PREFIX) || text.startsWith(DUE_PREFIX);
+    return openDevelopment === 0 && dev.length > 0 && dev.every((t) => notNew(String(t.reason_text ?? '')));
 }
 
 /**
@@ -270,16 +311,20 @@ export async function issueClientDevDay(managerId: number, today: string): Promi
 
     const [prepared, { data: planned, error: planErr }] = await Promise.all([
         loadPreparedClients(today, 1000),
-        supabase.from('sales_rop_task').select('order_id, client_card_id').eq('plan_date', today),
+        supabase.from('sales_rop_task').select('order_id, client_card_id, manager_id, reason_text').eq('plan_date', today),
     ]);
     if (planErr) throw new Error(planErr.message);
+    // Клиенты по датам менеджера — часть его нормы, а не сверх неё.
+    const due = ((planned ?? []) as any[]).filter((t) =>
+        Number(t.manager_id) === managerId && String(t.reason_text ?? '').startsWith(DUE_PREFIX)).length;
+    if (norm - due <= 0) return 0;
     const cards = new Set(((planned ?? []) as any[]).map((t) => Number(t.client_card_id)).filter(Boolean));
     const orders = new Set(((planned ?? []) as any[]).map((t) => Number(t.order_id)));
     const free = prepared.filter((r) =>
         (r.card_ids ?? []).length > 0
         && !orders.has(Number(r.last_order_id))
         && !(r.card_ids ?? []).some((id) => cards.has(Number(id))));
-    const tasks = buildClientDevTasks(free, [managerId], norm);
+    const tasks = buildClientDevTasks(free, [managerId], norm - due);
     if (!tasks.length) return 0;
 
     // Карточка клиента — владелец последнего заказа, она же в списке карточек клиента.
@@ -347,14 +392,22 @@ export async function arrangeClientDevPlan(
         today: string;
         perDay: number | ((managerId: number) => number);
         touchDays: number;
+        /** Новых клиентов сегодня не даём (не прозвонен остаток). Клиентов по его датам — даём. */
         skip?: (managerId: number) => boolean;
+        /** Менеджера сегодня нет: не даём ничего, клиенты по датам придут в первый рабочий день. */
+        absent?: (managerId: number) => boolean;
     },
 ): Promise<Map<number | null, Task[]>> {
     const dev = Array.from(await getClientDevManagerIds());
     if (!dev.length) return plan;
 
-    const working = dev.filter((id) => !opts.skip?.(id));
-    const normOf = (id: number) => Math.max(0, Math.round(typeof opts.perDay === 'function' ? opts.perDay(id) : opts.perDay));
+    // Сначала клиенты, которым менеджер сам назначил дату: они входят в норму.
+    const dueRows = (await rpcWithRetry<ClientDevDue[] | null>('sales_client_dev_due', { p_dev_ids: dev, p_today: opts.today })) ?? [];
+    const dueTasks = dueRows.filter((r) => !opts.absent?.(Number(r.manager_id))).map(dueTask);
+    const dueCount = (id: number) => dueTasks.filter((t) => Number(t.managerId) === id).length;
+
+    const working = dev.filter((id) => !opts.skip?.(id) && !opts.absent?.(id));
+    const normOf = (id: number) => Math.max(0, Math.round(typeof opts.perDay === 'function' ? opts.perDay(id) : opts.perDay) - dueCount(id));
     const limit = working.reduce((sum, id) => sum + normOf(id), 0);
 
     let rows: ClientDevCandidate[] = [];
@@ -373,6 +426,7 @@ export async function arrangeClientDevPlan(
 
     const busyCards = new Set<number>((busy ?? []).map(Number));
     for (const r of rows) for (const id of r.card_ids ?? []) busyCards.add(Number(id));
+    for (const r of dueRows) busyCards.add(Number(r.client_id));
 
-    return applyClientDevPlan(plan, new Set(dev), buildClientDevTasks(rows, working, normOf), busyCards);
+    return applyClientDevPlan(plan, new Set(dev), [...dueTasks, ...buildClientDevTasks(rows, working, normOf)], busyCards);
 }

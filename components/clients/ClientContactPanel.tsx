@@ -192,6 +192,9 @@ export default function ClientContactPanel({
         && phones.some((p) => samePhone(p.value, lastCall.phone!))
         ? lastCall.phone
         : null;
+    // Разговор сегодня был — переносить без звонка нечего.
+    const talkedToday = log.some((event) => event.kind === 'call' && event.answered
+        && new Date(event.at).toDateString() === new Date().toDateString());
     const markPhone = async (phone: string, wrong: boolean) => {
         setMarking(true);
         setNoteError(null);
@@ -296,7 +299,7 @@ export default function ClientContactPanel({
         }
     };
 
-    const saveNote = async () => {
+    const saveNote = async (withoutCall = false) => {
         setSaving(true);
         setNoteError(null);
         setNoteMsg(null);
@@ -304,13 +307,15 @@ export default function ClientContactPanel({
             const res = await fetch(`/api/clients/${clientId}/contact-note`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ comment, nextContactAt: nextDate }),
+                body: JSON.stringify({ comment, nextContactAt: nextDate, ...(withoutCall ? { withoutCall } : {}) }),
             });
             const data = await res.json().catch(() => null);
             if (!res.ok) throw new Error(data?.error || 'Итог не сохранился');
             setComment('');
             setNextDate('');
-            setNoteMsg(`Итог записан. Следующий контакт — ${ruDate(nextDate)}.`);
+            setNoteMsg(withoutCall
+                ? `Клиент перенесён без звонка и вернётся в ваш план ${ruDate(nextDate)}.`
+                : `Итог записан. Следующий контакт — ${ruDate(nextDate)}.`);
             onChanged();
         } catch (e: any) {
             setNoteError(e?.message || 'Итог не сохранился');
@@ -325,7 +330,7 @@ export default function ClientContactPanel({
                 className="flex items-baseline gap-2 border-b border-gray-200 bg-gray-100 px-3 py-1"
                 title={canMail
                     ? 'Звонок и письмо отсюда привязываются к клиенту, а не к заказу. Задача «развитие клиента» закроется, когда будет звонок или письмо и итог — комментарий и дата следующего контакта.'
-                    : 'Звонок отсюда привязывается к клиенту, а не к заказу. Письма отправляет ИИ ОКК по вашей заявке. Задача «развитие клиента» закроется, когда будет разговор и итог — комментарий и дата следующего контакта.'}
+                    : 'Звонок отсюда привязывается к клиенту, а не к заказу. Письма отправляет ИИ ОКК по вашей заявке. Задача «развитие клиента» закроется, когда будет разговор и итог — комментарий и дата следующего контакта. Звонить не нужно — «Перенести без звонка».'}
             >
                 <span className="font-bold uppercase tracking-wide text-gray-700">Связаться с клиентом</span>
                 <span className="truncate text-[11px] text-gray-500">{canMail ? 'звонок или письмо + итог закрывают задачу развития' : 'разговор + итог закрывают задачу развития'}</span>
@@ -517,13 +522,26 @@ export default function ClientContactPanel({
                         />
                         <button
                             type="button"
-                            onClick={saveNote}
+                            onClick={() => saveNote()}
                             disabled={saving || !comment.trim() || !nextDate}
                             className="shrink-0 bg-gray-900 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-blue-600 disabled:opacity-30"
                         >
                             {saving ? 'Сохраняем…' : 'Записать итог'}
                         </button>
                     </div>
+                    {!canMail && !talkedToday && (
+                        <button
+                            type="button"
+                            onClick={() => saveNote(true)}
+                            disabled={saving || !comment.trim() || !nextDate}
+                            title={comment.trim() && nextDate
+                                ? 'Клиент уйдёт из сегодняшнего плана и вернётся в этот день. Контактом не засчитается.'
+                                : 'Звонить сегодня не нужно: напишите причину и поставьте дату'}
+                            className="mr-1 mt-1 border border-gray-300 px-2 py-0.5 text-[11px] font-semibold text-gray-700 hover:border-gray-900 disabled:opacity-40"
+                        >
+                            Перенести без звонка
+                        </button>
+                    )}
                     {lastDialed && (
                         <button
                             type="button"

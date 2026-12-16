@@ -1299,7 +1299,8 @@ export async function collectTasks(params: {
                 today,
             }),
             touchDays: t.clientDevTouchDays,
-            skip: (id) => behind.has(id) || Boolean(absenceOn(absences, id, today)),
+            skip: (id) => behind.has(id),
+            absent: (id) => Boolean(absenceOn(absences, id, today)),
         });
     } catch (e: any) {
         logError('sales-rop/morning', e, { step: 'клиенты развития' });
