@@ -5,6 +5,7 @@
  *   • есть потребность — это разговор менеджера, письма нет.
  * Отправка — `vasilisa-letter.ts`.
  */
+import { phoneKey } from '@/lib/sales-rop/missed-calls-rules';
 import type { BotFacts, BotOutcome } from '@/lib/sales-rop/voicebot-rules';
 
 export type LetterKind = 'write' | 'catalog';
@@ -20,6 +21,17 @@ export function letterKind(outcome: BotOutcome, facts: BotFacts): LetterKind | n
 export function validEmail(v: unknown): string | null {
     const s = String(v ?? '').trim().toLowerCase();
     return /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(s) ? s : null;
+}
+
+/**
+ * Почта из заказов клиента, когда в карточке её нет. Заказы — от свежих к старым.
+ * Сначала заказ с номером, на который звонили: это тот же человек; потом самый свежий с почтой.
+ */
+export function emailFromOrders(orders: Array<{ phone?: string | null; email?: string | null }>, calledPhone?: string | null): string | null {
+    const key = phoneKey(calledPhone);
+    const withEmail = orders.filter((o) => validEmail(o.email));
+    const same = key ? withEmail.find((o) => phoneKey(o.phone) === key) : undefined;
+    return validEmail((same ?? withEmail[0])?.email);
 }
 
 export type LetterDraft = { subject: string; text: string };

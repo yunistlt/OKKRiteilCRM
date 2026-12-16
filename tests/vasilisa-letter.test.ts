@@ -1,13 +1,17 @@
 /** Письмо Василисы после звонка: без проверки GPT не уходит, лишнего не обещает, дважды не шлёт. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { letterDraft, letterHtml, letterKind, letterProblem, validEmail } from '@/lib/sales-rop/vasilisa-letter-rules';
+import { emailFromOrders, letterDraft, letterHtml, letterKind, letterProblem, validEmail } from '@/lib/sales-rop/vasilisa-letter-rules';
 
-const s = vi.hoisted(() => ({ sent: [] as any[], notes: [] as string[], asked: [] as any[], key: true, card: 'btr@mail.ru' as string | null, answer: null as any }));
+const s = vi.hoisted(() => ({ sent: [] as any[], notes: [] as string[], asked: [] as any[], key: true, card: 'btr@mail.ru' as string | null, orders: [] as any[], answer: null as any }));
 vi.mock('@/utils/openai', () => ({
     isOpenAIConfigured: () => s.key,
     getOpenAIClient: () => ({ chat: { completions: { create: async (q: any) => { s.asked.push(q); if (s.answer instanceof Error) throw s.answer; return s.answer; } } } }),
 }));
-vi.mock('@/utils/supabase', () => ({ supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { email: s.card }, error: null }) }) }) }) } }));
+vi.mock('@/utils/supabase', () => {
+    const q: any = { maybeSingle: async () => ({ data: { email: s.card }, error: null }), limit: async () => ({ data: s.orders, error: null }) };
+    for (const m of ['select', 'eq', 'is', 'not', 'order']) q[m] = () => q;
+    return { supabase: { from: () => q } };
+});
 vi.mock('@/lib/ai-usage', () => ({ AiAgent: {}, recordAiUsage: async () => {} }));
 vi.mock('@/lib/system-jobs', () => ({ enqueueSystemJob: async () => null }));
 vi.mock('@/lib/notify/send', () => ({ sendNotification: async (_c: string, t: string) => { s.notes.push(t); } }));
@@ -23,7 +27,7 @@ const reply = (over: any = {}) => {
     const d = letterDraft({ kind: 'write', bought: job().bought, sameDay: true });
     return { model: 'm', choices: [{ message: { content: JSON.stringify({ decision: 'send', reason: '', ...d, ...over }) } }] };
 };
-beforeEach(() => { s.sent = []; s.notes = []; s.asked = []; s.key = true; s.card = 'btr@mail.ru'; s.answer = reply(); });
+beforeEach(() => { s.sent = []; s.notes = []; s.asked = []; s.key = true; s.card = 'btr@mail.ru'; s.orders = []; s.answer = reply(); });
 
 describe('нужно ли письмо', () => {
     it('просил написать или ждёт каталог — да; потребность, соединение, «не звоните» — нет', () => {
@@ -69,6 +73,19 @@ describe('отправка', () => {
         }
         expect(s.sent).toHaveLength(0);
         expect(s.notes[0]).toContain('просил счёт');
+    });
+    it('в карточке почты нет — берём из заказа с тем номером, на который звонили', async () => {
+        s.card = null;
+        s.orders = [{ phone: '78126144014', email: 'tender@zavod.ru' }, { phone: '+79627047331', email: 'nikolay@zavod.ru' }];
+        // «info» — обрывок, который записало распознавание: адресом не считаем.
+        expect((await processVasilisaLetter(job({ email: 'info', phone: '89627047331' }), NOW)).status).toBe('sent');
+        expect(s.sent[0].to).toBe('nikolay@zavod.ru');
+    });
+    it('номера нет ни в одном заказе — самая свежая рабочая почта', () => {
+        const list = [{ phone: '1', email: 'нет' }, { phone: '2', email: 'New@zavod.ru' }, { phone: '3', email: 'old@zavod.ru' }];
+        expect(emailFromOrders(list, '89990000000')).toBe('new@zavod.ru');
+        expect(emailFromOrders(list)).toBe('new@zavod.ru');
+        expect(emailFromOrders([], '89990000000')).toBeNull();
     });
     it('почты нет — сообщаем менеджеру, GPT не зовём', async () => {
         s.card = null;

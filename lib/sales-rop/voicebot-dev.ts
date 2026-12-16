@@ -225,6 +225,7 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
             managerId: clientManager,
             kind: letter,
             email: facts.email ?? null,
+            phone: p.phone ?? null,
             name: facts.name ?? null,
             bought: facts.bought ?? null,
             dialog: input.dialog.filter((d) => d.text).slice(0, 60).map((d) => ({ who: d.who, text: String(d.text).slice(0, 500) })),

@@ -19,6 +19,7 @@ import { vasilisaSignature, withSignature } from '@/lib/templates/signature';
 import { localToday } from '@/lib/sales-rop/local-day';
 import {
     LETTER_WAIT_HOURS,
+    emailFromOrders,
     letterDraft,
     letterHtml,
     letterProblem,
@@ -35,8 +36,10 @@ export type VasilisaLetterJob = {
     clientName: string | null;
     managerId: number | null;
     kind: LetterKind;
-    /** Адрес, который клиент продиктовал и подтвердил; нет — берём из карточки. */
+    /** Адрес, который клиент продиктовал и подтвердил; нет — из карточки, потом из заказов. */
     email: string | null;
+    /** Номер, на который звонили: по нему выбираем почту среди заказов. */
+    phone?: string | null;
     name: string | null;
     bought: string | null;
     dialog: Array<{ who: string; text: string }>;
@@ -117,6 +120,20 @@ async function cardEmail(clientId: number): Promise<string | null> {
     return validEmail((data as any)?.email) ?? validEmail((data as any)?.contact_email);
 }
 
+/** Карточка без почты — берём из заказов клиента (владелец 16.12.2026). */
+async function orderEmail(clientId: number, phone: string | null | undefined): Promise<string | null> {
+    const { data, error } = await supabase
+        .from('orders')
+        .select('phone, email')
+        .eq('customer_id', clientId)
+        .is('crm_deleted_at', null)
+        .not('email', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(50);
+    if (error) throw new Error(error.message);
+    return emailFromOrders((data ?? []) as any[], phone);
+}
+
 async function askManager(job: VasilisaLetterJob, why: string): Promise<void> {
     await sendNotification(
         'sales.missed_call_dm',
@@ -140,8 +157,8 @@ export async function processVasilisaLetter(job: VasilisaLetterJob, now = new Da
     const wait = async (reason: string): Promise<LetterOutcome> =>
         now.getTime() - called.getTime() > LETTER_WAIT_HOURS * 3600e3 ? toManager(reason) : { status: 'wait', reason };
 
-    const to = validEmail(job.email) ?? await cardEmail(job.clientId);
-    if (!to) return toManager('в карточке клиента нет почты');
+    const to = validEmail(job.email) ?? await cardEmail(job.clientId) ?? await orderEmail(job.clientId, job.phone);
+    if (!to) return toManager('почты нет ни в карточке клиента, ни в его заказах');
     if (!isOpenAIConfigured()) return wait('проверка писем не подключена');
 
     const draft = letterDraft({ kind: job.kind, name: job.name, bought: job.bought, sameDay: localToday(called) === localToday(now) });
