@@ -257,7 +257,7 @@ function Waiting({ day }: { day: NowDay }) {
                 {left.map((c) => (
                     <li key={c.key} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2 text-sm">
                         <span>
-                            №<OrderNumberLink number={c.orderNumber} className="font-bold text-blue-700 hover:underline" /> {c.client}
+                            №<OrderNumberLink number={c.orderNumber} from="my-day" className="font-bold text-blue-700 hover:underline" /> {c.client}
                         </span>
                         <span className="text-gray-700">{c.why ?? 'ждёт очереди'}</span>
                     </li>
