@@ -99,7 +99,7 @@ export default function MorningPlanModal({ plan, onClose }: { plan: MorningPlan;
                                         segment.kind === 'order' ? (
                                             <a
                                                 key={index}
-                                                href={`/orders?order=${segment.order}`}
+                                                href={`/orders?order=${segment.order}&from=my-day`}
                                                 className="font-bold text-blue-700 hover:underline"
                                             >
                                                 {segment.label}
