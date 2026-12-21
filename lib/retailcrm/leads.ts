@@ -397,6 +397,37 @@ async function createPhoneLead(params: {
 }
 
 /**
+ * Заявка по входящему звонку, который приняла Василиса (владелец 21.12.2026):
+ * она выяснила, что нужна продукция. Менеджер — хозяин клиента или по правилу
+ * распределения новых заявок (`ensureManager`), если поток его не знает.
+ */
+export async function createBotInboundLead(params: {
+    phone: string;
+    managerId: number | null;
+    calledAt: string;
+    summary: string;
+    clientName?: string | null;
+    company?: string | null;
+}): Promise<{ id: number; number: string; managerId: number }> {
+    const when = new Date(params.calledAt).toLocaleString('ru-RU', {
+        timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+    const comment = `📞 Входящий звонок ${when} (МСК) приняла Василиса (голосовой помощник) и завела заявку.
+
+📱 Телефон: ${params.phone}${params.company ? `\n🏢 Компания: ${params.company}` : ''}
+
+📝 Что нужно клиенту (со слов в разговоре):
+${params.summary.trim() || 'уточнить у клиента — запись разговора в карточке'}`;
+    return createPhoneLead({
+        phone: params.phone,
+        name: params.clientName,
+        comment,
+        source: 'telphin-secretary',
+        managerId: params.managerId,
+    });
+}
+
+/**
  * Создать заявку по входящему звонку (AI-секретарь Телфина).
  * Возвращает id заказа, номер (для озвучки клиенту) и назначенного менеджера —
  * на него же секретарь переводит звонок.

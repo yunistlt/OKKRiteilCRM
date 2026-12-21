@@ -77,7 +77,16 @@ def dev_left() -> int:
         return 0
 
 
+def inbound_now() -> bool:
+    """Василиса говорит с тем, кто позвонил сам (метка от inbound.py, бот снимает её после итога). Метке больше 15 минут — забытая."""
+    now = time.time()
+    return any(now - f.stat().st_mtime < 15 * 60 for f in TASKS.glob("*.inbound"))
+
+
 def one_round() -> bool:
+    if inbound_now():  # входящий важнее: исходящие ждут, пока он идёт
+        okk("/api/telphin/voicebot/claim?seen=1")  # отметиться, что сервер на связи, задачу не брать
+        return False
     left = dev_left()
     claim = okk("/api/telphin/voicebot/claim" + ("?dev=1" if left > 0 else ""))
     task = claim.get("task")

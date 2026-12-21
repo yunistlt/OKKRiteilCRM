@@ -9,6 +9,7 @@ import { supabase } from '@/utils/supabase';
 import { findOrderByNumber, getManagerById, findOwnerByCallerPhone, findServiceRoute, transferTargetById } from '@/lib/secretary/core';
 import { createSecretaryLead } from '@/lib/retailcrm/leads';
 import { buildResponse, xmlSetVar, xmlTTS } from '@/lib/secretary/telphin-xml';
+import { inboundBotExtension } from '@/lib/sales-rop/voicebot-inbound';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -77,7 +78,15 @@ async function handle(req: NextRequest): Promise<NextResponse> {
     let actions: string[] = [];
 
     try {
-        if (mode === 'by_caller') {
+        // Все входящие первой берёт Василиса (владелец 21.12.2026): она сама переведёт своего
+        // клиента на его менеджера, а не взял — поговорит и заведёт заявку. Выключена, её сервер
+        // молчит или занят — звонок идёт как раньше.
+        const bot = mode === 'by_caller' ? await inboundBotExtension() : { extension: null, reason: '' };
+        if (bot.extension) {
+            decision = 'to_vasilisa';
+            extension = bot.extension;
+            actions = [xmlSetVar(TRANSFER_VAR, bot.extension)];
+        } else if (mode === 'by_caller') {
             // Заказ клиента в рекламации или в производстве / доставке — сразу
             // специалисту по рекламациям или логисту (владелец 14.12.2026).
             const service = await findServiceRoute(caller);

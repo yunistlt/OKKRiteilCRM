@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { claimBotCall } from '@/lib/sales-rop/voicebot';
 import { claimDevBotCall } from '@/lib/sales-rop/voicebot-dev';
+import { markBotServerSeen } from '@/lib/sales-rop/voicebot-inbound';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -18,6 +19,10 @@ export async function GET(req: NextRequest) {
     if (!token || req.headers.get('x-worker-token') !== token) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    // Сервер на связи — секретарь может отдавать ему входящие (раз в 20 с, одна строка).
+    await markBotServerSeen().catch(() => undefined);
+    // Идёт входящий: сервер только отмечается, исходящих не берёт.
+    if (req.nextUrl.searchParams.get('seen') === '1') return NextResponse.json({ task: null, reason: 'идёт входящий' });
     try {
         const missed = await claimBotCall();
         if (missed.task || req.nextUrl.searchParams.get('dev') !== '1') return NextResponse.json(missed);

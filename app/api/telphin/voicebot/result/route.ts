@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { saveBotResult, type BotResultInput } from '@/lib/sales-rop/voicebot';
 import { saveDevBotResult } from '@/lib/sales-rop/voicebot-dev';
+import { saveInboundResult } from '@/lib/sales-rop/voicebot-inbound';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -45,6 +46,9 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) return NextResponse.json({ error: 'Неверные данные' }, { status: 400 });
     try {
         const d = parsed.data;
+        // Входящий, который приняла Василиса: у него свои виды итога (question — вопрос, не заявка).
+        const inbound = await saveInboundResult(d as BotResultInput);
+        if (inbound) return NextResponse.json(inbound, { status: inbound.ok ? 200 : 404 });
         // Неизвестный вид от модели не роняем — «не понять».
         const kind = (['client', 'spam', 'wrong'] as const).find((k) => k === d.facts.kind) ?? 'unknown';
         const result: BotResultInput = { ...d, facts: { ...d.facts, kind } };

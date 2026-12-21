@@ -249,3 +249,26 @@ from sales_client_insight where dev_bot_on = current_date order by dev_bot_rank;
 - [ ] `bot.py`: брать `texts.facts`, `texts.silent`, `texts.lead`. Рабочая версия их не читает.
 - [ ] `dispatch.py`: спрашивать `claim?dev=1`. Делать последним, вместе с новым `bot.py`.
 - [ ] Прогон сценария и голда на сервере, затем включить «Василиса звонит своим клиентам» — по слову владельца.
+
+## Входящие: все звонки первой берёт Василиса (21.12.2026)
+
+Владелец: «чтобы у нас не было вообще никаких пропущенных». Вариант А — трубку первой берёт она.
+
+| Вопрос | Решение владельца |
+|---|---|
+| Свой клиент | «Сейчас соединю с вашим менеджером» — сразу, без расспросов (клиенту не объяснять дважды) |
+| Менеджер не взял | клиент возвращается к Василисе, она выясняет, что нужно, и решает: заявка или перевод сотруднику |
+| Новый номер | расспрашивает (изделие, размеры/количество, компания, город, почта), заявка на менеджера по правилу распределения |
+| Обучение | приёмы менеджеров из расшифровок входящих — в РАГ `dialog_knowledge`, по ходу разговора приходят ей подсказками |
+
+| Шаг | Где |
+|---|---|
+| Телфин → секретарь `by_caller` → добавочный Василисы, если включено, сервер на связи (отметка `sync_state.voicebot_server.seen_at` при каждом `claim`) и разговоров меньше `voicebot_inbound_max` | `app/api/telphin/secretary/route.ts`, `inboundBotExtension` |
+| Добавочный 121 регистрируется с сервера бота (`setup-sip-in.sh`, `sip-in.env`, `contact_user=vasin`) | `ops/voicebot/asterisk/*` |
+| Гудки → `inbound.py` спрашивает ОКК, кто звонит (`/api/telphin/voicebot/inbound`, событие `inbound_bot_call`), кладёт задачу | `ops/voicebot/inbound.py`, `inbound_prompt.txt` |
+| Разговор GPT-Live; соединить — `.transfer`, Asterisk звонит 25 с; не взяли — обратно к боту (`[voicebot-in]`, не больше 2 переводов), история в `tasks/<uuid>.state.json` | `bot.py` (`LiveCall`, `inbound_finish`) |
+| Подсказки по ходу: реплика клиента → `/api/telphin/voicebot/knowledge` → `match_dialog_knowledge` | `bot.py` `knowledge` |
+| Итог → `/api/telphin/voicebot/result` → `saveInboundResult`: заявка / сообщение менеджеру / спам, событие `inbound_bot_result` | `lib/sales-rop/voicebot-inbound.ts` |
+| Пока идёт входящий, диспетчер исходящих не начинает (метка `tasks/<uuid>.inbound`) | `dispatch.py` |
+
+Выключить: настройка «Василиса принимает все входящие» — звонки сразу идут как раньше. Логи: `/var/log/voicebot-inbound.log`, `journalctl -u okk-voicebot`.
