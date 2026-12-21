@@ -26,6 +26,7 @@ import { workdays } from '@/lib/analytics/my-day';
 import { collectPeriodMetrics, incomingCountsRpc } from '@/lib/salary/metrics';
 import { getConfigForPeriod } from '@/lib/salary/config';
 import { ROP_NAME } from '@/lib/sales-rop/format';
+import { loadMonthFacts } from '@/lib/salary/month-fact';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -51,7 +52,28 @@ export async function GET(req: NextRequest) {
         weekEnd.setDate(weekEnd.getDate() + 1);
         const weekEndIso = weekEnd.toISOString().slice(0, 10);   // граница «до», не включая
 
-        const [weeks, shared, monthMetrics, weekIncoming] = await Promise.all([
+        // Продажи недели: засчитанные заказы зарплаты, переданные в производство за неделю
+        // (дата передачи), без НДС — тот же источник, что у графиков sales-graphs.
+        const weekMonths = Array.from(new Set([period.from.slice(0, 7), period.to.slice(0, 7)]));
+        const weekSales = Promise.all(weekMonths.map((m) => loadMonthFacts(+m.slice(0, 4), +m.slice(5, 7)).catch(() => null)))
+            .then((facts) => {
+                let deals = 0, salesNoVat = 0, ok = false;
+                for (const f of facts) {
+                    if (!f) continue;
+                    ok = true;
+                    for (const mg of Array.from(f.byManager.values())) {
+                        for (const o of mg.orders) {
+                            const day = String(o.enteredAt || '').slice(0, 10);
+                            if (day < period.from || day > period.to) continue;
+                            deals += 1;
+                            salesNoVat += Number(o.revenueNoVat) || 0;
+                        }
+                    }
+                }
+                return ok ? { deals, salesNoVat: Math.round(salesNoVat) } : null;
+            });
+
+        const [weeks, shared, monthMetrics, weekIncoming, weekSold] = await Promise.all([
             loadWeek(period.from, period.to),
             loadSettings().then((s) => loadChiefShared(today, s)).catch(() => null),
             collectPeriodMetrics(year, month).catch(() => null),
@@ -60,6 +82,7 @@ export async function GET(req: NextRequest) {
                 .then((r) => (r.error ? null : ((r.data as { incoming: number }[]) ?? [])
                     .reduce((sum, x) => sum + (Number(x.incoming) || 0), 0)))
                 .catch(() => null),
+            weekSales,
         ]);
 
         const sum = (f: (m: (typeof weeks)[number]) => number) => weeks.reduce((s, m) => s + (f(m) || 0), 0);
@@ -81,6 +104,9 @@ export async function GET(req: NextRequest) {
             productionCount: sum((m) => m.productionCount),
             productionAmount: Math.round(sum((m) => m.productionAmount)),
             incoming: weekIncoming,
+            // Передано в производство за неделю всем отделом (а productionCount выше — только по задачам РОПа).
+            deals: weekSold?.deals ?? null,
+            salesNoVat: weekSold?.salesNoVat ?? null,
         };
 
         let monthOut: Record<string, number | null> | null = null;

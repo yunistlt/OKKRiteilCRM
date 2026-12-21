@@ -17,6 +17,59 @@ import { buildConsultantTools, executeConsultantTool } from '@/lib/consultant-to
 import { ORDERS_TOOLS } from '@/lib/okk-consultant-orders-tools';
 import { CLIENT_DOSSIER_TOOL_NAME } from '@/lib/okk-consultant-client-dossier';
 import { ROP_NAME } from '@/lib/sales-rop/format';
+import { loadStatusDirectory, type StatusDirectoryRow } from '@/lib/own-crm/status-code';
+import { logAssistantDialog } from '@/lib/assistant/dialog-log';
+import { supabase } from '@/utils/supabase';
+import { searchConsultantKnowledge, formatConsultantKnowledgeContext } from '@/lib/okk-consultant-ai';
+
+/**
+ * «Сколько заказов сейчас в производстве» — срез ТЕКУЩИХ статусов. Инструмент консультанта
+ * считает только по датам и фильтрует статус подстрокой названия, поэтому на планёрке
+ * Роман просил «точную формулировку статуса» (Андрей, тест 21.12.2026). Здесь этап или
+ * статус выбирается по справочнику доски, названия которого модель видит в подсказке.
+ */
+const ORDERS_NOW_TOOL = {
+    type: 'function' as const,
+    function: {
+        name: 'orders_now',
+        description: 'Сколько заказов СЕЙЧАС стоит в этапе или статусе и на какую сумму (без периода — текущее состояние). ' +
+            'stage — название этапа из справочника ниже, status — название статуса; можно одно из двух. ' +
+            'Без обоих — по всем рабочим статусам, с разбивкой по этапам.',
+        parameters: {
+            type: 'object',
+            properties: {
+                stage: { type: 'string', description: 'Этап (группа статусов) — как в справочнике.' },
+                status: { type: 'string', description: 'Статус — как в справочнике.' },
+            },
+        },
+    },
+};
+
+async function ordersNow(args: any, dir: StatusDirectoryRow[]) {
+    const norm = (x: unknown) => String(x ?? '').trim().toLowerCase();
+    const stage = norm(args?.stage), status = norm(args?.status);
+    const picked = dir.filter((r) =>
+        status ? norm(r.name) === status || norm(r.name).includes(status)
+            : stage ? norm(r.groupName) === stage || norm(r.groupName).includes(stage)
+                : r.isWorking);
+    if (!picked.length) return { available: false, reason: 'Такого этапа или статуса в справочнике нет', stages: Array.from(new Set(dir.map((r) => r.groupName).filter(Boolean))) };
+    const codeTo = new Map<string, StatusDirectoryRow>();
+    for (const r of picked) { codeTo.set(r.code, r); if (r.externalCode) codeTo.set(r.externalCode, r); }
+    const { data, error } = await supabase.from('orders').select('status, totalsumm')
+        .in('status', Array.from(codeTo.keys())).is('crm_deleted_at', null).limit(10000);
+    if (error) return { available: false, reason: error.message };
+    const by = new Map<string, { count: number; sum: number }>();
+    let count = 0, sum = 0;
+    for (const o of (data ?? []) as any[]) {
+        const r = codeTo.get(String(o.status)); if (!r) continue;
+        const key = stage || status ? r.name : (r.groupName || r.name);
+        const cur = by.get(key) ?? { count: 0, sum: 0 };
+        cur.count += 1; cur.sum += Number(o.totalsumm) || 0; by.set(key, cur);
+        count += 1; sum += Number(o.totalsumm) || 0;
+    }
+    return { count, sum_rub: Math.round(sum), breakdown: Object.fromEntries(Array.from(by, ([k, v]) => [k, { count: v.count, sum_rub: Math.round(v.sum) }])),
+             note: 'Текущее состояние заказов; суммы — полные суммы заказов с НДС.' };
+}
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -48,7 +101,16 @@ export async function POST(req: NextRequest) {
     if (!question) return NextResponse.json({ error: 'Нет вопроса' }, { status: 400 });
 
     const ctx = { userRole: 'rop', retailCrmManagerId: null } as any;
-    const tools = buildConsultantTools(ctx).filter((t: any) => ALLOWED.has(t?.function?.name));
+    const dir = await loadStatusDirectory().catch(() => [] as StatusDirectoryRow[]);
+    const tools = [ORDERS_NOW_TOOL, ...buildConsultantTools(ctx).filter((t: any) => ALLOWED.has(t?.function?.name))];
+    // Справочник этапов и статусов — чтобы модель брала точные названия, а не просила их у людей.
+    const stages = new Map<string, string[]>();
+    for (const r of dir) { const g = r.groupName || 'Без этапа'; stages.set(g, [...(stages.get(g) ?? []), r.name]); }
+    const directory = Array.from(stages, ([g, list]) => `${g}: ${list.join(', ')}`).join('\n');
+    const used: string[] = [];
+    // База знаний ОКК (RAG) — как у консультанта: регламенты, продукция, правила отдела (Андрей, 21.12.2026).
+    const hits = await searchConsultantKnowledge(question).catch(() => []);
+    const knowledge = hits.length ? formatConsultantKnowledgeContext(hits as any) : '';
     const now = new Date(Date.now() + 4 * 3600_000);
     const today = now.toISOString().slice(0, 10);
     const messages: any[] = [
@@ -59,10 +121,14 @@ export async function POST(req: NextRequest) {
                 `Сегодня ${now.toISOString().slice(0, 10)}. Даты в инструменты — ГГГГ-ММ-ДД. ` +
                 'Отвечай по данным инструментов, одной-тремя короткими фразами, числа словами не расписывай — цифрами. ' +
                 'Без markdown, без списков. Чего в данных нет — так и скажи, не придумывай. ' +
+                'Никогда не проси уточнить формулировку статуса: выбери ближайший этап или статус из справочника сам и назови, по какому считал. ' +
+                '«Сейчас», «в работе», «стоит в …» — это orders_now; «передали в производство за период», средний чек, суммы за период — orders_aggregate. ' +
                 'Зарплаты и личные оценки сотрудников не называешь. ' +
                 'Суммы заказов в инструментах — полные суммы заказов с НДС; план и выручку отдела без НДС ты уже назвал в докладе — их не пересчитывай. ' +
                 // Без периода инструмент заказов перебирает всю базу: падает по таймауту и упирается в 1000 строк.
                 'В инструменты заказов ВСЕГДА передавай период (date_from/date_to или months_back); не сказано какой — текущий месяц.' +
+                (knowledge ? `\n\nИз базы знаний ОКК (используй, если вопрос о правилах, продукции, регламентах):\n${knowledge}` : '') +
+                (directory ? `\n\nЭтапы и статусы заказов (справочник доски):\n${directory}` : '') +
                 (heard ? `\n\nЧто говорили на планёрке перед вопросом:\n${heard}` : ''),
         },
         { role: 'user', content: question },
@@ -95,15 +161,21 @@ export async function POST(req: NextRequest) {
                         args.date_from = `${today.slice(0, 7)}-01`;
                         args.date_to = args.date_to || today;
                     }
-                    const result = ALLOWED.has(name)
+                    used.push(name);
+                    const result = name === 'orders_now'
+                        ? await ordersNow(args, dir).catch((e: any) => ({ available: false, reason: e.message }))
+                        : ALLOWED.has(name)
                         ? await executeConsultantTool(name, args, ctx).catch((e: any) => ({ available: false, reason: e.message }))
                         : { available: false, reason: 'Инструмент не подключён' };
                     messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 12000) });
                 }
                 continue;
             }
-            const text = (msg.content || '').trim();
-            return NextResponse.json({ answer: text.slice(0, MAX_CHARS), ms: Date.now() - started });
+            const text = (msg.content || '').trim().slice(0, MAX_CHARS);
+            // В журнал диалогов ОКК (экран аудита консультанта): разговор с планёрки можно разобрать.
+            void logAssistantDialog({ channel: 'web', intent: 'ropii_planerka', username: 'Планёрка ЦУ', question, answer: text,
+                                      model: completion.model, tools: used, latencyMs: Date.now() - started }).catch(() => null);
+            return NextResponse.json({ answer: text, ms: Date.now() - started });
         }
         return NextResponse.json({ answer: 'Быстро найти не получилось — посмотрю после планёрки.', ms: Date.now() - started });
     } catch (e: any) {
