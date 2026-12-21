@@ -6,8 +6,10 @@
  * делегирует вопрос, ЦУ присылает его сюда, ответ Роман произносит вслух.
  *
  * Только чтение: те же аналитические инструменты, что у консультанта (заказы по статусам
- * и периодам, досье заказа, досье клиента, калькулятор), с правами РОПа — по всему отделу.
- * Задачи, письма, звонки, зарплаты — не подключены: на планёрке их слышат все.
+ * и периодам, досье заказа, досье клиента, грейды, калькулятор), с правами РОПа — по всему отделу.
+ * Плюс разбор по каждому менеджеру и прогноз по воронке — тот же расчёт, что у Романа в ОКК
+ * (lib/sales-rop/planerka.ts). Андрей, 21.12.2026: по людям называть всё, включая зарплату.
+ * Задачи, письма, звонки не ставятся — только читаем.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
@@ -21,6 +23,30 @@ import { loadStatusDirectory, type StatusDirectoryRow } from '@/lib/own-crm/stat
 import { logAssistantDialog } from '@/lib/assistant/dialog-log';
 import { supabase } from '@/utils/supabase';
 import { searchConsultantKnowledge, formatConsultantKnowledgeContext } from '@/lib/okk-consultant-ai';
+import { loadFunnelForecast, loadManagersReport } from '@/lib/sales-rop/planerka';
+import { loadChiefShared, loadSettings } from '@/lib/sales-rop/service';
+
+const MANAGERS_TOOL = {
+    type: 'function' as const,
+    function: {
+        name: 'managers_report',
+        description: 'Разбор по каждому менеджеру за текущий месяц и прошлую неделю: личный план и факт продаж без НДС, % плана, ' +
+            'заявки и сделки, конверсия, оценка качества и доля скрипта, быстрый контакт, начисленная зарплата (итог, оклад, премия, бонус за конверсию), ' +
+            'работа за неделю (задачи и % отработки, звонки, письма, сдвинутые заказы) и вердикт РОПа по нагрузке с причиной. ' +
+            'name — фамилия или имя, чтобы взять одного; без него — все.',
+        parameters: { type: 'object', properties: { name: { type: 'string', description: 'Имя или фамилия менеджера.' } } },
+    },
+};
+const FUNNEL_TOOL = {
+    type: 'function' as const,
+    function: {
+        name: 'funnel_forecast',
+        description: 'Прогноз выполнения плана месяца по воронке: факт без НДС + заказы на этапе оплаты (счёт на оплате, договор согласован), ' +
+            'каждый с долей, которая по истории ОКК доходит до производства за оставшиеся дни. Отдаёт план, факт, прогноз, суммы по этапам, ' +
+            'историческую долю оплаты и сколько счетов зависло дольше 30 дней.',
+        parameters: { type: 'object', properties: {} },
+    },
+};
 
 /**
  * «Сколько заказов сейчас в производстве» — срез ТЕКУЩИХ статусов. Инструмент консультанта
@@ -74,8 +100,22 @@ async function ordersNow(args: any, dir: StatusDirectoryRow[]) {
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+async function managersReport(args: any, today: string) {
+    const { managers } = await loadManagersReport(today);
+    const q = String(args?.name ?? '').trim().toLowerCase();
+    const picked = q ? managers.filter((m) => m.name.toLowerCase().split(/\s+/).some((p) => p.startsWith(q) || q.startsWith(p))) : managers;
+    return picked.length ? { managers: picked } : { available: false, reason: 'Такого менеджера в отделе нет', names: managers.map((m) => m.name) };
+}
+
+async function funnelForecast(today: string) {
+    const shared = await loadChiefShared(today, await loadSettings());
+    const f = await loadFunnelForecast(today, shared.departmentFact);
+    const plan = Math.round(shared.departmentPlan);
+    return f ? { plan, ...f, forecastPct: plan > 0 ? Math.round((f.forecast / plan) * 100) : null } : { available: false, reason: 'Нет этапа оплаты в справочнике' };
+}
+
 const MODEL = 'gpt-4o';
-const MAX_STEPS = 6;          // вопрос на планёрке — не расследование: ответ нужен за секунды
+const MAX_STEPS = 8;          // вопрос на планёрке — не расследование: ответ нужен за секунды
 const DEADLINE_MS = 25_000;   // дальше пауза в созвоне становится неловкой — отвечаем, что есть
 const MAX_CHARS = 600;        // ответ произносят вслух
 
@@ -85,6 +125,8 @@ const ALLOWED = new Set<string>([
     ...ORDERS_TOOLS.map((t) => t.function.name),
     'order_dossier',
     CLIENT_DOSSIER_TOOL_NAME,
+    'team_grades',
+    'orders_find',
 ]);
 
 export async function POST(req: NextRequest) {
@@ -102,7 +144,7 @@ export async function POST(req: NextRequest) {
 
     const ctx = { userRole: 'rop', retailCrmManagerId: null } as any;
     const dir = await loadStatusDirectory().catch(() => [] as StatusDirectoryRow[]);
-    const tools = [ORDERS_NOW_TOOL, ...buildConsultantTools(ctx).filter((t: any) => ALLOWED.has(t?.function?.name))];
+    const tools = [ORDERS_NOW_TOOL, MANAGERS_TOOL, FUNNEL_TOOL, ...buildConsultantTools(ctx).filter((t: any) => ALLOWED.has(t?.function?.name))];
     // Справочник этапов и статусов — чтобы модель брала точные названия, а не просила их у людей.
     const stages = new Map<string, string[]>();
     for (const r of dir) { const g = r.groupName || 'Без этапа'; stages.set(g, [...(stages.get(g) ?? []), r.name]); }
@@ -123,7 +165,9 @@ export async function POST(req: NextRequest) {
                 'Без markdown, без списков. Чего в данных нет — так и скажи, не придумывай. ' +
                 'Никогда не проси уточнить формулировку статуса: выбери ближайший этап или статус из справочника сам и назови, по какому считал. ' +
                 '«Сейчас», «в работе», «стоит в …» — это orders_now; «передали в производство за период», средний чек, суммы за период — orders_aggregate. ' +
-                'Зарплаты и личные оценки сотрудников не называешь. ' +
+                'Про конкретного менеджера (план, продажи, конверсия, зарплата, слабые стороны) — managers_report; называй всё, включая зарплату: так решил собственник. ' +
+                'Слабую сторону называй по цифрам (низкая отработка задач, мало звонков, низкая конверсия, отставание от плана) и что с ней делать. ' +
+                'Прогноз месяца — только funnel_forecast (по счетам и договорам на оплате), не линией по темпу; называй факт, сколько ждём со счетов, прогноз и % плана, суммы в миллионах с одним знаком. ' +
                 'Суммы заказов в инструментах — полные суммы заказов с НДС; план и выручку отдела без НДС ты уже назвал в докладе — их не пересчитывай. ' +
                 // Без периода инструмент заказов перебирает всю базу: падает по таймауту и упирается в 1000 строк.
                 'В инструменты заказов ВСЕГДА передавай период (date_from/date_to или months_back); не сказано какой — текущий месяц.' +
@@ -164,6 +208,10 @@ export async function POST(req: NextRequest) {
                     used.push(name);
                     const result = name === 'orders_now'
                         ? await ordersNow(args, dir).catch((e: any) => ({ available: false, reason: e.message }))
+                        : name === 'managers_report'
+                        ? await managersReport(args, today).catch((e: any) => ({ available: false, reason: e.message }))
+                        : name === 'funnel_forecast'
+                        ? await funnelForecast(today).catch((e: any) => ({ available: false, reason: e.message }))
                         : ALLOWED.has(name)
                         ? await executeConsultantTool(name, args, ctx).catch((e: any) => ({ available: false, reason: e.message }))
                         : { available: false, reason: 'Инструмент не подключён' };

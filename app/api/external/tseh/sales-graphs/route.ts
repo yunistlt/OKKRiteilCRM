@@ -23,6 +23,7 @@ import { loadMonthPlan, loadSettings } from '@/lib/sales-rop/service';
 import { localToday } from '@/lib/sales-rop/local-day';
 import { workdays } from '@/lib/analytics/my-day';
 import { loadMonthFacts } from '@/lib/salary/month-fact';
+import { loadFunnelForecast } from '@/lib/sales-rop/planerka';
 import { incomingCountsRpc } from '@/lib/salary/metrics';
 import { getConfigForPeriod } from '@/lib/salary/config';
 
@@ -155,7 +156,10 @@ export async function GET(req: NextRequest) {
             cumulative.push({ day, fact: Math.round(acc) });
         }
         const fact = Math.round(acc);
-        const forecast = Math.round((fact / Math.max(1, passed)) * total);
+        // Прогноз — только по воронке (Андрей, 21.12.2026): факт + заказы на оплате с долей,
+        // которая по истории доходит до производства за оставшиеся дни. Линию по темпу убрали.
+        const funnel = await loadFunnelForecast(today, fact).catch(() => null);
+        const forecast = funnel ? funnel.forecast : null;
 
         const labels = weeks.map((w) => w.from);
         return NextResponse.json({
@@ -172,7 +176,8 @@ export async function GET(req: NextRequest) {
                 plan: Math.round(plan),
                 fact,
                 forecast,
-                forecastPct: plan > 0 ? Math.round((forecast / plan) * 100) : null,
+                forecastPct: plan > 0 && forecast != null ? Math.round((forecast / plan) * 100) : null,
+                forecastBasis: 'funnel',
                 workdaysTotal: total,
                 workdaysPassed: passed,
                 cumulative,

@@ -22,11 +22,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { lastWeek, loadWeek } from '@/lib/sales-rop/load-review';
 import { loadChiefShared, loadSettings } from '@/lib/sales-rop/service';
 import { localToday } from '@/lib/sales-rop/local-day';
-import { workdays } from '@/lib/analytics/my-day';
 import { collectPeriodMetrics, incomingCountsRpc } from '@/lib/salary/metrics';
 import { getConfigForPeriod } from '@/lib/salary/config';
 import { ROP_NAME } from '@/lib/sales-rop/format';
 import { loadMonthFacts } from '@/lib/salary/month-fact';
+import { loadFunnelForecast, loadManagersReport } from '@/lib/sales-rop/planerka';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -73,6 +73,9 @@ export async function GET(req: NextRequest) {
                 return ok ? { deals, salesNoVat: Math.round(salesNoVat) } : null;
             });
 
+        // По каждому менеджеру (Андрей, 21.12.2026: разбор по людям, вместе с зарплатой).
+        const managersP = loadManagersReport(today).then((r) => r.managers).catch(() => null);
+
         const [weeks, shared, monthMetrics, weekIncoming, weekSold] = await Promise.all([
             loadWeek(period.from, period.to),
             loadSettings().then((s) => loadChiefShared(today, s)).catch(() => null),
@@ -110,17 +113,20 @@ export async function GET(req: NextRequest) {
         };
 
         let monthOut: Record<string, number | null> | null = null;
+        let funnelOut: Awaited<ReturnType<typeof loadFunnelForecast>> = null;
         if (shared) {
-            const { total, passed } = workdays(d);
             const plan = Math.round(shared.departmentPlan);
             const fact = Math.round(shared.departmentFact);
-            const forecast = Math.round((fact / passed) * total);
+            // Прогноз — по воронке: факт + заказы на оплате с исторической долей оплаты.
+            const funnel = await loadFunnelForecast(today, fact).catch(() => null);
+            const forecast = funnel ? funnel.forecast : null;
+            funnelOut = funnel;
             monthOut = {
                 plan,
                 fact,
                 factPct: plan > 0 ? Math.round((fact / plan) * 100) : null,
                 forecast,
-                forecastPct: plan > 0 ? Math.round((forecast / plan) * 100) : null,
+                forecastPct: plan > 0 && forecast != null ? Math.round((forecast / plan) * 100) : null,
                 workdaysLeft: shared.workdaysLeft,
             };
         }
@@ -136,7 +142,8 @@ export async function GET(req: NextRequest) {
         }
 
         // Имя РОПа — из ОКК (одно на всю систему): так он и представляется на планёрке в ЦУ.
-        return NextResponse.json({ rop: { name: ROP_NAME }, period, today, month: monthOut, week });
+        const managers = await managersP;
+        return NextResponse.json({ rop: { name: ROP_NAME }, period, today, month: monthOut, funnel: funnelOut, week, managers });
     } catch (e: any) {
         console.error('[tseh/sales-week]', e?.message);
         return NextResponse.json({ error: 'Итоги недели не собрались' }, { status: 500 });
