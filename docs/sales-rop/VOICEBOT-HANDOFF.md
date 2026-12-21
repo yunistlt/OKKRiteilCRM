@@ -271,4 +271,4 @@ from sales_client_insight where dev_bot_on = current_date order by dev_bot_rank;
 | Итог → `/api/telphin/voicebot/result` → `saveInboundResult`: заявка / сообщение менеджеру / спам, событие `inbound_bot_result` | `lib/sales-rop/voicebot-inbound.ts` |
 | Пока идёт входящий, диспетчер исходящих не начинает (метка `tasks/<uuid>.inbound`) | `dispatch.py` |
 
-Выключить: настройка «Василиса принимает все входящие» — звонки сразу идут как раньше. Логи: `/var/log/voicebot-inbound.log`, `journalctl -u okk-voicebot`.
+Выключить: настройка «Василиса принимает все входящие» — звонки сразу идут как раньше. Журнал: `journalctl -u okk-voicebot` (строки «входящий …», «итог входящего …»).

@@ -811,6 +811,28 @@ def inbound_finish(call_id: str, task: dict, segment: int, transferring: bool, d
         f.unlink(missing_ok=True)
 
 
+async def inbound_watcher():
+    """Asterisk положил <uuid>.in — входящий звонит: готовим задачу (inbound.py) и кладём <uuid>.ready."""
+    import inbound
+    while True:
+        await asyncio.sleep(0.1)
+        for f in SPOOL.glob("*.in"):
+            call_id = f.stem
+            try:
+                caller = f.read_text().strip()
+                f.rename(SPOOL / f"{call_id}.in.taken")
+            except OSError:
+                continue
+
+            async def ready(call_id=call_id, caller=caller):
+                try:
+                    await asyncio.to_thread(inbound.prepare, call_id, caller)
+                except Exception as e:  # noqa: BLE001
+                    print("входящий не подготовлен:", e, flush=True)
+                (SPOOL / f"{call_id}.ready").write_text("1")
+            asyncio.create_task(ready())
+
+
 class LiveCall(Call):
     """Звонок живым голосом GPT-Live (live.py). Запись, итоги и перевод на менеджера — те же, что у обычного."""
 
@@ -982,6 +1004,7 @@ async def main():
     SPOOL.mkdir(parents=True, exist_ok=True)
     (SPOOL / "busy.sln").write_bytes(tts_cache_file(BUSY).read_bytes())  # «менеджер занят» для Asterisk
     warm = asyncio.create_task(warmer())  # noqa: F841 — держим ссылку, чтобы задачу не убрал сборщик мусора
+    watch = asyncio.create_task(inbound_watcher())  # noqa: F841
     server = await asyncio.start_server(handle, HOST, PORT)
     print(f"слушаю {HOST}:{PORT}", flush=True)
     async with server:

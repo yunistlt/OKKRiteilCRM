@@ -1,12 +1,14 @@
 """Входящий звонок на добавочный Василисы (владелец 21.12.2026): готовит задачу, пока у клиента идут гудки.
 
-Asterisk ([voicebot-in] в extensions.conf) запускает:  inbound.py <uuid> <номер звонящего>
-  1. POST {OKK}/api/telphin/voicebot/inbound — кто звонит: хозяин клиента и свободен ли он, рекламация / производство,
-     сотрудники с добавочными. ОКК отмечает звонок событием, его id — номер задачи для итога.
-  2. tasks/<uuid>.json — задача и тексты разговора для bot.py (живой голос GPT), tasks/<uuid>.inbound — метка
-     «идёт входящий»: диспетчер на это время не начинает исходящих.
+Asterisk работает не от root и в каталог бота не пишет, поэтому ([voicebot-in] в extensions.conf):
+  1. кладёт /var/spool/voicebot/<uuid>.in с номером звонящего и ждёт <uuid>.ready (не дольше 5 с, voicebot-inbound-wait);
+  2. bot.py (inbound_watcher) видит .in и зовёт prepare() отсюда:
+     POST {OKK}/api/telphin/voicebot/inbound — кто звонит: хозяин клиента и свободен ли он, рекламация / производство,
+     сотрудники с добавочными. ОКК отмечает звонок событием, его id — номер задачи для итога;
+  3. tasks/<uuid>.json — задача и тексты разговора, tasks/<uuid>.inbound — метка «идёт входящий»: диспетчер на это
+     время не начинает исходящих. Потом .ready — Asterisk снимает трубку.
 ОКК не ответил за 4 с — задача без сведений о клиенте: Василиса всё равно отвечает, итог тогда никуда не уйдёт.
-Работает не дольше 5 с: клиент слышит гудки.
+Проверка руками: python inbound.py <uuid> <номер>.
 """
 import json, os, sys, time, urllib.request
 from pathlib import Path
@@ -24,7 +26,7 @@ kind: "client" — нужна продукция завода: купить, з�
 Ответ строго JSON:
 {"kind": "client", "product": "что за изделие и для чего", "details": "размеры, модель, количество, город доставки — что сказал",
  "callback": "когда и на какой номер перезвонить, если сказал", "name": "как обращаться", "company": "компания", "email": "почта",
- "summary": "суть для менеджера одной-двумя фразами"}"""
+ "summary": "суть для менеджера одной-двумя фразами; вопрос, на который помощник обещал уточнить ответ, — дословно"}"""
 
 # Запасной разговор обычным голосом (Яндекс), если живой голос GPT не подключился.
 PLAIN = """Ты Василиса, голосовой помощник завода ЗМК. Человек сам позвонил на завод, ты взяла трубку.
@@ -100,8 +102,7 @@ def build(task: dict) -> dict:
             "greeting": "Здравствуйте, компания ЗМК, меня зовут Василиса. Слушаю вас.", "prompt": PLAIN}
 
 
-def main():
-    call_id, caller = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
+def prepare(call_id: str, caller: str):
     t0 = time.time()
     try:
         task = ask_okk(caller, call_id) if caller else {}
@@ -115,8 +116,8 @@ def main():
     tmp = TASKS / f"{call_id}.json.tmp"
     tmp.write_text(json.dumps({"task": task, "texts": texts}, ensure_ascii=False))
     tmp.rename(TASKS / f"{call_id}.json")
-    print(f"входящий {caller}: задача {task.get('id')}, {time.time() - t0:.1f} с", file=sys.stderr)
+    print(f"входящий {caller}: задача {task.get('id')}, {time.time() - t0:.1f} с", flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    prepare(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "")
