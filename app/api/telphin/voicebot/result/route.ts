@@ -23,6 +23,8 @@ const Body = z.object({
         letter: z.string().max(20).optional(),
         email: z.string().max(200).optional(),
         bought: z.string().max(500).optional(),
+        contact: z.string().max(200).optional(),
+        phone: z.string().max(40).optional(),
     }).partial().default({}),
     dialog: z.array(z.object({ who: z.string(), text: z.string().optional(), t: z.number().optional() }).passthrough()).max(200).default([]),
     /** Живой голос GPT: сколько секунд насчитал счётчик OpenAI. Нет — звонок шёл обычным голосом. */

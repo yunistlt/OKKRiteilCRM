@@ -19,6 +19,7 @@ import { supabase } from '@/utils/supabase';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 import { sendNotification } from '@/lib/notify/send';
 import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { addClientEmail, addClientNumber, cleanEmail, cleanPhone } from '@/lib/own-crm/client-new-contact';
 import { createBotDevLead } from '@/lib/retailcrm/leads';
 import { NO_REPEAT_DAYS } from '@/lib/sales-rop/client-dev-plan';
 import { localToday } from '@/lib/sales-rop/local-day';
@@ -238,8 +239,12 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
             calledAt: endedAt,
         });
     }
+    // Продиктовали номер или почту — в карточку клиента обязательно (владелец 21.12.2026).
+    // До записи итога: упадёт — сервер бота пришлёт итог ещё раз, повтор номер не задвоит.
+    const saved = clientId > 0 ? await saveDictated(clientId, facts) : [];
     await addEvent(EV_DEV_RESULT, clientManager, endedAt, null, {
         task_id: input.taskId,
+        ...(saved.length ? { saved_contacts: saved } : {}),
         client_key: p.client_key,
         phone_key: p.phone_key,
         outcome: input.outcome,
@@ -289,6 +294,24 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
         }
     }
     return { ok: true };
+}
+
+const VASILISA = { name: 'Василиса (голосовой помощник)', role: 'bot' };
+
+/** Номер и почта из разговора — в карточку. Возвращает, что записали заново. */
+async function saveDictated(clientId: number, facts: BotResultInput['facts']): Promise<string[]> {
+    const name = (facts.contact || '').trim() || null;
+    const out: string[] = [];
+    if (cleanPhone(facts.phone)) {
+        const r = await addClientNumber(clientId, { phone: String(facts.phone), name }, VASILISA);
+        if (!r.already) out.push(name ? `${r.phone} — ${name}` : r.phone);
+    }
+    if (cleanEmail(facts.email)) {
+        // Почту чаще диктует тот, кому звонили: его имя из карточки звонка.
+        const r = await addClientEmail(clientId, { email: String(facts.email), name: name ?? facts.name ?? null }, VASILISA);
+        if (!r.already) out.push(r.email);
+    }
+    return out;
 }
 
 /** Менеджер клиента, если он ещё работает; нет — заявку распределит общее правило. */

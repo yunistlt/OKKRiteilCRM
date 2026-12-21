@@ -8,12 +8,8 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { hasAnyRole } from '@/lib/rbac';
 import { actorName } from '@/lib/client-contact';
-import { writeClientHistory } from '@/lib/own-crm/client-history';
-import { clientContacts } from '@/lib/own-crm/client-activity';
-import { addClientPerson, savePerson } from '@/lib/own-crm/client-people';
 import { bindLooseCalls } from '@/lib/own-crm/client-loose-calls';
-import { addClientPhones } from '@/lib/own-crm/own-client';
-import { loadWrongPhones, phoneKey, setWrongPhone } from '@/lib/own-crm/wrong-phone';
+import { addClientNumber } from '@/lib/own-crm/client-new-contact';
 import { supabase } from '@/utils/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -44,20 +40,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const by = actorName(session.user);
     const actor = { name: by, role: session.user.role ?? null };
     try {
-        const contacts = await clientContacts(clientId);
-        const key = phoneKey(phone);
-        const known = [...(((client as any).phones ?? []) as string[]), ...contacts.flatMap((c) => c.phones)]
-            .some((p) => phoneKey(p) === key);
-        if (!known) {
-            const person = name ? contacts.find((c) => c.name?.toLowerCase() === name.toLowerCase()) : null;
-            if (person) await savePerson(person.id, { phones: [...person.phones, phone] }, by);
-            else if (name) await addClientPerson(clientId, { name, phone }, by);
-            else if (!(await addClientPhones(clientId, [phone])).length) throw new Error('номер не записался в карточку');
-            await writeClientHistory(clientId, [{ field: 'Телефон добавлен', oldValue: null, newValue: name ? `${phone} — ${name}` : phone }], actor);
-        }
-        // Номер вписали заново — значит, он всё-таки верный.
-        if ((await loadWrongPhones(clientId)).includes(key)) await setWrongPhone(clientId, phone, false, actor);
-
+        const { already: known } = await addClientNumber(clientId, { phone, name }, actor);
         const managerId = Number(session.user.retail_crm_manager_id) || null;
         const boundCalls = await bindLooseCalls(clientId, managerId, by);
         return NextResponse.json({ ok: true, phone, already: known, boundCalls });

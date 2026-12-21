@@ -1,7 +1,16 @@
 /** Итог звонка Василисы своему клиенту: заявка, сообщение менеджеру, «не звоните». */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const s = vi.hoisted(() => ({ events: [] as any[], leads: [] as any[], notes: [] as string[], updates: [] as any[], call: null as any }));
+const s = vi.hoisted(() => ({ events: [] as any[], leads: [] as any[], notes: [] as string[], updates: [] as any[], call: null as any, saved: [] as any[] }));
+
+vi.mock('@/lib/own-crm/client-new-contact', async (orig) => {
+    const real: any = await orig();
+    return {
+        ...real,
+        addClientNumber: async (id: number, x: any, actor: any) => { s.saved.push({ id, ...x, by: actor.name }); return { phone: real.cleanPhone(x.phone), already: x.phone.endsWith('2233') }; },
+        addClientEmail: async (id: number, x: any) => { s.saved.push({ id, ...x }); return { email: x.email, already: false }; },
+    };
+});
 
 vi.mock('@/lib/client-dev-managers', () => ({ getClientDevManagerIds: async () => new Set([139]) }));
 vi.mock('@/lib/notify/send', () => ({ sendNotification: async (_c: string, text: string) => { s.notes.push(text); } }));
@@ -40,7 +49,7 @@ const { saveDevBotResult } = await import('@/lib/sales-rop/voicebot-dev');
 const input = (over: any) => ({ taskId: 10, outcome: 'done', seconds: 20, facts: {}, dialog: [], ...over }) as any;
 
 beforeEach(() => {
-    s.events = []; s.leads = []; s.notes = []; s.updates = [];
+    s.events = []; s.leads = []; s.notes = []; s.updates = []; s.saved = [];
     s.call = { id: 10, kind: 'dev_bot_call', manager_id: 249, payload: { client_key: 'k', client_name: 'ООО Вектор', card_ids: [7], phone: '84951112233', phone_key: '4951112233', claimed_at: '2026-12-16T08:00:00Z' } };
 });
 
@@ -80,5 +89,35 @@ describe('итог звонка своему клиенту', () => {
     it('не свой звонок — отдаём разбор перезвону по пропущенным', async () => {
         s.call = null;
         expect(await saveDevBotResult(input({}))).toBeNull();
+    });
+    it('продиктовали сотовый и имя — номер в карточку клиента, в итоге отмечено', async () => {
+        await saveDevBotResult(input({ outcome: 'hung_up', facts: { kind: 'unknown', contact: 'Айрат Симаков', phone: '8 950 325 47 65' } }));
+        expect(s.saved).toEqual([{ id: 7, phone: '8 950 325 47 65', name: 'Айрат Симаков', by: 'Василиса (голосовой помощник)' }]);
+        const result = s.events.find((e) => e.kind === 'dev_bot_result');
+        expect(result.payload.saved_contacts).toEqual(['+79503254765 — Айрат Симаков']);
+    });
+    it('продиктовали почту без имени — почта тому, кому звонили', async () => {
+        await saveDevBotResult(input({ facts: { kind: 'unknown', email: 'snab@vector.ru', name: 'Сергей' } }));
+        expect(s.saved).toEqual([{ id: 7, email: 'snab@vector.ru', name: 'Сергей' }]);
+    });
+    it('номер уже есть или не номер вовсе — в итоге ничего не отмечаем', async () => {
+        await saveDevBotResult(input({ facts: { kind: 'unknown', phone: '84951112233' } }));
+        await saveDevBotResult(input({ taskId: 11, facts: { kind: 'unknown', phone: 'сорок семь' } }));
+        expect(s.events.filter((e) => e.kind === 'dev_bot_result').every((e) => !e.payload.saved_contacts)).toBe(true);
+        expect(s.saved).toHaveLength(1);
+    });
+});
+
+describe('номер и почта из разговора', async () => {
+    const { cleanPhone, cleanEmail } = await vi.importActual<any>('@/lib/own-crm/client-new-contact');
+    it('номер — к виду +7 и 10 цифр', () => {
+        expect(cleanPhone('8 950 325-47-65')).toBe('+79503254765');
+        expect(cleanPhone('+7 (495) 111-22-33')).toBe('+74951112233');
+        expect(cleanPhone('9503254765')).toBe('+79503254765');
+        expect(cleanPhone('325 47 65')).toBeNull();
+    });
+    it('почта — только похожая на адрес', () => {
+        expect(cleanEmail(' Snab@Vector.ru ')).toBe('snab@vector.ru');
+        expect(cleanEmail('снаб собака вектор')).toBeNull();
     });
 });

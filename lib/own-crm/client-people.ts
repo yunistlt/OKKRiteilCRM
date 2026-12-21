@@ -116,7 +116,7 @@ export async function addClientPerson(
             id,
             // Как назвали, так и пишем: делить на имя и фамилию не гадаем.
             firstName: person.name,
-            phones: [normalizePhone(person.phone)],
+            phones: person.phone ? [normalizePhone(person.phone)] : [],
             isContact: true,
             createdAt: now,
             updated_at: now,

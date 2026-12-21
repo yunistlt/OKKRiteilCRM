@@ -30,6 +30,10 @@ export type BotFacts = {
     email?: string;
     /** Что покупал раньше, готовой фразой. */
     bought?: string;
+    /** С кем говорить: имя, которое назвали по телефону (тот, кто снял трубку, или кого советуют). */
+    contact?: string;
+    /** Телефон, который продиктовали для связи. */
+    phone?: string;
 };
 
 export type BotCallInfo = {
