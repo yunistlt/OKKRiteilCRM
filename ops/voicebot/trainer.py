@@ -109,6 +109,8 @@ async def report(attempt: int, man: Client, outcome: str, seconds: float):
     who = {"bot": "client", "client": "manager"}  # в движке «bot» — модель, а она здесь клиент
     dialog = [{"who": who[x["who"]], "text": x["text"].strip()[:4000], "t": x["t"]} for x in man.log if x["who"] in who and x["text"].strip()]
     body = {"id": attempt, "outcome": outcome, "seconds": min(3600, round(seconds, 1)), "dialog": dialog[:400]}
+    if man.billed() > 0:  # ИИ-клиент говорил голосом GPT-Live — ОКК запишет расход в журнал ИИ
+        body["gpt"] = {"model": man.model, "seconds": man.billed()}
     for wait in (0, 3, 10):
         await asyncio.sleep(wait)
         try:
