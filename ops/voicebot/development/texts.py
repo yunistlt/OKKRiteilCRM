@@ -86,7 +86,7 @@ def bought(card: dict) -> str:
 def for_okk(facts: dict, card: dict | None = None) -> dict:
     """ОКК пока понимает client / wrong / unknown и stop — переводим наши итоги, слова клиента не теряем."""
     kind = facts.get("kind") or "unknown"
-    out = {k: v for k, v in facts.items() if k in ("product", "details", "callback", "summary", "transfer", "email") and v}
+    out = {k: v for k, v in facts.items() if k in ("product", "details", "callback", "summary", "transfer", "email", "contact", "phone") and v}
     out["kind"] = "client" if kind == "need" else "unknown"
     if kind == "mute":
         out["stop"] = (facts.get("details") or "просил больше не звонить")[:300]
