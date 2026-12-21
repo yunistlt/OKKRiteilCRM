@@ -1,7 +1,13 @@
 /** Итог звонка Василисы своему клиенту: заявка, сообщение менеджеру, «не звоните». */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const s = vi.hoisted(() => ({ events: [] as any[], leads: [] as any[], notes: [] as string[], updates: [] as any[], call: null as any, saved: [] as any[] }));
+const s = vi.hoisted(() => ({ events: [] as any[], leads: [] as any[], notes: [] as string[], updates: [] as any[], call: null as any, saved: [] as any[], notes2: [] as any[], relation: null as any }));
+
+vi.mock('@/lib/client-contact', () => ({
+    todayMsk: (now = new Date()) => new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10),
+    clientRelationKey: async () => '7701234567',
+    saveContactNote: async (x: any) => { s.notes2.push(x); return { relationUpdated: true }; },
+}));
 
 vi.mock('@/lib/own-crm/client-new-contact', async (orig) => {
     const real: any = await orig();
@@ -36,7 +42,7 @@ vi.mock('@/utils/supabase', () => ({
             const q: any = { table, patch: null };
             for (const m of ['select', 'eq', 'gte']) q[m] = () => q;
             q.update = (patch: any) => { q.patch = patch; s.updates.push({ table, patch }); return q; };
-            q.maybeSingle = async () => ({ data: table === 'managers' ? { id: 249 } : s.call, error: null });
+            q.maybeSingle = async () => ({ data: table === 'managers' ? { id: 249 } : table === 'sales_client_relation' ? s.relation : s.call, error: null });
             q.limit = async () => ({ data: [], error: null });
             q.in = async () => ({ data: table === 'clients' ? [{ id: 7, inn: '7701234567' }] : [], error: null });
             q.then = (ok: any) => ok({ data: null, error: null });
@@ -49,7 +55,7 @@ const { saveDevBotResult } = await import('@/lib/sales-rop/voicebot-dev');
 const input = (over: any) => ({ taskId: 10, outcome: 'done', seconds: 20, facts: {}, dialog: [], ...over }) as any;
 
 beforeEach(() => {
-    s.events = []; s.leads = []; s.notes = []; s.updates = []; s.saved = [];
+    s.events = []; s.leads = []; s.notes = []; s.updates = []; s.saved = []; s.notes2 = []; s.relation = null;
     s.call = { id: 10, kind: 'dev_bot_call', manager_id: 249, payload: { client_key: 'k', client_name: 'ООО Вектор', card_ids: [7], phone: '84951112233', phone_key: '4951112233', claimed_at: '2026-12-16T08:00:00Z' } };
 });
 
@@ -105,6 +111,32 @@ describe('итог звонка своему клиенту', () => {
         await saveDevBotResult(input({ taskId: 11, facts: { kind: 'unknown', phone: 'сорок семь' } }));
         expect(s.events.filter((e) => e.kind === 'dev_bot_result').every((e) => !e.payload.saved_contacts)).toBe(true);
         expect(s.saved).toHaveLength(1);
+    });
+});
+
+describe('договорились, когда созвониться', () => {
+    const at = new Date('2026-12-21T10:00:00Z');
+    it('назвал срок — дата в карточку, автор Василиса, заявки нет', async () => {
+        await saveDevBotResult(input({ facts: { kind: 'unknown', callback: 'в конце февраля', callback_date: '2027-02-25', summary: 'пока не нужно' } }), at);
+        expect(s.notes2).toEqual([expect.objectContaining({ clientId: 7, nextContactAt: '2027-02-25', author: 'Василиса (голосовой помощник)', managerId: null })]);
+        expect(s.notes2[0].comment).toContain('в конце февраля');
+        expect(s.leads).toHaveLength(0);
+    });
+    it('человек уже поставил дату в будущем — не трогаем', async () => {
+        s.relation = { next_contact_at: '2027-01-15', next_contact_manual: true };
+        await saveDevBotResult(input({ facts: { kind: 'unknown', callback_date: '2027-03-03' } }), at);
+        expect(s.notes2).toHaveLength(0);
+    });
+    it('дата в прошлом, дальше года или не числом — не ставим', async () => {
+        for (const [i, d] of ['2026-12-20', '2028-03-01', 'весной'].entries()) {
+            await saveDevBotResult(input({ taskId: 20 + i, facts: { kind: 'unknown', callback_date: d } }), at);
+        }
+        expect(s.notes2).toHaveLength(0);
+    });
+    it('нужна продукция или просил не звонить — дату не ставим', async () => {
+        await saveDevBotResult(input({ taskId: 30, facts: { kind: 'client', product: 'шкаф', callback_date: '2027-02-25' } }), at);
+        await saveDevBotResult(input({ taskId: 31, facts: { kind: 'unknown', stop: 'не звоните', callback_date: '2027-02-25' } }), at);
+        expect(s.notes2).toHaveLength(0);
     });
 });
 

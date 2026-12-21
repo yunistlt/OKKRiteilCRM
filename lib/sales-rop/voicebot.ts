@@ -92,6 +92,8 @@ export type BotClaim =
               transfer: Record<string, string[]>;
               /** Кого как зовут: бот говорит «Екатерина сейчас разговаривает». */
               staff: StaffMember[];
+              /** Свой клиент: наш менеджер, который вёл его последний заказ, — Василиса упомянет его по имени. */
+              colleague?: string | null;
           };
           texts: BotTexts;
       };

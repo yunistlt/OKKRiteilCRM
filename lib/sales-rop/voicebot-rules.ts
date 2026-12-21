@@ -34,6 +34,8 @@ export type BotFacts = {
     contact?: string;
     /** Телефон, который продиктовали для связи. */
     phone?: string;
+    /** Когда договорились созвониться, ГГГГ-ММ-ДД. */
+    callback_date?: string;
 };
 
 export type BotCallInfo = {
