@@ -19,6 +19,8 @@ import { supabase } from '@/utils/supabase';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 import { sendNotification } from '@/lib/notify/send';
 import { moscowShift, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
+import { addClientEmail, addClientNumber, cleanEmail, cleanPhone } from '@/lib/own-crm/client-new-contact';
+import { clientRelationKey, saveContactNote, todayMsk } from '@/lib/client-contact';
 import { createBotDevLead } from '@/lib/retailcrm/leads';
 import { NO_REPEAT_DAYS } from '@/lib/sales-rop/client-dev-plan';
 import { localToday } from '@/lib/sales-rop/local-day';
@@ -112,7 +114,7 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
 
     const { data: orders, error: ordErr } = await supabase
         .from('orders')
-        .select('order_id, number, phone, region:raw_payload->delivery->address->>region')
+        .select('order_id, number, phone, manager_id, region:raw_payload->delivery->address->>region')
         .in('order_id', open.map((r) => Number(r.dev_candidate?.last_order_id)).filter((x) => x > 0));
     if (ordErr) throw new Error(ordErr.message);
     const orderBy = new Map(((orders ?? []) as any[]).map((o) => [Number(o.order_id), o]));
@@ -163,6 +165,7 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
     if (fresh?.length) return { task: null, reason: 'у клиента сегодня новый заказ — пропускаем' };
 
     const staff = await loadStaff();
+    const colleague = await managerName(Number(pick.order?.manager_id));
     const phone = pick.phone as string;
     const dial = dialNumber(phone) as string;
     const name = pick.candidate.client_name ? String(pick.candidate.client_name).replace(/\s+/g, ' ').trim() : null;
@@ -184,6 +187,7 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
             service: null,
             transfer: withStaff(transfer, staff),
             staff,
+            colleague,
         },
         texts: {
             greeting: s.greeting,
@@ -238,8 +242,12 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
             calledAt: endedAt,
         });
     }
+    // Продиктовали номер или почту — в карточку клиента обязательно (владелец 21.12.2026).
+    // До записи итога: упадёт — сервер бота пришлёт итог ещё раз, повтор номер не задвоит.
+    const saved = clientId > 0 ? await saveDictated(clientId, facts) : [];
     await addEvent(EV_DEV_RESULT, clientManager, endedAt, null, {
         task_id: input.taskId,
+        ...(saved.length ? { saved_contacts: saved } : {}),
         client_key: p.client_key,
         phone_key: p.phone_key,
         outcome: input.outcome,
@@ -252,6 +260,10 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
             .map((d) => ({ who: d.who, text: String(d.text).slice(0, 500), t: d.t ?? null })),
         ended_at: endedAt,
     });
+
+    // Договорились, когда созвониться, — дата в карточку, как у менеджера (владелец 21.12.2026).
+    // Заявки нет и «не звоните» не просил: иначе клиентом занимается менеджер или звонить не нужно.
+    if (clientId > 0 && !facts.stop && !devHasDemand(input.outcome, facts)) await saveCallbackDate(clientId, facts, now);
 
     // Просил больше не звонить — снимаем с ритма: в подбор он не попадёт ни Василисе, ни менеджерам.
     if (facts.stop) {
@@ -289,6 +301,59 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
         }
     }
     return { ok: true };
+}
+
+const VASILISA = { name: 'Василиса (голосовой помощник)', role: 'bot' };
+
+/** Имя и фамилия нашего менеджера — для фразы «с нашей коллегой Еленой общались». */
+async function managerName(id: number): Promise<string | null> {
+    if (!(id > 0)) return null;
+    const { data } = await supabase.from('managers').select('first_name, last_name').eq('id', id).maybeSingle();
+    const name = [(data as any)?.first_name, (data as any)?.last_name].filter(Boolean).join(' ').trim();
+    return name || null;
+}
+
+/**
+ * Дата следующего контакта, о которой договорилась Василиса. Дату, поставленную
+ * человеком и ещё не наступившую, не трогаем (ЗАКОН: дата следующего контакта
+ * неприкосновенна). Дальше года вперёд и не числом — не ставим.
+ */
+async function saveCallbackDate(clientId: number, facts: BotResultInput['facts'], now: Date): Promise<void> {
+    const date = String(facts.callback_date ?? '');
+    const today = todayMsk(now);
+    const limit = todayMsk(new Date(now.getTime() + 366 * 864e5));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || date <= today || date > limit) return;
+    const key = await clientRelationKey(clientId);
+    if (key) {
+        const { data } = await supabase.from('sales_client_relation').select('next_contact_at, next_contact_manual').eq('client_key', key).maybeSingle();
+        const before = data as any;
+        if (before?.next_contact_manual && String(before.next_contact_at ?? '') > today) return;
+    }
+    const said = [facts.callback && `договорились созвониться: ${facts.callback}`, facts.summary].filter(Boolean).join('. ');
+    await saveContactNote({
+        clientId,
+        comment: `Звонила Василиса. ${said || 'Договорились созвониться.'}`,
+        nextContactAt: date,
+        author: VASILISA.name,
+        authorRole: VASILISA.role,
+        managerId: null,
+    });
+}
+
+/** Номер и почта из разговора — в карточку. Возвращает, что записали заново. */
+async function saveDictated(clientId: number, facts: BotResultInput['facts']): Promise<string[]> {
+    const name = (facts.contact || '').trim() || null;
+    const out: string[] = [];
+    if (cleanPhone(facts.phone)) {
+        const r = await addClientNumber(clientId, { phone: String(facts.phone), name }, VASILISA);
+        if (!r.already) out.push(name ? `${r.phone} — ${name}` : r.phone);
+    }
+    if (cleanEmail(facts.email)) {
+        // Почту чаще диктует тот, кому звонили: его имя из карточки звонка.
+        const r = await addClientEmail(clientId, { email: String(facts.email), name: name ?? facts.name ?? null }, VASILISA);
+        if (!r.already) out.push(r.email);
+    }
+    return out;
 }
 
 /** Менеджер клиента, если он ещё работает; нет — заявку распределит общее правило. */
