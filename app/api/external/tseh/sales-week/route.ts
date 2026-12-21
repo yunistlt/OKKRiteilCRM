@@ -5,15 +5,26 @@
  * отчитывается по результатам недели. Голос и созвон живут в ЦехУспехе, а цифры — здесь,
  * поэтому ЦехУспех забирает их отсюда тем же ключом, что и заказы (x-api-key = TSEH_API_KEY).
  *
- * Ничего нового не считаем: отдаём то, что уже считает бот-РОП по одной методике —
- * недельный разбор нагрузки (load-review: прошлая ПОЛНАЯ неделя, пн–вс) и план/факт месяца
- * (loadChiefShared: планы из «Настройки мотивации → Планы», факт — продажи по менеджерам).
- * Только чтение: ни предложений по нагрузке, ни сообщений в Telegram отсюда не уходит.
+ * Состав согласован Андреем 21.12.2026: ТОЛЬКО ПО ОТДЕЛУ В ЦЕЛОМ, без разбивки по менеджерам;
+ * плюс конверсия, число поступивших заявок и прогноз выполнения плана.
+ *
+ * Ничего нового не считаем — каждое число берём из уже действующего правила:
+ *   • активность недели — недельный разбор бота-РОПа (load-review, прошлая ПОЛНАЯ неделя пн–вс),
+ *     сложенный по отделу;
+ *   • план/факт месяца — loadChiefShared (планы «Настройки мотивации → Планы», факт продаж);
+ *   • прогноз — правило экрана «Мой день»: нынешний темп до конца месяца
+ *     (факт / прошедшие рабочие дни × все рабочие дни);
+ *   • заявки и конверсия — правило зарплаты (salary_incoming_counts: без тендеров-дублей,
+ *     повторных заявок, «не наш товар», смет; конверсия = засчитанные сделки / входящие).
+ * Только чтение.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { formatWeekReview, lastWeek, loadWeek, recommend } from '@/lib/sales-rop/load-review';
+import { lastWeek, loadWeek } from '@/lib/sales-rop/load-review';
 import { loadChiefShared, loadSettings } from '@/lib/sales-rop/service';
 import { localToday } from '@/lib/sales-rop/local-day';
+import { workdays } from '@/lib/analytics/my-day';
+import { collectPeriodMetrics, incomingCountsRpc } from '@/lib/salary/metrics';
+import { getConfigForPeriod } from '@/lib/salary/config';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -32,45 +43,72 @@ export async function GET(req: NextRequest) {
     const period = from && to ? { from, to } : lastWeek(today);
 
     try {
-        const [weeks, shared] = await Promise.all([
+        const d = new Date(`${today}T12:00:00`);
+        const year = d.getFullYear();
+        const month = d.getMonth() + 1;
+        const weekEnd = new Date(`${period.to}T12:00:00`);
+        weekEnd.setDate(weekEnd.getDate() + 1);
+        const weekEndIso = weekEnd.toISOString().slice(0, 10);   // граница «до», не включая
+
+        const [weeks, shared, monthMetrics, weekIncoming] = await Promise.all([
             loadWeek(period.from, period.to),
             loadSettings().then((s) => loadChiefShared(today, s)).catch(() => null),
+            collectPeriodMetrics(year, month).catch(() => null),
+            getConfigForPeriod(year, month)
+                .then((c) => incomingCountsRpc(period.from, weekEndIso, c, c.closing_status.code))
+                .then((r) => (r.error ? null : ((r.data as { incoming: number }[]) ?? [])
+                    .reduce((sum, x) => sum + (Number(x.incoming) || 0), 0)))
+                .catch(() => null),
         ]);
 
-        const managers = weeks.map((m) => ({
-            id: m.managerId,
-            name: m.name,
-            absent: m.absent,
-            workDays: m.workDays,
-            tasksIssued: m.tasksIssued,
-            tasksTouched: m.tasksTouched,
-            tasksCommentOnly: m.tasksCommentOnly,
-            tasksConfirmed: m.tasksConfirmed,
-            tasksReplied: m.tasksReplied,
-            tasksMoved: m.tasksMoved,
-            calls: m.calls,
-            callMinutes: m.callMinutes,
-            emails: m.emails,
-            productionCount: m.productionCount,
-            productionAmount: Math.round(m.productionAmount),
-            monthPlan: shared ? Math.round(shared.personalPlans.get(m.managerId) ?? 0) : null,
-            monthFact: shared ? Math.round(shared.personalFacts.get(m.managerId) ?? 0) : null,
-            recommendation: recommend(m).title,
-        }));
+        const sum = (f: (m: (typeof weeks)[number]) => number) => weeks.reduce((s, m) => s + (f(m) || 0), 0);
+        const issued = sum((m) => m.tasksIssued);
+        const touched = sum((m) => m.tasksTouched);
+        const week = {
+            managers: weeks.length,
+            managersAbsent: weeks.filter((m) => m.absent).length,
+            tasksIssued: issued,
+            tasksTouched: touched,
+            tasksTouchedPct: issued > 0 ? Math.round((touched / issued) * 100) : null,
+            tasksCommentOnly: sum((m) => m.tasksCommentOnly),
+            tasksConfirmed: sum((m) => m.tasksConfirmed),
+            tasksReplied: sum((m) => m.tasksReplied),
+            tasksMoved: sum((m) => m.tasksMoved),
+            calls: sum((m) => m.calls),
+            callMinutes: sum((m) => m.callMinutes),
+            emails: sum((m) => m.emails),
+            productionCount: sum((m) => m.productionCount),
+            productionAmount: Math.round(sum((m) => m.productionAmount)),
+            incoming: weekIncoming,
+        };
 
-        return NextResponse.json({
-            period,
-            today,
-            month: shared
-                ? {
-                      plan: Math.round(shared.departmentPlan),
-                      fact: Math.round(shared.departmentFact),
-                      workdaysLeft: shared.workdaysLeft,
-                  }
-                : null,
-            managers,
-            text: formatWeekReview(period.from, period.to, weeks),
-        });
+        let monthOut: Record<string, number | null> | null = null;
+        if (shared) {
+            const { total, passed } = workdays(d);
+            const plan = Math.round(shared.departmentPlan);
+            const fact = Math.round(shared.departmentFact);
+            const forecast = Math.round((fact / passed) * total);
+            monthOut = {
+                plan,
+                fact,
+                factPct: plan > 0 ? Math.round((fact / plan) * 100) : null,
+                forecast,
+                forecastPct: plan > 0 ? Math.round((forecast / plan) * 100) : null,
+                workdaysLeft: shared.workdaysLeft,
+            };
+        }
+        if (monthMetrics) {
+            const num = monthMetrics.managers.reduce((s, m) => s + (m.conversion?.numerator || 0), 0);
+            const den = monthMetrics.managers.reduce((s, m) => s + (m.conversion?.denominator || 0), 0);
+            monthOut = {
+                ...(monthOut ?? {}),
+                incoming: den,
+                deals: num,
+                conversionPct: den > 0 ? Math.round((num / den) * 1000) / 10 : null,
+            };
+        }
+
+        return NextResponse.json({ period, today, month: monthOut, week });
     } catch (e: any) {
         console.error('[tseh/sales-week]', e?.message);
         return NextResponse.json({ error: 'Итоги недели не собрались' }, { status: 500 });

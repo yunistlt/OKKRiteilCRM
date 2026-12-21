@@ -468,6 +468,33 @@ function monthBounds(year: number, month: number): { start: string; end: string 
     return { start, end };
 }
 
+/**
+ * Входящие заявки за период (знаменатель конверсии) — по правилам зарплаты: без тендеров-дублей,
+ * повторных заявок, «не наш товар», смет и исключённых источников. Вынесено, чтобы итоги недели
+ * для РопИИ (app/api/external/tseh/sales-week) считали заявки тем же правилом, что и ЗП.
+ */
+export function incomingCountsRpc(start: string, end: string, config: SalaryConfig, closing: string) {
+    return supabase.rpc('salary_incoming_counts', {
+        p_start: start,
+        p_end: end,
+        p_exclusions: config.source_exclusions,
+        p_dup_status: config.tender_duplicate_rule.duplicate_status,
+        p_ref_statuses: config.tender_duplicate_rule.reference_statuses,
+        p_req_statuses: config.request_duplicate_rule.duplicate_statuses,
+        p_excluded_statuses: config.conversion_excluded_statuses,
+        p_dup_reasons: config.tender_duplicate_rule.duplicate_cancel_reasons,
+        p_not_our_statuses: config.not_our_product_rule.statuses,
+        p_not_our_reasons: config.not_our_product_rule.cancel_reasons,
+        p_reason_field: config.cancel_reason_field.code,
+        p_closing: closing,
+        p_est_statuses: config.estimate_rule.statuses,
+        p_est_reasons: config.estimate_rule.cancel_reasons,
+        p_est_patterns: config.estimate_rule.comment_patterns,
+        p_est_min_conf: config.estimate_rule.min_confidence,
+        p_use_history: config.tender_duplicate_rule.use_status_history ?? false,
+    });
+}
+
 export async function collectPeriodMetrics(
     year: number,
     month: number,
@@ -522,25 +549,7 @@ export async function collectPeriodMetrics(
             p_closing: closing,
             p_deal_statuses: config.deal_statuses,
         }),
-        supabase.rpc('salary_incoming_counts', {
-            p_start: start,
-            p_end: end,
-            p_exclusions: config.source_exclusions,
-            p_dup_status: config.tender_duplicate_rule.duplicate_status,
-            p_ref_statuses: config.tender_duplicate_rule.reference_statuses,
-            p_req_statuses: config.request_duplicate_rule.duplicate_statuses,
-            p_excluded_statuses: config.conversion_excluded_statuses,
-            p_dup_reasons: config.tender_duplicate_rule.duplicate_cancel_reasons,
-            p_not_our_statuses: config.not_our_product_rule.statuses,
-            p_not_our_reasons: config.not_our_product_rule.cancel_reasons,
-            p_reason_field: config.cancel_reason_field.code,
-            p_closing: closing,
-            p_est_statuses: config.estimate_rule.statuses,
-            p_est_reasons: config.estimate_rule.cancel_reasons,
-            p_est_patterns: config.estimate_rule.comment_patterns,
-            p_est_min_conf: config.estimate_rule.min_confidence,
-            p_use_history: config.tender_duplicate_rule.use_status_history ?? false,
-        }),
+        incomingCountsRpc(start, end, config, closing),
         supabase
             .from('okk_order_scores')
             .select('manager_id,total_score,script_score_pct,lead_in_work_lt_1_day,tz_received')

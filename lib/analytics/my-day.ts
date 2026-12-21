@@ -199,7 +199,7 @@ function daysBetween(from: string | null | undefined, to = new Date()): number {
 }
 
 /** Рабочих дней в месяце и сколько осталось, считая сегодня. */
-function workdays(today: Date): { total: number; left: number; passed: number } {
+export function workdays(today: Date): { total: number; left: number; passed: number } {
     const year = today.getFullYear();
     const month = today.getMonth();
     const last = new Date(year, month + 1, 0).getDate();
