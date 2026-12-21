@@ -91,6 +91,8 @@ def one_round() -> bool:
             print("нет карточки клиента, не звоню:", task["id"], flush=True)
             okk("/api/telphin/voicebot/result", {"taskId": task["id"], "outcome": "failed", "seconds": 0, "facts": {}, "dialog": []})
             return True
+        if task.get("colleague"):  # менеджер, который вёл клиента, — из ОКК, свежее карточки
+            card = {**card, "colleague": task["colleague"]}
         claim["texts"] = dev_texts.build(card)
         if (ROOT / "openai.key").exists():  # живой голос подключён; не ответит — бот скажет обычным
             claim["texts"]["live"] = dev_texts.build_live(card, task.get("staff") or [])

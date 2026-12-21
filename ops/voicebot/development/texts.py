@@ -1,5 +1,6 @@
 """Тексты звонка «Развитие клиентов» из карточки клиента — одни для прогона на роботах и для живых звонков."""
 from __future__ import annotations
+import datetime
 import json
 from pathlib import Path
 
@@ -15,6 +16,27 @@ REPEAT = ("Продиктовал — повтори адрес целиком, 
           "Прощайся только после его «да».")
 
 
+DAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+
+
+def today_line() -> str:
+    """Дата по Москве — чтобы «в конце февраля» стало числом."""
+    d = (datetime.datetime.utcnow() + datetime.timedelta(hours=3)).date()
+    return f"\nСегодня {d.isoformat()}, {DAYS[d.weekday()]}."
+
+
+
+def future_date(iso: str) -> str:
+    """Созвон всегда впереди: модель путает год («в начале марта» → прошлый март) — переносим на год вперёд."""
+    try:
+        d = datetime.date.fromisoformat(iso[:10])
+    except ValueError:
+        return ""
+    today = (datetime.datetime.utcnow() + datetime.timedelta(hours=3)).date()
+    while d <= today:
+        d = d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else d.replace(year=d.year + 1, day=28)
+    return d.isoformat()
+
 def build(card: dict) -> dict:
     """card: who, call (как обратиться), accusative (кого позвать), took (по чему работали), forgot, email."""
     v = {
@@ -29,7 +51,7 @@ def build(card: dict) -> dict:
     for k, x in v.items():
         prompt = prompt.replace("{" + k + "}", x)
     return {
-        "greeting": v["greeting"], "prompt": prompt, "facts": (DEV / "facts.txt").read_text(),
+        "greeting": v["greeting"], "prompt": prompt, "facts": (DEV / "facts.txt").read_text() + today_line(),
         "roles": ["sales", "narrator", "formal"],  # выбор владельца 15.12.2026
         "short": {NEED: "Так что скажете, есть потребности?"},
         "alone": [v["greeting"]],  # после этой фразы Василиса всегда замолкает и слушает
@@ -46,6 +68,8 @@ def build_live(card: dict, staff: list[dict] | None = None) -> dict:
         "opening": f"Алло, добрый день! Это компания ЗМК. {card['accusative']} можно услышать?",
         "remember": f"{card['call']}, это Василиса. Мы с вами как-то работали по {card['took']}, помните?",
         "forgot": card["forgot"],
+        "colleague": (f"С ним раньше работал наш менеджер: {card['colleague']}. Упомяни по имени, без фамилии, в нужном падеже: "
+                      "«с нашей коллегой Еленой общались»." if card.get("colleague") else "Кто из наших менеджеров с ним работал, не знаем — не упоминай."),
         "segment": card.get("segment") or "неизвестно: узнай по ходу разговора, для себя он покупал или для своих заказчиков.",
         "email": "Почта у нас записана, диктовать не проси." if card.get("email")
                  else "Согласен — попроси продиктовать почту. {repeat}",
@@ -86,8 +110,10 @@ def bought(card: dict) -> str:
 def for_okk(facts: dict, card: dict | None = None) -> dict:
     """ОКК пока понимает client / wrong / unknown и stop — переводим наши итоги, слова клиента не теряем."""
     kind = facts.get("kind") or "unknown"
-    out = {k: v for k, v in facts.items() if k in ("product", "details", "callback", "summary", "transfer", "email", "contact", "phone") and v}
+    out = {k: v for k, v in facts.items() if k in ("product", "details", "callback", "summary", "transfer", "email", "contact", "phone", "callback_date") and v}
     out["kind"] = "client" if kind == "need" else "unknown"
+    if out.get("callback_date"):
+        out["callback_date"] = future_date(out["callback_date"])
     if kind == "mute":
         out["stop"] = (facts.get("details") or "просил больше не звонить")[:300]
     if facts.get("letter") in ("write", "catalog"):  # ОКК отправит письмо, его проверит GPT
