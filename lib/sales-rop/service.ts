@@ -2497,7 +2497,7 @@ function workdaysLeftInMonth(today: string): number {
     return left;
 }
 
-async function loadMonthPlan(today: string, fallback: number): Promise<number> {
+export async function loadMonthPlan(today: string, fallback: number): Promise<number> {
     const date = new Date(today);
     const { data, error } = await supabase
         .from('salary_plan')
