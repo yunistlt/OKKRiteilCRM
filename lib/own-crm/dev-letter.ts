@@ -11,13 +11,18 @@
  *   2. по заявке (разговор — подсказка) понимает, что прислать;
  *   3. находит эти товары на сайте zmktlt.ru и отправляет письмо со ссылками и
  *      ценами сайта — или, если просили сайт или каталог целиком, ссылку на
- *      сайт — на почту из карточки клиента, сразу, без согласования.
+ *      сайт — на почту, вписанную в заявку, иначе на почту из карточки
+ *      клиента, сразу, без согласования.
  *
  * Чего бот не шлёт (решения владельца 13.12.2026):
  *   - расчёт нестандартного изделия, чертёж, счёт, КП — это уже заявка,
  *     менеджер заводит новый заказ из карточки клиента;
- *   - на адрес, которого нет в карточке клиента (продиктованный в разговоре
- *     адрес менеджер сначала вносит в карточку).
+ *   - на адрес, которого нет ни в заявке, ни в карточке клиента (адрес из
+ *     расшифровки разговора бот сам не берёт).
+ *
+ * Адрес в тексте заявки — прямое указание менеджера, куда слать: письмо уходит
+ * на него, а не на почту из карточки (владелец 21.12.2026, клиент 33649 —
+ * просили sale@, ушло на личную почту из карточки).
  *
  * Своих расчётов и цен бот не придумывает: товары, ссылки и цены — только из
  * выдачи каталога сайта, модель лишь выбирает из найденного и пишет вступление.
@@ -183,6 +188,13 @@ export async function lastTalk(clientId: number, managerId: number) {
     return { problem: 'За последние дни разговора с клиентом не было: дозвонитесь, потом оставляйте заявку на письмо.' } as const;
 }
 
+/** Адреса, вписанные менеджером в текст заявки: «пришлите на sale@company.ru». */
+export function requestEmails(request: string): string[] {
+    const found = request.match(/[^\s@,;:<>()"'«»]+@[^\s@,;:<>()"'«»]+\.[a-zа-яё]{2,}/gi) ?? [];
+    const clean = found.map((e) => e.replace(/[.]+$/, '').toLowerCase()).filter((e) => EMAIL.test(e));
+    return Array.from(new Set(clean)).slice(0, 5);
+}
+
 /** Куда слать: почта того, кому звонили, иначе почта компании. Только из карточки. */
 async function recipient(clientId: number, phone: string | null): Promise<string | null> {
     const [{ data: client }, contacts] = await Promise.all([
@@ -260,7 +272,9 @@ export async function sendDevLetter(params: {
         return { ok: false, reason: talk.problem ?? 'Разговора нет', ...(waitFor ? { code: 'wait' as const, callKey: waitFor } : {}) };
     }
 
-    const to = await recipient(params.clientId, talk.phone);
+    // Адрес из заявки важнее карточки: менеджер прямо сказал, куда слать.
+    const asked = requestEmails(request);
+    const to = asked.length ? asked.join(', ') : await recipient(params.clientId, talk.phone);
     if (!to) return { ok: false, code: 'need_email', reason: 'В карточке клиента нет почты. Впишите адрес здесь — он сохранится в карточке, и письмо уйдёт на него.' };
 
     const read = await ask(
@@ -284,7 +298,8 @@ export async function sendDevLetter(params: {
                 subject,
                 html: withSignature(body, await managerSignature(params.managerId), true),
                 sentBy: params.sentBy ? `ИИ ОКК по заявке: ${params.sentBy}` : 'ИИ ОКК по заявке',
-                clientKey: `dev-letter-${talk.callKey}`,
+                // Одно письмо на разговор; на другой адрес из заявки — ещё одно.
+                clientKey: asked.length ? `dev-letter-${talk.callKey}-${asked.join(',')}` : `dev-letter-${talk.callKey}`,
             });
             return { ok: true, to, subject, items, duplicate: sent.duplicate };
         } catch (e: any) {

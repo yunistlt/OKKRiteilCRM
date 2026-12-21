@@ -571,7 +571,7 @@ export default function ClientContactPanel({
                     >
                         {botBusy ? <><Loader size={12} className="animate-spin" /> ИИ готовит…</> : <><Mail size={12} /> Передать ИИ ОКК</>}
                     </button>
-                    <div className="mt-1 text-[11px] text-gray-500">Письмо напишет и отправит ИИ ОКК — на почту из карточки клиента.</div>
+                    <div className="mt-1 text-[11px] text-gray-500">Письмо напишет и отправит ИИ ОКК — на почту, вписанную в заявку, иначе на почту из карточки клиента.</div>
                     {botError && <FormError>{botError}</FormError>}
                     {botNote && <div className="mt-2 text-[11px] text-gray-700">{botNote}</div>}
                 </div>

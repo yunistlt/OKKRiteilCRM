@@ -93,6 +93,17 @@ describe('заявка на письмо клиенту развития', () =>
         expect((r as any).reason).toContain('Новый заказ');
         expect(h.sent).toHaveLength(0);
     });
+    it('почта, вписанная в заявку, важнее карточки (клиент 33649, 21.12.2026)', async () => {
+        h.answers = [{ kind: 'site', what: 'ссылка на сайт' }];
+        expect(await send('отправить сайт на почту sale@wurth.ru.')).toMatchObject({ ok: true, to: 'sale@wurth.ru' });
+        expect(h.sent[0].to).toBe('sale@wurth.ru');
+        expect(h.sent[0].clientKey).toBe('dev-letter-A1-sale@wurth.ru');
+    });
+    it('почты нет ни в карточке, ни в заявке — просим; есть в заявке — шлём на неё', async () => {
+        h.email = null;
+        h.answers = [{ kind: 'site', what: 'ссылка на сайт' }];
+        expect(await send('сайт на Ivan@Firm.ru, info@firm.ru')).toMatchObject({ ok: true, to: 'ivan@firm.ru, info@firm.ru' });
+    });
     it('разговора не было — письма нет', async () => {
         h.call = { telphin_call_id: 'A1', recording_url: null, transcript: null, cdr: [{ duration: 0 }] };
         expect((await send('ссылку на сайт')).ok).toBe(false);
