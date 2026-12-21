@@ -12,7 +12,8 @@ export const maxDuration = 300;
 //
 // 08:10 МСК — сразу после плана Романа (rop-morning, 08:00); 10:10 — добор: вчерашний
 // остаток встаёт в день, когда менеджер его открыл. Сами сводки делает очередь
-// order_insight_refresh, по 6 раз в 5 минут. Переделаны все — запуск ничего не ставит.
+// order_insight_refresh в ближайшую ночь (lib/insight-night.ts). Переделаны все —
+// запуск ничего не ставит.
 export async function GET(req: NextRequest) {
     if (!isCronHeaderAuthorized(req)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

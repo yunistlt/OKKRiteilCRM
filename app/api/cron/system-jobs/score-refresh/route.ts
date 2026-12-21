@@ -5,7 +5,9 @@ import {
   completeSystemJob,
   failSystemJob,
   isSystemJobsPipelineRuntimeEnabled,
+  safeEnqueueOrderRefreshJob,
 } from '@/lib/system-jobs';
+import { scoreSourceNeedsInsight } from '@/lib/insight-night';
 import { evaluateOrder } from '@/lib/okk-evaluator';
 import { refreshStoredPriorityForOrder } from '@/lib/prioritization';
 import { recordWorkerFailure, recordWorkerSuccess } from '@/lib/system-worker-state';
@@ -77,7 +79,7 @@ export async function GET(req: NextRequest) {
      * один и тот же диск базы, а он у нас узкое место.
      */
     const processJob = async (job: any) => {
-      const payload = (job.payload || {}) as { order_id?: number | string };
+      const payload = (job.payload || {}) as { order_id?: number | string; source?: string };
       const rawOrderId = payload.order_id;
       const orderId = rawOrderId ? Number(rawOrderId) : NaN;
 
@@ -91,6 +93,18 @@ export async function GET(req: NextRequest) {
         await evaluateOrder(orderId);
 
         const priorityResult = await refreshStoredPriorityForOrder(orderId, true);
+
+        // Было событие в заказе — ставим его в ночную сводку Анны (lib/insight-night.ts).
+        // Сейчас модель не зовём: днём одна работа на заказ просто ждёт ночи.
+        if (scoreSourceNeedsInsight(payload.source)) {
+          await safeEnqueueOrderRefreshJob({
+            jobType: 'order_insight_refresh',
+            orderId,
+            source: `score:${payload.source || 'unknown'}`,
+            priority: 35,
+            windowSeconds: 3600,
+          });
+        }
         const managerId = priorityResult.managerId ? Number(priorityResult.managerId) : null;
 
         // Показатели менеджера здесь НЕ заказываем.
