@@ -460,17 +460,8 @@ export async function writeFinalTranscript(callId: string, transcription: string
         console.warn(`[Transcribe] Transcript generated but no matching row found for ${callId}`);
     }
 
-    // Триггер инсайт-агента при наличии матча
-    try {
-        // Заказ звонка спрашиваем у RetailCRM, наш матчинг — запасной путь.
-        const { orderOfCall } = await import('./calls-of-order');
-        const found = await orderOfCall(callId);
-        if (found) {
-            const { runInsightAnalysis } = await import('./insight-agent');
-            runInsightAnalysis(found.orderId).catch(e =>
-                console.error('[InsightAgent] Post-transcribe trigger failed:', e));
-        }
-    } catch (e) { }
+    // Сводку Анны здесь не зовём: распознанный звонок ставит заказ в ночной
+    // разбор через lib/transcription-downstream.ts (lib/insight-night.ts).
 
     return transcription;
 }

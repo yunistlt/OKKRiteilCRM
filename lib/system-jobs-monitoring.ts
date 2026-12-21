@@ -911,10 +911,12 @@ export async function getRealtimePipelineMonitoringSnapshot(): Promise<RealtimeP
       processingLimit: QUEUE_PROCESSING_LIMITS.order_insight_refresh || null,
       deadLetter: countJobs(rows, ['order_insight_refresh'], 'dead_letter'),
       oldestQueuedMinutes: insightOldest,
-      warningMinutes: 10,
-      errorMinutes: 30,
-      warningQueued: 6,
-      errorQueued: 15,
+      // Очередь разбирается раз в сутки ночью (lib/insight-night.ts): днём работы
+      // ждут до 24 часов, и это норма. Тревога — если ночь прошла, а они остались.
+      warningMinutes: 26 * 60,
+      errorMinutes: 36 * 60,
+      warningQueued: 400,
+      errorQueued: 700,
       disabledReason: queueDisabledReason,
       workerKey: 'system_jobs.order_insight_refresh',
       stateMap,

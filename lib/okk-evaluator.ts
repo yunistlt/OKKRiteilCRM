@@ -13,7 +13,8 @@ import { supabase } from '@/utils/supabase';
 import { loadStatusDirectory, loadStatusPalette, statusRank } from '@/lib/own-crm/status-code';
 import { countOrderEventsByField, COMMENT_FIELD_PATTERNS, EMAIL_FIELD_PATTERNS } from '@/lib/order-events';
 import OpenAI from 'openai';
-import { runInsightAnalysisDetailed, type BusinessInsights } from './insight-agent';
+import type { BusinessInsights } from './insight-agent';
+import { loadSavedInsights } from './insight-night';
 import { OKK_CONSULTANT_GUIDES } from './okk-consultant';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { cachedAiResult } from '@/lib/ai-cache';
@@ -331,7 +332,7 @@ function createScriptEvaluationFallback(
     };
 }
 
-async function runInsightAnalysisSafely(orderId: number): Promise<{
+async function loadAnnaInsightsSafely(orderId: number): Promise<{
     insights: BusinessInsights | null;
     meta: {
         status: 'available' | 'unavailable' | 'failed';
@@ -339,18 +340,16 @@ async function runInsightAnalysisSafely(orderId: number): Promise<{
         reason: string | null;
     };
 }> {
+    // Сводку оценка не заказывает: её пишет ночной разбор (lib/insight-night.ts).
+    // Здесь — последняя сохранённая, без вызова модели.
     try {
-        const result = await runInsightAnalysisDetailed(orderId);
+        const insights = await loadSavedInsights(orderId);
         return {
-            insights: result.insights,
+            insights,
             meta: {
-                status: result.status === 'failed' ? 'failed' : result.insights ? 'available' : 'unavailable',
-                degraded: result.status === 'failed',
-                reason: result.status === 'failed'
-                    ? (result.errorMessage || 'AI insights worker failed')
-                    : result.insights
-                        ? null
-                        : 'AI insights временно недоступны или ещё не собраны',
+                status: insights ? 'available' : 'unavailable',
+                degraded: false,
+                reason: insights ? null : 'Сводки Анны по заказу ещё нет: её делает ночной разбор',
             },
         };
     } catch (error) {
@@ -1565,8 +1564,8 @@ export async function evaluateOrder(orderId: number): Promise<void> {
     // Игорь проверяет SLA (получает firstContactAt от Семёна)
     const sla = await checkSLA(orderId, facts._order, facts.lead_received_at, facts.first_contact_attempt_at);
 
-    // [СИНЕРГИЯ] Анна готовит глубокую аналитику для Максима
-    const annaAnalysis = await runInsightAnalysisSafely(orderId);
+    // [СИНЕРГИЯ] Максиму — сводка Анны, сохранённая ночным разбором
+    const annaAnalysis = await loadAnnaInsightsSafely(orderId);
     const annaInsights = annaAnalysis.insights;
 
     // Состав и промпты скрипт-критериев — из реестра okk_criteria (фолбэк на дефолты внутри evaluateScript)

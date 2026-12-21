@@ -118,7 +118,7 @@
     },
     {
       "path": "/api/cron/system-jobs/order-insight-refresh",
-      "schedule": "*/5 5-14 * * 1-5"
+      "schedule": "*/5 0-4 * * *"
     },
     {
       "path": "/api/cron/anna-client-dev",
