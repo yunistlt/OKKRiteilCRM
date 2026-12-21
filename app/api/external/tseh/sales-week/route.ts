@@ -25,6 +25,7 @@ import { localToday } from '@/lib/sales-rop/local-day';
 import { workdays } from '@/lib/analytics/my-day';
 import { collectPeriodMetrics, incomingCountsRpc } from '@/lib/salary/metrics';
 import { getConfigForPeriod } from '@/lib/salary/config';
+import { ROP_NAME } from '@/lib/sales-rop/format';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -108,7 +109,8 @@ export async function GET(req: NextRequest) {
             };
         }
 
-        return NextResponse.json({ period, today, month: monthOut, week });
+        // Имя РОПа — из ОКК (одно на всю систему): так он и представляется на планёрке в ЦУ.
+        return NextResponse.json({ rop: { name: ROP_NAME }, period, today, month: monthOut, week });
     } catch (e: any) {
         console.error('[tseh/sales-week]', e?.message);
         return NextResponse.json({ error: 'Итоги недели не собрались' }, { status: 500 });
