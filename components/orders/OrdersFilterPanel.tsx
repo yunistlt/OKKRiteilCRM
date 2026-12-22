@@ -282,7 +282,9 @@ export default function OrdersFilterPanel({ value, managers, statuses, onApply, 
                             <Field label="Комментарий клиента"><Text value={draft.customerComment} onChange={(v) => set({ customerComment: v })} /></Field>
                         )}
                         {show('overdueOnly') && (
-                            <Field label="Норматив времени">
+                            <Field label={'\u00A0'}>
+                                {/* Подписи над галочкой нет (владелец 22.12.2026): «Только
+                                    просроченные» говорит само. Пробел держит строку по высоте. */}
                                 <label className="flex cursor-pointer items-center gap-1.5 py-1 text-xs text-gray-800">
                                     <input
                                         type="checkbox"
