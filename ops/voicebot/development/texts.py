@@ -58,14 +58,27 @@ def org(card: dict) -> str:
     return (" ".join(kind) if kind else "компания") + f" «{name}»"
 
 
+NO_NAME_ASK = "Это компания ЗМК. Подскажите, с кем можно поговорить по закупкам?"
+
+
+def ask_line(card: dict) -> str:
+    return f"Это компания ЗМК. {card['accusative']} можно услышать?" if card.get("accusative") else NO_NAME_ASK
+
+
+def remember_line(card: dict) -> str:
+    who = f"{card['call']}, это Василиса." if card.get("call") else "Это Василиса."
+    took = f" Мы с вами как-то работали по {card['took']}, помните?" if card.get("took") else " Вы у нас раньше покупали, помните?"
+    return who + took
+
+
 def build(card: dict) -> dict:
     """card: who, call (как обратиться), accusative (кого позвать), took (по чему работали), forgot, email."""
     v = {
         "card": card["who"],
         "greeting": "Алло, добрый день!",
-        "remember": f"{card['call']}, это Василиса. Мы с вами как-то работали по {card['took']}, помните?",
+        "remember": remember_line(card),
         "forgot": card["forgot"],
-        "ask_name": f"Это компания ЗМК. {card['accusative']} можно услышать?",
+        "ask_name": ask_line(card),
         "email_step": EMAIL_CARD if card.get("email") else EMAIL_ASK,
     }
     prompt = (DEV / "prompt.txt").read_text()
@@ -87,8 +100,8 @@ def build_live(card: dict, staff: list[dict] | None = None) -> dict:
     v = {
         "card": card["who"],
         "opening": f"Алло, добрый день! Это {org(card)}?",
-        "ask": f"Это компания ЗМК. {card['accusative']} можно услышать?",
-        "remember": f"{card['call']}, это Василиса. Мы с вами как-то работали по {card['took']}, помните?",
+        "ask": ask_line(card),
+        "remember": remember_line(card),
         "forgot": card["forgot"],
         "colleague": (f"С ним раньше работал наш менеджер: {card['colleague']}. Упомяни по имени, без фамилии, в нужном падеже: "
                       "«с нашей коллегой Еленой общались»." if card.get("colleague") else "Кто из наших менеджеров с ним работал, не знаем — не упоминай."),
@@ -144,7 +157,7 @@ def for_okk(facts: dict, card: dict | None = None) -> dict:
         out["letter"] = facts["letter"]
         if card:
             out["bought"] = bought(card)
-            if kind != "left":  # ответил другой человек — по имени из карточки не здороваемся
+            if kind != "left" and card.get("call"):  # ответил другой человек — по имени из карточки не здороваемся
                 out["name"] = card["call"]
     extra = [f"итог: {kind}"] + [f"{n}: {facts[k]}" for k, n in (("email", "почта"), ("contact", "говорить с")) if facts.get(k)]
     out["details"] = "; ".join([x for x in (out.get("details"), *extra) if x])[:1000]

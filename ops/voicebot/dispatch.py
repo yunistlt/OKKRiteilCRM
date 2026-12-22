@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "development"))
 import texts as dev_texts  # noqa: E402
+import card_okk  # noqa: E402
 
 ROOT = Path(__file__).parent
 TASKS = ROOT / "tasks"
@@ -95,7 +96,8 @@ def one_round() -> bool:
     dev = bool((claim.get("texts") or {}).get("facts"))  # свой клиент, а не пропущенный
     if dev:
         DEV_LIMIT.write_text(str(left - 1))
-        card = dev_texts.card_for(task["dial"])
+        # Шпаргалку собирает ОКК (22.12.2026); файл карточек — запасной, пока ОКК её не присылает.
+        card = card_okk.card_from_okk(task.get("card"), task.get("colleague")) or dev_texts.card_for(task["dial"])
         if not card:  # без карточки Василиса не знает, с кем говорит, — не звоним
             print("нет карточки клиента, не звоню:", task["id"], flush=True)
             okk("/api/telphin/voicebot/result", {"taskId": task["id"], "outcome": "failed", "seconds": 0, "facts": {}, "dialog": []})

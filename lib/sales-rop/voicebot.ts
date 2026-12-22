@@ -35,7 +35,7 @@ import { busyExtensions } from '@/lib/telphin';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { editOrder } from '@/lib/own-crm/edit-order';
 import { createCallLead } from '@/lib/retailcrm/leads';
-import { EV_DEV_CALL, EV_DEV_RESULT } from '@/lib/sales-rop/voicebot-dev-rules';
+import { EV_DEV_CALL, EV_DEV_RESULT, type DevCardData } from '@/lib/sales-rop/voicebot-dev-rules';
 import {
     isBotTask,
     staffText,
@@ -94,6 +94,8 @@ export type BotClaim =
               staff: StaffMember[];
               /** Свой клиент: наш менеджер, который вёл его последний заказ, — Василиса упомянет его по имени. */
               colleague?: string | null;
+              /** Свой клиент: сырьё для шпаргалки к звонку — имя контакта, что брал, год; фразы складывает сервер бота. */
+              card?: DevCardData | null;
           };
           texts: BotTexts;
       };

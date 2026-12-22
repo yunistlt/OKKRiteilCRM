@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { devHasDemand, devRoutingText, pickDevCall } from '@/lib/sales-rop/voicebot-dev-rules';
+import { devCardData, devHasDemand, devRoutingText, pickDevCall } from '@/lib/sales-rop/voicebot-dev-rules';
 
 const hours = { from: 9, to: 18 };
 const now = new Date('2026-12-16T07:00:00Z'); // 10:00 МСК
@@ -37,5 +37,27 @@ describe('что Василиса знает о клиенте', () => {
         expect(t).toContain('«ООО Вектор»');
         expect(t).toContain('Раньше брали: Столы.');
         expect(t).not.toContain('Прочее');
+    });
+});
+
+describe('сырьё для шпаргалки к звонку', () => {
+    const cand = { client_name: 'ООО  «Кин 52»', last_purchase_on: '2025-12-02', sphere_name: 'Торгующая организация' };
+    it('главная покупка — самая дорогая позиция, доставка уходит в конец', () => {
+        const order = {
+            first: ' Надежда ', patronymic: '', email: 'a@b.ru',
+            items: [
+                { offer: { name: 'Доставка' }, initialPrice: 5000, quantity: 1 },
+                { offer: { name: 'Карман навесной' }, initialPrice: 900, quantity: 2 },
+                { offer: { name: 'Шкаф сушильный ШСО' }, initialPrice: 90000, quantity: 1 },
+            ],
+        };
+        expect(devCardData(cand, order)).toEqual({
+            company: 'ООО «Кин 52»', first: 'Надежда', patronymic: null,
+            items: ['Шкаф сушильный ШСО', 'Доставка', 'Карман навесной'], year: 2025, email: true, sphere: 'Торгующая организация',
+        });
+    });
+    it('без заказа — только название; без названия — ничего', () => {
+        expect(devCardData(cand, null)).toMatchObject({ first: null, items: [], email: false });
+        expect(devCardData({ client_name: ' ' }, null)).toBeNull();
     });
 });

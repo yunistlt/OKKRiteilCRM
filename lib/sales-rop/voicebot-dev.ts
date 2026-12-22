@@ -47,6 +47,7 @@ import {
     DEV_SILENT,
     EV_DEV_CALL,
     EV_DEV_RESULT,
+    devCardData,
     devHasDemand,
     devRoutingText,
     pickDevCall,
@@ -114,7 +115,7 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
 
     const { data: orders, error: ordErr } = await supabase
         .from('orders')
-        .select('order_id, number, phone, manager_id, region:raw_payload->delivery->address->>region')
+        .select('order_id, number, phone, manager_id, region:raw_payload->delivery->address->>region, first:raw_payload->>firstName, patronymic:raw_payload->>patronymic, email:raw_payload->>email, items:raw_payload->items')
         .in('order_id', open.map((r) => Number(r.dev_candidate?.last_order_id)).filter((x) => x > 0));
     if (ordErr) throw new Error(ordErr.message);
     const orderBy = new Map(((orders ?? []) as any[]).map((o) => [Number(o.order_id), o]));
@@ -188,6 +189,7 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
             transfer: withStaff(transfer, staff),
             staff,
             colleague,
+            card: devCardData(pick.candidate, pick.order),
         },
         texts: {
             greeting: s.greeting,

@@ -35,6 +35,45 @@ export function devHasDemand(outcome: BotOutcome, facts: BotFacts): boolean {
     return outcome === 'transferred' || facts.kind === 'client';
 }
 
+/**
+ * Сырьё для шпаргалки к звонку (Андрей 22.12.2026: «пусть ОКК собирает сам»). Склоняет и складывает фразы сервер бота
+ * (`ops/voicebot/development/card_okk.py`): кого позвать, что брал, по чему работали.
+ */
+export type DevCardData = {
+    company: string;
+    first: string | null;
+    patronymic: string | null;
+    /** Позиции последнего заказа, самые дорогие первыми: первая и есть «что брал». */
+    items: string[];
+    year: number | null;
+    email: boolean;
+    sphere: string | null;
+};
+
+export function devCardData(
+    candidate: { client_name?: unknown; last_purchase_on?: unknown; sphere_name?: unknown },
+    order: { first?: unknown; patronymic?: unknown; email?: unknown; items?: unknown } | null | undefined,
+): DevCardData | null {
+    const company = String(candidate.client_name ?? '').replace(/\s+/g, ' ').trim();
+    if (!company) return null;
+    const text = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : null);
+    const items = (Array.isArray(order?.items) ? order!.items : [])
+        .map((i: any) => ({ name: text(i?.offer?.name) ?? text(i?.productName), sum: Number(i?.initialPrice ?? 0) * Number(i?.quantity ?? 1) }))
+        .filter((i): i is { name: string; sum: number } => Boolean(i.name))
+        .sort((a, b) => (b.sum || 0) - (a.sum || 0))
+        .map((i) => i.name);
+    const year = Number(String(candidate.last_purchase_on ?? '').slice(0, 4));
+    return {
+        company,
+        first: text(order?.first),
+        patronymic: text(order?.patronymic),
+        items: items.slice(0, 5),
+        year: year > 2000 ? year : null,
+        email: Boolean(text(order?.email)),
+        sphere: text(candidate.sphere_name),
+    };
+}
+
 /** Дополнение к инструкции: кто это, что брал и куда соединять. */
 export function devRoutingText(c: { name: string | null; categories: string[]; staff?: string }): string {
     const own = c.categories.filter((x) => x && x !== 'Прочее' && x !== 'Доставка');
