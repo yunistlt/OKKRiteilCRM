@@ -21,6 +21,7 @@ SILENCE = b"\x00" * FRAME
 BYE = re.compile(r"до\s+свидани|всего\s+(?:вам\s+)?(?:доброго|хорошего)|хорошего\s+(?:вам\s+)?дня", re.I)
 CONNECT = re.compile(r"(?:сейчас|минутку|секунду)[^.?!]{0,25}соедин(?:ю|яю)|соедин(?:ю|яю)\s+(?:вас\s+)?с\s+менеджер", re.I)
 # Живого человека тут не будет — кладём трубку. Обычное меню сюда не входит: за ним ждём человека.
+VOICE_RMS = 600  # громкость кадра: тишина на линии ~10, речь 1 400–5 400 (записи 22.12.2026)
 HELLO_AT = (3.0, 6.0, 10.0)  # «Алло?», «Алло?», отбой — пока клиент не заговорил
 DEAD = re.compile(r"оставьте\s+(?:ваше\s+)?сообщение|после\s+(?:звукового\s+)?сигнала|абонент\S*\s+(?:\S+\s+)?(?:не\s+может|недоступ"
                   r"|занят|не\s+отвечает|не\s+бер[её]т)|попробуйте\s+перезвонить\s+позднее|голосов\S*\s+помощник\s+абонента|время\s+ожидания\s+ввода"
@@ -51,6 +52,7 @@ class Live:
         self.usage: dict = {}
         self.spent = 0.0              # секунды прежних сессий: после обрыва связи счётчик OpenAI начинается заново
         self.ready = asyncio.Event()
+        self.voiced = 0.0             # когда на линии впервые прозвучал голос клиента
         self.hellos = 0               # сколько раз сказала «Алло?» в тишину
         self.t0 = time.monotonic()
         self.heard = self.spoke = 0.0  # когда последний раз говорил клиент и когда звучала она
@@ -176,6 +178,8 @@ class Live:
 
     async def feed(self, pcm: bytes):
         """Кадр клиента. Тишину тоже отдаём: по ней модель понимает, что человек молчит."""
+        if self.first and audioop.rms(pcm, 2) > VOICE_RMS:
+            self.voiced = self.t()  # голос клиента на линии: текст распознаётся с опозданием в 1–2 с, звук — сразу
         if not self.ready.is_set() or self.ws is None:
             return
         try:
@@ -213,7 +217,7 @@ class Live:
             return
         if self.first:
             # Как человек: ждём голос клиента. Молчат — «Алло?» на 3-й и 6-й секунде, дальше тишина — отбой.
-            if any(x["who"] == "client" and x["text"].strip() for x in self.log):
+            if self.voiced or any(x["who"] == "client" and x["text"].strip() for x in self.log):
                 self.first = False
             elif now > HELLO_AT[min(self.hellos, len(HELLO_AT) - 1)]:
                 if self.hellos >= len(HELLO_AT) - 1:
