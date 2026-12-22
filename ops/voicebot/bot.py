@@ -800,7 +800,7 @@ def inbound_finish(call_id: str, task: dict, segment: int, transferring: bool, d
         else:
             for _ in range(12):  # клиент вернулся к Василисе — итог отправит следующий разговор
                 time.sleep(1)
-                if int(inbound_state(call_id).get("segments") or 0) > segment:
+                if int(inbound_state(call_id).get("segments") or 0) > segment + 1:  # свой разговор уже посчитан
                     return
             outcome = "hung_up"
             data["facts"] = {**(data.get("facts") or {}), "transfer": "клиент положил трубку, поговорить не успели"
