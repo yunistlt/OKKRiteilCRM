@@ -14,6 +14,10 @@
  *      решает: заявка или перевод нужному сотруднику.
  *   4. Итог (`saveInboundResult`) — событие inbound_bot_result; нужна продукция —
  *      заявка на хозяина клиента или по правилу распределения, менеджеру сообщение.
+ *   5. Заказ в производстве / рекламации (владелец 22.12.2026): специалиста нет на
+ *      месте — Василиса не переводит, а сразу спрашивает, что передать. Разговор со
+ *      специалистом не состоялся — ему сообщение в чат ЦехУспеха, даже если клиент
+ *      отключился молча (voicebot-specialist.ts).
  *
  * Своих таблиц нет: события — в журнале «Моего дня», как у перезвонов.
  */
@@ -27,6 +31,9 @@ import { createBotInboundLead } from '@/lib/retailcrm/leads';
 import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { freeExtensions, gptCost, leadOwner, loadStaff, loadTransferRoutes, withStaff, type BotResultInput } from '@/lib/sales-rop/voicebot';
 import type { ServiceKind, StaffMember } from '@/lib/sales-rop/voicebot-rules';
+import {
+    loadSpecialists, notifySpecialist, specialistMessage, type Specialist,
+} from '@/lib/sales-rop/voicebot-specialist';
 
 export const EV_IN_CALL = 'inbound_bot_call';
 export const EV_IN_RESULT = 'inbound_bot_result';
@@ -122,6 +129,8 @@ export type InboundTask = {
     orderNumber: string | null;
     transfer: Record<string, string[]>;
     staff: StaffMember[];
+    /** Логист и специалист по рекламациям: как зовут и можно ли соединять сейчас. */
+    specialists: Record<ServiceKind, Specialist>;
 };
 
 function firstName(full: string): string {
@@ -145,6 +154,7 @@ export async function claimInbound(p: { caller: string; callId?: string }, now =
         safe(() => findOrdersByPhone(phone, { columns: 'id, number, created_at', limit: 1 }), [] as any[]),
     ]);
     const [routes, staff] = await Promise.all([loadTransferRoutes(owner?.id ?? null), loadStaff()]);
+    const specialists = await loadSpecialists(routes, staff, now, Boolean(service));
     const transfer = withStaff(routes, staff);
     if (owner && !transfer[owner.extension]) transfer[owner.extension] = [owner.extension];
     const free = owner ? (await freeExtensions([owner.extension])).free.includes(owner.extension) : false;
@@ -172,6 +182,7 @@ export async function claimInbound(p: { caller: string; callId?: string }, now =
             orderNumber: service?.orderNumber ?? null,
             transfer,
             staff,
+            specialists,
         },
     };
 }
@@ -184,7 +195,7 @@ export function inboundDecision(p: {
     answeredIsSales: boolean;
     known: boolean;
     service: string | null;
-}): 'lead' | 'lead_to_answered' | 'spam' | 'notify' | 'nothing' {
+}): 'lead' | 'lead_to_answered' | 'spam' | 'notify' | 'notify_specialist' | 'nothing' {
     if (p.kind === 'spam') return p.known ? 'nothing' : 'spam';
     if (p.kind === 'wrong') return 'nothing';
     if (p.outcome === 'transferred' && p.answeredBy) {
@@ -192,6 +203,8 @@ export function inboundDecision(p: {
         return !p.known && !p.service && p.answeredIsSales ? 'lead_to_answered' : 'nothing';
     }
     if (p.kind === 'client') return 'lead';
+    // Звонил по заказу, а специалист не ответил: ему — вопрос или хотя бы «перезвоните», если клиент отключился молча.
+    if (p.service) return 'notify_specialist';
     return p.kind === 'question' ? 'notify' : 'nothing';
 }
 
@@ -222,13 +235,15 @@ export async function saveInboundResult(input: BotResultInput, now = new Date())
         .slice(0, 60)
         .map((d) => ({ who: d.who, text: String(d.text).slice(0, 500), t: d.t ?? null }));
     const answeredIsSales = input.answeredBy ? Boolean(await leadOwner(input.answeredBy)) : false;
+    // Заказ клиента в производстве / рекламации — или Василиса сама соединяла с этим специалистом.
+    const service: ServiceKind | null = p.service ?? input.service ?? null;
     const decision = inboundDecision({
         kind: facts.kind,
         outcome: input.outcome,
         answeredBy: input.answeredBy,
         answeredIsSales,
         known: Boolean(p.known),
-        service: p.service ?? null,
+        service,
     });
 
     let managerId: number | null = ownerId;
@@ -267,6 +282,23 @@ export async function saveInboundResult(input: BotResultInput, now = new Date())
     } catch (e: any) {
         console.warn('[voicebot-inbound] заявка по звонку не завелась:', e?.message);
         reason = `заявка не завелась: ${e?.message ?? 'ошибка'}`;
+    }
+
+    if (decision === 'notify_specialist' && service) {
+        const orderId = (call as any).order_id ? Number((call as any).order_id) : null;
+        const sent = await notifySpecialist({
+            taskId: input.taskId,
+            service,
+            phoneKey: String(p.phone_key ?? ''),
+            orderId,
+            question: String(facts.kind) === 'question' && Boolean(facts.summary),
+            text: (order) => specialistMessage({
+                service, phone: formatPhone(phone), at: String((call as any).created_at ?? endedAt), order, facts,
+            }),
+            now,
+        });
+        reason = sent.reason;
+        managerId = managerId ?? sent.managerId;
     }
 
     await addEvent(EV_IN_RESULT, managerId, endedAt, (call as any).order_id ?? null, {

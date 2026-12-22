@@ -41,6 +41,12 @@ PLAIN = """Ты Василиса, голосовой помощник завод
 Отвечай строго JSON: {"say": "что сказать вслух", "end": false, "transfer": false, "to": ""}"""
 
 SERVICE_NAME = {"complaint": "со специалистом по рекламациям", "shipping": "с логистом"}
+SPECIALIST = {"complaint": "специалист по рекламациям", "shipping": "логист"}
+
+
+def away(task: dict) -> dict:
+    """Специалисты, с которыми сейчас не соединяем (не рабочее время или на другой линии): вид → имя."""
+    return {k: v.get("name") or "" for k, v in (task.get("specialists") or {}).items() if k in SPECIALIST and v.get("available") is False}
 
 
 def worker_env() -> dict:
@@ -68,7 +74,13 @@ def build(task: dict) -> dict:
     """Тексты разговора: кто звонит, первая фраза и куда соединять."""
     owner, service = task.get("owner") or {}, task.get("service")
     hello = "Здравствуйте, компания ЗМК, меня зовут Василиса."
-    if service in SERVICE_NAME:
+    absent = away(task)
+    if service in absent:
+        name = absent[service]
+        who = "наш клиент, у него заказ " + ("в рекламации." if service == "complaint" else "в производстве или доставке.")
+        first = (f"«{hello} {f'{name}, наш {SPECIALIST[service]},' if name else f'Наш {SPECIALIST[service]}'} сейчас не на линии. "
+                 "Подскажите, какой у вас вопрос? Я передам, и вам перезвонят.» — и слушай.")
+    elif service in SERVICE_NAME:
         who = "наш клиент, у него заказ " + ("в рекламации." if service == "complaint" else "в производстве или доставке.")
         first = f"«{hello} Сейчас соединю вас {SERVICE_NAME[service]}, минутку.» — и замолчи."
     elif owner and owner.get("free"):
@@ -90,6 +102,11 @@ def build(task: dict) -> dict:
     else:
         rule = ("МЕНЕДЖЕР\nСам просит менеджера, живого человека — «Сейчас соединю вас с менеджером, минутку.» "
                 "Сама соединять с менеджером не предлагай: собери заявку, менеджер перезвонит.")
+    if absent:
+        rule += ("\n\nСЕЙЧАС НЕ НА ЛИНИИ\n" + "; ".join(f"{SPECIALIST[k]}{f' ({n})' if n else ''}" for k, n in absent.items()) +
+                 ".\nС ними не соединяй, даже если вопрос к ним или их просят по имени. Скажи, что человек сейчас не на линии, и по одному вопросу "
+                 "узнай: что передать (вопрос дословно), номер заказа или компанию, как обращаться, на этот ли номер перезвонить. "
+                 "Потом: «Записала, передам, вам перезвонят» — и попрощайся.")
     staff = task.get("staff") or []
     if staff:
         rule += ("\n\nКТО У НАС РАБОТАЕТ\n" + "; ".join(f"{m['name']} {m.get('surname') or ''}".strip() + f", добавочный {m['ext']}" for m in staff) +
@@ -98,8 +115,15 @@ def build(task: dict) -> dict:
     prompt = PROMPT.read_text().replace("{who}", who).replace("{first}", first).replace("{transfer_rule}", rule)
     hint = f"Трубку уже сняли: человек сам позвонил нам на завод и ждёт. Сразу, без паузы, скажи первую фразу: {first}"
     lead = ("Звонок вашего клиента" if owner else "Входящий звонок") + ", приняла Василиса"
+    # Запасной голос: те же правила — кого нет на линии, с тем не соединяем, а узнаём вопрос.
+    greeting, plain = f"{hello} Слушаю вас.", PLAIN
+    if absent:
+        plain += ("\nСЕЙЧАС НЕ НА ЛИНИИ: " + ", ".join(SPECIALIST[k] for k in absent) + ". С ними не соединяй. Узнай по одному вопросу: что передать, "
+                  "как обращаться, на этот ли номер перезвонить. Потом: «Записала, передам, вам перезвонят. Всего доброго!» — end=true, transfer=false.")
+    if service in absent:
+        greeting = first.split("«", 1)[1].split("»", 1)[0]
     return {"live": {"prompt": prompt, "opening": hint, "start_after": 0.3}, "facts": FACTS, "lead": lead,
-            "greeting": "Здравствуйте, компания ЗМК, меня зовут Василиса. Слушаю вас.", "prompt": PLAIN}
+            "greeting": greeting, "prompt": plain}
 
 
 def prepare(call_id: str, caller: str):

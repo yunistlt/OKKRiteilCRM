@@ -50,6 +50,15 @@ describe('inboundDecision — что делать по итогу', () => {
         expect(inboundDecision({ ...base, kind: 'spam' })).toBe('spam');
         expect(inboundDecision({ ...base, kind: 'spam', known: true })).toBe('nothing');
     });
+    it('заказ в производстве, специалист не ответил — сообщение ему, даже если клиент отключился молча', () => {
+        const s = { ...base, known: true, service: 'shipping' };
+        expect(inboundDecision({ ...s, kind: 'question' })).toBe('notify_specialist');
+        expect(inboundDecision({ ...s, kind: undefined, outcome: 'hung_up' })).toBe('notify_specialist');
+        expect(inboundDecision({ ...s, kind: undefined, outcome: 'failed' })).toBe('notify_specialist');
+        expect(inboundDecision({ ...s, kind: 'question', outcome: 'transferred', answeredBy: '117' })).toBe('nothing');
+        expect(inboundDecision({ ...s, kind: 'wrong' })).toBe('nothing');
+        expect(inboundDecision({ ...s, kind: 'client' })).toBe('lead');
+    });
     it('ошибся номером или непонятно — ничего', () => {
         expect(inboundDecision({ ...base, kind: 'wrong' })).toBe('nothing');
         expect(inboundDecision({ ...base, kind: 'unknown' })).toBe('nothing');

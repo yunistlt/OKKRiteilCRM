@@ -52,6 +52,7 @@ class Live:
         self.kinds: dict = {}
         self.events: list = []        # необычные события — для разбора сбоев
         self.restarts, self.repair = 0, None
+        self.refused = ""             # OpenAI не начал разговор: почему
         self.ws = self.reader = None
 
     def t(self) -> float:
@@ -96,8 +97,11 @@ class Live:
         except websockets.ConnectionClosed:  # канал открыли заранее, и он успел закрыться
             await self.connect()
             await self.ws.send(begin)
+        self.refused = ""
         self.reader = asyncio.create_task(self.read(self.ws))
         await asyncio.wait_for(self.ready.wait(), 10)
+        if self.refused:  # OpenAI отказал (22.12.2026 кончились деньги) — сразу говорит обычный голос, без 10 с тишины
+            raise RuntimeError(self.refused)
         if not self.restarts:
             self.t0 = time.monotonic()
         self.alive = self.t()
@@ -107,7 +111,8 @@ class Live:
         self.restarts += 1
         self.spent, self.usage = self.billed(), {}
         self.ready.clear()
-        self.reader.cancel()
+        if self.reader:
+            self.reader.cancel()
         old, self.ws = self.ws, None
         said = [{"role": "assistant" if x["who"] == "bot" else "user", "text": x["text"].strip()}
                 for x in self.log if x["who"] in ("bot", "client") and x["text"].strip()]
@@ -153,6 +158,9 @@ class Live:
                         break
                 elif kind == "error":
                     print("GPT-Live:", json.dumps(e.get("error"), ensure_ascii=False)[:400], flush=True)
+                    if not self.ready.is_set():
+                        self.refused = str((e.get("error") or {}).get("code") or "отказ")
+                        self.ready.set()
         except websockets.ConnectionClosed:
             pass
         self.alive = -99.0  # разговор не закончен, а соединения нет — tick подключится заново
