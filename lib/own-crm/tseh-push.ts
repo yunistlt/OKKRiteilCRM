@@ -16,9 +16,14 @@
  * видно в Telegram, отправляет отдельный сторож с другой машины (ops/watchdog), а не это
  * приложение. Решение владельца 05.10.2026: в Vercel ничего не добавляем.
  */
+import { PRODUCTION_STATUS } from '@/lib/payments/production';
 import { loadOrderContact } from './order-contact';
 import type { Sql } from 'postgres';
-import { productionItems } from './tseh-outbox';
+import { sendNotification } from '@/lib/notify/send';
+import { orderInn } from './inn-gate';
+import { OWN_ID_BASE } from './own-order-insert';
+import { productionComment } from './tseh-production-notes';
+import { productionItems, queueOrderForProduction } from './tseh-outbox';
 
 export type PushResult = {
     /** Сколько строк взяли из очереди в этот проход. */
@@ -29,6 +34,10 @@ export type PushResult = {
     rejected: number;
     /** Сколько не доехало из-за связи — останутся в очереди до следующего прохода. */
     failed: number;
+    /** Карточка в ЦехУспехе создана, но данных не хватает — присылаем снова, пока не дозаполнится. */
+    incomplete: number;
+    /** Сколько оплаченных заказов нашли мимо очереди и поставили в неё. */
+    recovered: number;
     skipped?: string;
 };
 
@@ -49,6 +58,8 @@ type OutboxRow = {
     items: unknown;
     total_summ: string | number | null;
     manager_comment: string | null;
+    created_at?: Date | string | null;
+    error?: string | null;
 };
 
 /**
@@ -104,10 +115,106 @@ async function sendOrder(url: string, key: string, row: OutboxRow): Promise<Resp
             items: Array.isArray(row.items) ? row.items : [],
             totalSumm: row.total_summ === null ? null : Number(row.total_summ),
             managerComment: row.manager_comment,
+            // Срок изготовления ЦехУспех считает от дня передачи, а не от дня приёма.
+            queuedAt: row.created_at ? new Date(row.created_at).toISOString() : null,
             ...contact,
         }),
         signal: AbortSignal.timeout(30_000),
     });
+}
+
+/**
+ * Заказы, которые обязаны быть в ЦехУспехе, но в очередь не попали: оплаченные или
+ * переведённые в производство (сбой постановки, оплата внесена руками). Распоряжение
+ * владельца 22.12.2026: оплаченный заказ не должен потеряться ни в каком случае.
+ *
+ * Только заказы, заведённые уже в ОКК (номер записи от OWN_ID_BASE): признак `is_own` не годится,
+ * он стоит и на архивных заказах RetailCRM, а те в ЦехУспехе заведены руками или давно отгружены.
+ * Отменённые не берём. Час запаса — чтобы менеджер успел перевести заказ сам, с полными данными.
+ * Статус заказа здесь не меняем: это делает разнос оплат или человек.
+ */
+export async function recoverLostOrders(sql: Sql): Promise<number> {
+    const rows = (await sql`
+        SELECT o.order_id, o.number
+        FROM orders o
+        LEFT JOIN crm_statuses s ON s.code = o.status
+        LEFT JOIN crm_status_groups g ON g.id = s.group_id
+        WHERE o.order_id >= ${OWN_ID_BASE} AND o.crm_deleted_at IS NULL
+          AND coalesce(g.name, '') NOT ILIKE '%отмен%'
+          AND (
+              (o.status = ${PRODUCTION_STATUS} AND coalesce(o.status_since, o.created_at) < now() - interval '1 hour')
+              OR o.order_id IN (
+                  SELECT p.order_id FROM order_payments p
+                  WHERE p.status = 'paid' AND p.amount > 0 AND p.updated_at < now() - interval '1 hour'
+              )
+          )
+          AND NOT EXISTS (SELECT 1 FROM tseh_production_outbox x WHERE x.order_number = o.number::text)
+        ORDER BY o.order_id
+        LIMIT 5
+    `) as unknown as { order_id: string; number: string }[];
+
+    let queued = 0;
+    for (const row of rows) {
+        const res = await queueOrderForProduction(Number(row.order_id));
+        if (res.queued) queued++;
+        else console.error('[tseh-push] оплаченный заказ не встал в очередь:', row.number, res.reason);
+    }
+    return queued;
+}
+
+/**
+ * Заказа всё ещё нет в ЦехУспехе: связь оборвалась или приём отказывает. Сам ЦехУспех о таком
+ * может и не узнать, поэтому говорим отсюда — через час после передачи и дальше раз в день,
+ * в 10:00 МСК. Крон идёт каждые 5 минут, пишем на первом проходе часа.
+ */
+export function stuckToReport<T extends { created_at: Date | string }>(rows: T[], now: Date): T[] {
+    if (now.getUTCMinutes() >= 5) return [];
+    const daily = now.getUTCHours() === 7;
+    return rows.filter((row) => {
+        const hours = (now.getTime() - new Date(row.created_at).getTime()) / 3_600_000;
+        return hours >= 1 && (daily || hours < 2);
+    });
+}
+
+async function reportStuck(sql: Sql, now = new Date()): Promise<void> {
+    if (now.getUTCMinutes() >= 5) return;
+    const rows = (await sql`
+        SELECT order_number, customer_name, error, created_at FROM tseh_production_outbox
+        WHERE tseh_order_no IS NULL ORDER BY created_at LIMIT 50
+    `) as unknown as { order_number: string; customer_name: string | null; error: string | null; created_at: Date }[];
+    const stuck = stuckToReport(rows, now);
+    if (!stuck.length) return;
+    const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    await sendNotification('system.audit_alert', ['⛔ Заказы переданы в производство, но в ЦехУспехе их НЕТ:',
+        ...stuck.map((row) => `• <a href="https://okk.zmksoft.com/orders?order=${encodeURIComponent(row.order_number)}">№ ${esc(row.order_number)}</a>`
+            + ` ${esc(row.customer_name ?? '')} — ${esc((row.error ?? 'ещё не отправлен').slice(0, 200))}`)].join('\n'));
+}
+
+/**
+ * Свежие данные для заказа, который прошлый раз не приняли или приняли не полностью.
+ * В очереди лежит снимок на день передачи: ИНН, исправленный менеджером потом, без этого
+ * в ЦехУспех не попал бы никогда. Не прочиталось — шлём то, что было.
+ */
+async function refreshRow(sql: Sql, row: OutboxRow): Promise<OutboxRow> {
+    if (!row.error || row.order_id === null) return row;
+    const id = Number(row.order_id);
+    const [inn, items, comment] = await Promise.all([
+        orderInn(id).catch(() => null),
+        productionItems(id).catch(() => []),
+        productionComment(row.order_number).catch(() => null),
+    ]);
+    const fresh = {
+        ...row,
+        customer_inn: inn || row.customer_inn,
+        items: items.length ? items : row.items,
+        manager_comment: comment || row.manager_comment,
+    };
+    await sql`
+        UPDATE tseh_production_outbox
+        SET customer_inn = ${fresh.customer_inn}, items = ${sql.json((fresh.items ?? []) as any)}, manager_comment = ${fresh.manager_comment}
+        WHERE id = ${row.id}
+    `;
+    return fresh;
 }
 
 export async function pushProductionQueue(sql: Sql, limit = BATCH): Promise<PushResult> {
@@ -115,32 +222,46 @@ export async function pushProductionQueue(sql: Sql, limit = BATCH): Promise<Push
     const key = process.env.TSEH_API_KEY;
     // Ключей нет — значит связь в этом окружении не настроена. Это не сбой: на превью-стендах
     // её и не должно быть, и крон не должен изображать работу.
-    if (!url || !key) return { taken: 0, accepted: 0, rejected: 0, failed: 0, skipped: 'нет TSEH_API_URL/TSEH_API_KEY' };
+    if (!url || !key) return { taken: 0, accepted: 0, rejected: 0, failed: 0, incomplete: 0, recovered: 0, skipped: 'нет TSEH_API_URL/TSEH_API_KEY' };
 
+    // Поиск потерянных не должен останавливать отправку остальных.
+    const recovered = await recoverLostOrders(sql).catch((e) => {
+        console.error('[tseh-push] поиск потерянных заказов не удался:', e?.message || e);
+        return 0;
+    });
+
+    // Сначала те, которых в ЦехУспехе ещё нет: ждущие дозаполнения не должны занять всю партию.
     const rows = (await sql`
         SELECT id, order_number, order_id, customer_name, customer_inn, manager_name,
                production_days, production_days_unit, shipping_terms,
                seller_name, seller_inn, seller_account, seller_bank,
-               items, total_summ, manager_comment
+               items, total_summ, manager_comment, created_at, error
         FROM tseh_production_outbox
         WHERE processed_at IS NULL
-        ORDER BY created_at
+        ORDER BY (tseh_order_no IS NOT NULL), created_at
         LIMIT ${Math.max(1, Math.min(limit, BATCH))}
     `) as unknown as OutboxRow[];
 
-    const out: PushResult = { taken: rows.length, accepted: 0, rejected: 0, failed: 0 };
+    const out: PushResult = { taken: rows.length, accepted: 0, rejected: 0, failed: 0, incomplete: 0, recovered };
 
     for (const row of rows) {
         // Отметка «взяли в работу» — чтобы по очереди было видно, что заказ не лежит забытым.
         await sql`UPDATE tseh_production_outbox SET taken_at = now() WHERE id = ${row.id}`;
 
         try {
-            const res = await sendOrder(url, key, row);
+            const res = await sendOrder(url, key, await refreshRow(sql, row));
 
             const body = await res.json().catch(() => ({}) as Record<string, unknown>);
 
             if (res.ok && (body as { tsehOrderNo?: string }).tsehOrderNo) {
                 const no = String((body as { tsehOrderNo?: string }).tsehOrderNo);
+                // Карточка есть, но не полная: номер запоминаем, строку оставляем в очереди.
+                const incomplete = (body as { incomplete?: string | null }).incomplete;
+                if (incomplete) {
+                    await sql`UPDATE tseh_production_outbox SET tseh_order_no = ${no}, error = ${String(incomplete)} WHERE id = ${row.id}`;
+                    out.incomplete++;
+                    continue;
+                }
                 await sql`
                     UPDATE tseh_production_outbox
                     SET tseh_order_no = ${no}, processed_at = now(), error = NULL
@@ -174,6 +295,7 @@ export async function pushProductionQueue(sql: Sql, limit = BATCH): Promise<Push
         }
     }
 
+    await reportStuck(sql).catch((e) => console.error('[tseh-push] сообщение о застрявших заказах не ушло:', e?.message || e));
     return out;
 }
 
