@@ -248,7 +248,7 @@ export function buildServer(key: McpKey): McpServer {
 
     tool(
         'search_knowledge',
-        'Поиск статей в базах знаний по словам (не по смыслу: не нашлось — попробуй другое слово или корень). Возвращает статьи с куском текста вокруг найденного. Пример: search_knowledge({query: "дубль заявки"}) или search_knowledge({query: "неустойк", base: "legal_rules"}).',
+        'Поиск статей в базах знаний — по словам и по смыслу сразу: найдётся и статья с той же фразой, и близкая по смыслу (found_by «слово» или «смысл», у смысловой — similarity). Возвращает статьи с куском текста вокруг найденного. Пример: search_knowledge({query: "дубль заявки"}) или search_knowledge({query: "неустойк", base: "legal_rules"}).',
         {
             query: z.string().describe('Слово или фраза'),
             base: z.string().optional().describe('Код базы из list_knowledge_bases; без него ищем во всех'),
