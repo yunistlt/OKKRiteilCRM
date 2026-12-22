@@ -12,6 +12,10 @@
  *      у этого менеджера или карточка клиента закреплена за ним;
  *   2. дубль / дело по другому заказу — названный заказ существует, его ведёт
  *      тот, кому переводят, и это тот же клиент;
+ *      либо клиент другой, но это дубль на тендер: в обоих заказах есть общая
+ *      позиция (артикул и количество). Посредники на одну закупку — разные
+ *      юрлица, по клиенту такой дубль не подтвердить никогда (владелец
+ *      22.12.2026, заказ 901090). Правило сходства — то же, что в зарплате;
  *   3. та, кому переводят, уже работала с клиентом — есть её разговоры с ним
  *      или её прошлые заказы этого клиента.
  * «По очереди» не принимается: очереди в базе нет, проверить нечем.
@@ -29,6 +33,7 @@ import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { relatedClients } from './clients';
 import { clientCalls } from './client-activity';
 import { resolveOrderRef } from './order-ref';
+import { itemsIntersect, orderItemKeys } from '@/lib/salary/tender-duplicates';
 
 /** Кто переводит заказ сам, без Семёна (решение владельца 11.12.2026). */
 export const DIRECT_TRANSFER_ROLES = ['admin', 'rop'] as const;
@@ -163,6 +168,26 @@ function sameClient(a: OrderRow, b: OrderRow, customerIds: string[]): boolean {
     return ta.length === 7 && ta === String(b.phone_tail7 ?? '');
 }
 
+export type TenderMatch = 'same_items' | 'no_items' | 'different_items';
+
+/**
+ * Дубль на тендер по составу: общая позиция (артикул + количество) — правило
+ * зарплаты (`lib/salary/tender-duplicates.ts`), второго не заводим. Пустой
+ * состав переводимого заказа — отдельный ответ: менеджеру надо его заполнить.
+ */
+export function tenderMatch(orderItems: unknown, otherItems: unknown): TenderMatch {
+    const own = orderItemKeys({ items: orderItems });
+    if (own.size === 0) return 'no_items';
+    return itemsIntersect(own, orderItemKeys({ items: otherItems })) ? 'same_items' : 'different_items';
+}
+
+async function orderItems(id: number): Promise<unknown> {
+    const { data } = await supabase.from('orders').select('items:raw_payload->items').eq('id', id).maybeSingle();
+    return (data as any)?.items ?? null;
+}
+
+const TENDER_CONFIRMED = 'подтверждено: дубль на тендер, тот же товар';
+
 function managerName(m: any): string {
     return [m?.first_name, m?.last_name].filter(Boolean).join(' ') || `#${m?.id}`;
 }
@@ -235,18 +260,26 @@ export async function reviewTransferRequest(params: {
             const { data: otherData } = await supabase.from('orders').select(ORDER_FIELDS).eq('id', otherRef.id).maybeSingle();
             const other = otherData as OrderRow | null;
             if (!other) { checked[n] = 'нет такого заказа'; continue; }
-            if (!sameClient(order, other, customerIds)) { checked[n] = 'другой клиент'; continue; }
+            const same = sameClient(order, other, customerIds);
+            let tender: TenderMatch | null = null;
+            if (!same) {
+                tender = tenderMatch(await orderItems(order.id), await orderItems(other.id));
+                if (tender === 'no_items') { checked[n] = 'другой клиент, а в вашем заказе не заполнен состав — сравнить товары не с чем'; continue; }
+                if (tender === 'different_items') { checked[n] = 'другой клиент, и общих позиций в составе нет'; continue; }
+            }
             if (Number(other.manager_id) !== Number(params.toManagerId)) {
                 const { data: m } = await supabase.from('managers').select('id, first_name, last_name').eq('id', other.manager_id).maybeSingle();
                 checked[n] = `ведёт ${m ? managerName(m) : 'другой менеджер'}`;
                 continue;
             }
-            checked[n] = 'подтверждено';
+            checked[n] = tender === 'same_items' ? TENDER_CONFIRMED : 'подтверждено';
         }
         evidence.order_ref = checked;
         const ok = Object.entries(checked).filter(([, v]) => v === 'подтверждено').map(([k]) => k);
+        const okTender = Object.entries(checked).filter(([, v]) => v === TENDER_CONFIRMED).map(([k]) => k);
         if (ok.length) confirmed.push(`заказ № ${ok.join(', ')} этого же клиента ведёт этот менеджер`);
-        else for (const [n, v] of Object.entries(checked)) refused.push(`заказ № ${n} — ${v}`);
+        if (okTender.length) confirmed.push(`дубль на тендер — тот же товар, что в заказе № ${okTender.join(', ')} этого менеджера`);
+        if (!ok.length && !okTender.length) for (const [n, v] of Object.entries(checked)) refused.push(`заказ № ${n} — ${v}`);
     }
 
     // 3. Уже работала с клиентом: разговоры или прошлые заказы.
