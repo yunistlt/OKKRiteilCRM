@@ -44,12 +44,14 @@ import {
 import {
     DEV_FACTS_PROMPT,
     DEV_LEAD,
+    DEV_POOL,
     DEV_SILENT,
     EV_DEV_CALL,
     EV_DEV_RESULT,
     devCardData,
     devHasDemand,
     devRoutingText,
+    devTalked,
     pickDevCall,
 } from '@/lib/sales-rop/voicebot-dev-rules';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
@@ -85,7 +87,7 @@ export async function prepareVoicebotDevDay(opts: { today: string; touchDays: nu
     const { data, error: rpcErr } = await supabase.rpc('sales_client_dev_bot_prepare', {
         p_day: opts.today,
         p_dev_ids: Array.from(await getClientDevManagerIds()),
-        p_limit: s.perDay,
+        p_limit: s.perDay * DEV_POOL,
         p_norepeat_days: NO_REPEAT_DAYS,
         p_touch_days: Math.max(0, Math.round(opts.touchDays)),
     });
@@ -102,6 +104,10 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
     if (!isWorkTime(now, missed.hours)) return { task: null, reason: 'нерабочее время' };
     const mskDate = new Date(now.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
     if (!isWorkingDay(mskDate, await loadWorkCalendar())) return { task: null, reason: 'нерабочий день' };
+
+    // Норма — разговоры, а не звонки: недозвоны в счёт не идут.
+    const talks = await talksToday(now);
+    if (talks >= s.perDay) return { task: null, reason: `на сегодня ${talks} разговоров — норма выполнена` };
 
     const { data, error } = await supabase
         .from('sales_client_insight')
@@ -303,6 +309,19 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
         }
     }
     return { ok: true };
+}
+
+/** Сколько разговоров со своими клиентами было сегодня (по Москве). */
+async function talksToday(now: Date): Promise<number> {
+    const from = new Date(`${todayMsk(now)}T00:00:00+03:00`).toISOString();
+    const { data, error } = await supabase
+        .from('sales_rop_now_event')
+        .select('outcome:payload->>outcome, dialog:payload->dialog')
+        .eq('kind', EV_DEV_RESULT)
+        .gte('created_at', from)
+        .limit(1000);
+    if (error) throw new Error(error.message);
+    return ((data ?? []) as any[]).filter((r) => devTalked(String(r.outcome ?? ''), r.dialog)).length;
 }
 
 const VASILISA = { name: 'Василиса (голосовой помощник)', role: 'bot' };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { devCardData, devHasDemand, devRoutingText, pickDevCall } from '@/lib/sales-rop/voicebot-dev-rules';
+import { devCardData, devHasDemand, devRoutingText, devTalked, pickDevCall } from '@/lib/sales-rop/voicebot-dev-rules';
 
 const hours = { from: 9, to: 18 };
 const now = new Date('2026-12-16T07:00:00Z'); // 10:00 МСК
@@ -59,5 +59,18 @@ describe('сырьё для шпаргалки к звонку', () => {
     it('без заказа — только название; без названия — ничего', () => {
         expect(devCardData(cand, null)).toMatchObject({ first: null, items: [], email: false });
         expect(devCardData({ client_name: ' ' }, null)).toBeNull();
+    });
+});
+
+describe('норма — разговоры, а не звонки', () => {
+    it('клиент ответил — разговор', () => {
+        expect(devTalked('hung_up', [{ who: 'bot', text: 'Алло?' }, { who: 'client', text: 'Слушаю' }])).toBe(true);
+        expect(devTalked('done', [{ who: 'client', text: 'Да' }])).toBe(true);
+    });
+    it('не дозвонились, автоответчик, тишина — не разговор', () => {
+        expect(devTalked('no_answer', [{ who: 'client', text: 'Абонент не отвечает' }])).toBe(false);
+        expect(devTalked('too_long', [{ who: 'client', text: 'Продолжаю вызов' }])).toBe(false);
+        expect(devTalked('hung_up', [{ who: 'bot', text: 'Алло?' }])).toBe(false);
+        expect(devTalked('silent', [])).toBe(false);
     });
 });

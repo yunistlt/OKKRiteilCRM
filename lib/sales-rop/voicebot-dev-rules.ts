@@ -1,7 +1,7 @@
 /**
  * Василиса звонит своим клиентам — чистые правила и тексты (владелец 15.12.2026):
  *   • отдельный от Ярослава список: юрлица, которых Анна ему не отдала;
- *   • 25 клиентов в день, каждому — один звонок;
+ *   • 25 разговоров в день (Андрей 22.12.2026: «25 разговоров, а не 25 звонков»), каждому клиенту — один звонок;
  *   • что-то нужно — соединяет с менеджером, первым — с менеджером клиента.
  * Связь с базой — `voicebot-dev.ts`.
  */
@@ -18,6 +18,18 @@ export type DevCallCandidate = {
     /** Смещение клиента от Москвы в часах; null — не известно. */
     shift: number | null;
 };
+
+/** Список на день — с запасом: из звонков до разговора доходит примерно каждый третий-четвёртый. */
+export const DEV_POOL = 4;
+
+/**
+ * Состоялся ли разговор: клиент ответил живым голосом. Не дозвонились, автоответчик, сбой — не разговор,
+ * в дневную норму не идут (Андрей 22.12.2026).
+ */
+export function devTalked(outcome: string, dialog: { who?: string; text?: string | null }[] | null | undefined): boolean {
+    if (['no_answer', 'failed', 'too_long', 'busy'].includes(outcome)) return false;
+    return (dialog ?? []).some((d) => d.who === 'client' && String(d.text ?? '').trim().length > 0);
+}
 
 /** Первый по списку, у кого сейчас рабочее время и есть номер для набора. */
 export function pickDevCall<T extends DevCallCandidate>(list: T[], now: Date, hours: { from: number; to: number }, spam: Set<string>): T | null {
