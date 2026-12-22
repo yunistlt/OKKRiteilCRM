@@ -4,7 +4,7 @@
  * Повтор с тем же requestId второго сообщения не создаёт.
  */
 export async function sendTsehChat(p: {
-    /** Фамилия или ФИО сотрудника, как в ЦехУспехе. */
+    /** Название общего чата или фамилия сотрудника, как в ЦехУспехе. В общем чате должна состоять учётка Claude. */
     recipient: string;
     text: string;
     requestId: string;

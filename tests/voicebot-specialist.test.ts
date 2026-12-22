@@ -49,7 +49,7 @@ describe('сообщение специалисту', () => {
     const base = { service: 'shipping' as const, phone: '+7 345 239-43-45', at: '2026-12-22T04:22:57Z', order: { number: '900760', customer: 'ООО «Оптунас»', managerId: 98 } };
     it('вопрос назван', () => {
         const t = specialistMessage({ ...base, facts: { kind: 'question', summary: 'Когда можно забрать шкаф?', name: 'Юлия' } as any });
-        expect(t).toContain('07:22 МСК');
+        expect(t).toContain('07:22 МСК, соединить с логистом не получилось');
         expect(t).toContain('Заказ: 900760, ООО «Оптунас»');
         expect(t).toContain('Вопрос: Когда можно забрать шкаф?');
     });
