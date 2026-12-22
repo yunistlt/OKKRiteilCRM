@@ -32,17 +32,14 @@ function itemsWithoutCode(items: ProductionItem[]): string[] {
 }
 
 /**
- * ИНН заказчика — 10 цифр у организации, 12 у предпринимателя, 9 — УНП Беларуси.
- *
- * ЦехУспех ищет заказчика только по ИНН: завод работает с юрлицами, и дубли по
- * ИНН там запрещены. Без ИНН заказ туда не заведётся, поэтому говорим об этом
- * менеджеру сразу, а не после отказа (согласовано 04.10.2026).
+ * Заказ без правильного ИНН раньше в очередь не вставал, и оплаченный заказ терялся:
+ * причину видел только тот, кто менял статус руками, а разнос оплат — никто.
+ * Распоряжение владельца 22.12.2026: заказ уходит в ЦехУспех в любом случае. Там он
+ * заводится без заказчика, с пометкой и сообщением в чат «Производство», а когда ИНН
+ * внесут в карточку клиента — дозаполняется сам (`tseh-push.ts`).
  */
-function innProblem(raw: unknown): string | null {
-    if (hasValidInn(raw)) return null;
-    return 'У заказчика нет корректного ИНН. ЗМК работает только с юрлицами — '
-        + 'заполните ИНН в карточке клиента и передайте заказ заново.';
-}
+const NO_INN_WARNING = 'Заказ ушёл в ЦехУспех без заказчика: у клиента нет правильного ИНН. '
+    + 'Заполните ИНН в карточке клиента — заказчик в ЦехУспехе подставится сам.';
 
 /**
  * Адрес фото или карточки товара в том виде, в каком его принимает ЦехУспех.
@@ -100,6 +97,12 @@ export async function productionItems(orderId: number): Promise<ProductionItem[]
     }));
 }
 
+/** Часть данных не собралась: пишем в журнал и отдаём пусто, заказ это не останавливает. */
+const lost = (orderNumber: string, what: string) => (e: unknown) => {
+    console.error(`[tseh-outbox] заказ ${orderNumber}: не собрались ${what}:`, e instanceof Error ? e.message : e);
+    return null;
+};
+
 /** Кладёт заказ в очередь на производство. Не бросает: сбой не должен ломать смену статуса. */
 export async function queueOrderForProduction(orderId: number): Promise<OutboxResult> {
     try {
@@ -122,7 +125,9 @@ export async function queueOrderForProduction(orderId: number): Promise<OutboxRe
 
         // Состав, заказчик и сроки собираем тем же кодом, что готовит счёт —
         // чтобы производство видело ровно то, что видит клиент в документах.
-        const data = await orderDocumentData(Number((order as any).order_id), null);
+        // Не собралось — заказ всё равно встаёт в очередь с тем, что есть: недостающее
+        // дошлёт следующий проход отправки.
+        const data = await orderDocumentData(Number((order as any).order_id), null).catch(lost(orderNumber, 'документы'));
         const payload: any = (order as any).raw_payload || {};
 
         let managerName: string | null = data?.managerName ?? null;
@@ -135,12 +140,10 @@ export async function queueOrderForProduction(orderId: number): Promise<OutboxRe
             managerName = [(manager as any)?.last_name, (manager as any)?.first_name].filter(Boolean).join(' ') || null;
         }
 
-        const items = await productionItems(Number((order as any).order_id));
+        const items = (await productionItems(Number((order as any).order_id)).catch(lost(orderNumber, 'состав'))) ?? [];
 
         // ИНН спрашиваем там же, где его правит менеджер — в карточке клиента.
-        const customerInn = (await orderInn(Number((order as any).order_id))) || data?.payerInn || null;
-        const problem = innProblem(customerInn);
-        if (problem) return { queued: false, reason: problem };
+        const customerInn = (await orderInn(Number((order as any).order_id)).catch(lost(orderNumber, 'ИНН'))) || data?.payerInn || null;
 
         const { error } = await supabase.from('tseh_production_outbox').insert({
             order_number: orderNumber,
@@ -168,7 +171,7 @@ export async function queueOrderForProduction(orderId: number): Promise<OutboxRe
             // В цех уходит ТОЛЬКО то, что менеджер написал во вкладке «Для производства»
             // (решение владельца 04.10.2026). Комментарий менеджера по заказу туда больше не
             // передаём: там бывает внутренняя кухня — согласования и договорённости по цене.
-            manager_comment: await productionComment(orderNumber),
+            manager_comment: await productionComment(orderNumber).catch(lost(orderNumber, 'комментарий')),
         });
 
         if (error) {
@@ -177,12 +180,13 @@ export async function queueOrderForProduction(orderId: number): Promise<OutboxRe
         }
 
         const noCode = itemsWithoutCode(items);
-        const warning = noCode.length
+        const itemsWarning = noCode.length
             ? `Производство не опознает ${noCode.length} ${noCode.length === 1 ? 'позицию' : 'позиции'}: `
               + `${noCode.slice(0, 3).join('; ')}${noCode.length > 3 ? '…' : ''}. `
               + 'Товара нет в каталоге сайта — технолог будет подбирать изделие вручную. '
               + 'Проверьте, что в заказе выбран товар из каталога, а не архивный.'
-            : undefined;
+            : null;
+        const warning = [hasValidInn(customerInn) ? null : NO_INN_WARNING, itemsWarning].filter(Boolean).join(' ') || undefined;
 
         return { queued: true, alreadyQueued: false, warning };
     } catch (e: any) {
