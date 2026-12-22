@@ -34,6 +34,8 @@ const Body = z.object({
     endedAt: z.string().datetime().optional(),
     /** Добавочный менеджера, который взял трубку при соединении. */
     answeredBy: z.string().regex(/^[0-9a-z]{1,10}$/).optional(),
+    /** Входящий: с каким специалистом Василиса пыталась соединить. */
+    service: z.enum(['complaint', 'shipping']).optional(),
 });
 
 /** Голосовой бот возвращает итог звонка по задаче (см. claim). */

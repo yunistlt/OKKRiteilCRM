@@ -269,6 +269,9 @@ from sales_client_insight where dev_bot_on = current_date order by dev_bot_rank;
 | Разговор GPT-Live; соединить — `.transfer`, Asterisk звонит 25 с; не взяли — обратно к боту (`[voicebot-in]`, не больше 2 переводов), история в `tasks/<uuid>.state.json` | `bot.py` (`LiveCall`, `inbound_finish`) |
 | Подсказки по ходу: реплика клиента → `/api/telphin/voicebot/knowledge` → `match_dialog_knowledge` | `bot.py` `knowledge` |
 | Итог → `/api/telphin/voicebot/result` → `saveInboundResult`: заявка / сообщение менеджеру / спам, событие `inbound_bot_result` | `lib/sales-rop/voicebot-inbound.ts` |
+| Логист / рекламации (22.12.2026): не их часы (`voicebot_specialist_hours`, МСК) или на другой линии — не переводит, спрашивает, что передать. Разговор не состоялся (и клиент молча отключился) → решение `notify_specialist`, сообщение в чат ЦехУспеха `POST /api/external/okk/chat` (`voicebot_*_chat`); не принял — менеджеру заказа | `lib/sales-rop/voicebot-specialist.ts`, `lib/tseh-chat.ts`, `inbound.py` `away`, `bot.py` `away_routes` |
 | Пока идёт входящий, диспетчер исходящих не начинает (метка `tasks/<uuid>.inbound`) | `dispatch.py` |
+
+22.12.2026: первый звонок обрывался через 3 с — канал до GPT открывался во время гудков, а разговор на нём не запускался (сломано 21.12). Починено в `bot.py`; отказ OpenAI (нет денег на счёте) теперь сразу переключает на обычный голос, без 10 с тишины. На сервере стоит с 22.12, прежние файлы — `*.before-spec1222`.
 
 Выключить: настройка «Василиса принимает все входящие» — звонки сразу идут как раньше. Журнал: `journalctl -u okk-voicebot` (строки «входящий …», «итог входящего …»).

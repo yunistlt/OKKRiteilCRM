@@ -603,6 +603,11 @@ class Call:
             exts = [str(self.task_info["extension"])]
         return [str(e) for e in exts if str(e).strip()]
 
+    def away_routes(self) -> set:
+        """Специалисты не на линии: вид и добавочный (по имени Василиса соединяет добавочным)."""
+        gone = {k: v for k, v in (self.task_info.get("specialists") or {}).items() if v.get("available") is False}
+        return set(gone) | {str(v["ext"]) for v in gone.values() if v.get("ext")}
+
     def person(self) -> str:
         """Имя, если соединяем с конкретным человеком: route — его добавочный."""
         return next((str(m.get("name") or "") for m in self.task_info.get("staff") or [] if str(m.get("ext")) == self.route), "")
@@ -796,6 +801,9 @@ def inbound_finish(call_id: str, task: dict, segment: int, transferring: bool, d
         body = {"taskId": int(task["id"]), "outcome": outcome, "seconds": float(state.get("seconds") or data.get("seconds") or 0),
                 "facts": {k: str(v)[:900] for k, v in (data.get("facts") or {}).items() if v},
                 "dialog": [d for d in state.get("log") or [] if d.get("who") in ("bot", "client") and d.get("text")][:200]}
+        asked = next((x for x in reversed(state.get("tried") or []) if x in ("shipping", "complaint")), "")
+        if asked:  # соединяли с логистом / рекламациями — им ОКК и напишет, если разговор не состоялся
+            body["service"] = asked
         if state.get("gpt"):
             body["gpt"] = {"model": state.get("model") or "gpt-live-1.1", "seconds": float(state["gpt"])}
         if re.fullmatch(r"[0-9a-z]{1,10}", answered or ""):
@@ -881,6 +889,11 @@ class LiveCall(Call):
                         for x in state.get("log") or [] if x.get("who") in ("bot", "client") and x.get("text")]
                 hint = (f"Ты соединяла клиента ({tried or 'с менеджером'}), но там {why}. Клиент снова на линии с тобой. Скажи коротко, "
                         "что сейчас не получилось соединить, и спроси, чем можешь помочь сама. С тем, кто не ответил, больше не соединяй.")
+                if tried in ("shipping", "complaint"):
+                    hint = (f"Ты соединяла клиента {'с логистом' if tried == 'shipping' else 'со специалистом по рекламациям'}, но там {why}. "
+                            "Клиент снова на линии с тобой. Скажи коротко, что сейчас не получилось соединить, и сразу спроси, какой у него вопрос: "
+                            "ты передашь, и ему перезвонят. Потом узнай, как обращаться и на этот ли номер перезвонить. "
+                            "С тем, кто не ответил, больше не соединяй.")
                 if len(state.get("tried") or []) >= INBOUND_TRIES:
                     hint += " Больше ни с кем не соединяй: выясни, что нужно, скажи, что передашь менеджеру, и попрощайся."
                 live = Live((ROOT / "openai.key").read_text().strip(), conf["prompt"], "", conf.get("voice") or "")
@@ -893,8 +906,8 @@ class LiveCall(Call):
                     print("заранее не подключился:", type(e).__name__, flush=True)
                 if "next" in warm:
                     warm["next"].add_done_callback(lambda j: None if j.cancelled() or j.exception() else asyncio.ensure_future(j.result().stop()))
-            if not live:
-                live = live_for(conf)
+            if not segment:  # канал мог открыться заранее, но сам разговор начинаем здесь — всегда
+                live = live or live_for(conf)
                 await live.start()  # трубку уже сняли: Asterisk отдаёт звонок боту только после ответа
                 if inbound:  # позвонили нам: отвечает сразу, «алло» не ждёт
                     live.first = False
@@ -923,7 +936,7 @@ class LiveCall(Call):
                 await live.tick()
                 if live.outcome:
                     self.route = self.live_route(live)
-                    if live.transfer and inbound and (self.route in (state.get("tried") or []) or len(state.get("tried") or []) >= INBOUND_TRIES
+                    if live.transfer and inbound and (self.route in self.away_routes() or self.route in (state.get("tried") or []) or len(state.get("tried") or []) >= INBOUND_TRIES
                                                       or not await asyncio.to_thread(free_extensions, self.transfer_exts())):
                         # входящий: соединить нельзя — не прощается, а помогает сама
                         live.log.append({"who": "note", "text": "соединить не вышло", "t": live.t()})
