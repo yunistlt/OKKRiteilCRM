@@ -24,6 +24,8 @@ import { clientRelationKey, saveContactNote, todayMsk } from '@/lib/client-conta
 import { createBotDevLead } from '@/lib/retailcrm/leads';
 import { NO_REPEAT_DAYS } from '@/lib/sales-rop/client-dev-plan';
 import { localToday } from '@/lib/sales-rop/local-day';
+import { loadWrongPhones, setWrongPhone } from '@/lib/own-crm/wrong-phone';
+import { writeClientHistory } from '@/lib/own-crm/client-history';
 import { addEvent, loadMissedSettings, spamMarkOf } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isWorkTime } from '@/lib/sales-rop/missed-calls-rules';
 import { enqueueVasilisaLetter } from '@/lib/sales-rop/vasilisa-letter';
@@ -52,6 +54,8 @@ import {
     devHasDemand,
     devRoutingText,
     devTalked,
+    devPhoneFailed,
+    nextDevPhone,
     pickDevCall,
 } from '@/lib/sales-rop/voicebot-dev-rules';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
@@ -171,9 +175,19 @@ export async function claimDevBotCall(now = new Date()): Promise<BotClaim> {
     if (freshErr) throw new Error(freshErr.message);
     if (fresh?.length) return { task: null, reason: 'у клиента сегодня новый заказ — пропускаем' };
 
+    // Номер — первый ещё не пробованный: прошлый звонок не удался — звоним по следующему из карточки.
+    const phone = nextDevPhone(
+        await clientPhones(cards, pick.phone),
+        await failedPhones(pick.clientKey, now),
+        (await Promise.all(cards.map((c) => loadWrongPhones(c)))).flat(),
+    );
+    if (!phone) {
+        if (cards[0]) await markNoWorkingPhone(cards[0]);
+        return { task: null, reason: 'у клиента не осталось рабочих номеров — отмечен в карточке' };
+    }
+
     const staff = await loadStaff();
     const colleague = await managerName(Number(pick.order?.manager_id));
-    const phone = pick.phone as string;
     const dial = dialNumber(phone) as string;
     const name = pick.candidate.client_name ? String(pick.candidate.client_name).replace(/\s+/g, ' ').trim() : null;
     const id = await addEvent(EV_DEV_CALL, managerId, now.toISOString(), null, {
@@ -269,6 +283,9 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
         ended_at: endedAt,
     });
 
+    // Номер не сработал — следующий номер клиента, а если номеров не осталось — пометка в карточке (Андрей 22.12.2026).
+    if (devPhoneFailed(input.outcome, input.dialog as any, facts)) await afterFailedPhone(p, clientId, facts, now);
+
     // Договорились, когда созвониться, — дата в карточку, как у менеджера (владелец 21.12.2026).
     // Заявки нет и «не звоните» не просил: иначе клиентом занимается менеджер или звонить не нужно.
     if (clientId > 0 && !facts.stop && !devHasDemand(input.outcome, facts)) await saveCallbackDate(clientId, facts, now);
@@ -309,6 +326,67 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
         }
     }
     return { ok: true };
+}
+
+/** Все номера клиента: из заказа, по которому звоним, затем контактные лица и прочие заказы карточек. */
+async function clientPhones(cards: number[], first: string | null): Promise<string[]> {
+    const out: string[] = first ? [first] : [];
+    if (!cards.length) return out;
+    const { data: links, error } = await supabase.from('client_contacts').select('contact_id, orders_count').in('client_id', cards).order('orders_count', { ascending: false }).limit(50);
+    if (error) throw new Error(error.message);
+    const ids = ((links ?? []) as any[]).map((l) => Number(l.contact_id)).filter((x) => x > 0);
+    if (ids.length) {
+        const { data: people, error: pErr } = await supabase.from('customers').select('id, phones').in('id', ids);
+        if (pErr) throw new Error(pErr.message);
+        const byId = new Map(((people ?? []) as any[]).map((x) => [Number(x.id), x]));
+        for (const id of ids) for (const ph of ((byId.get(id) as any)?.phones ?? []) as any[]) out.push(String(ph?.number ?? ph ?? ''));
+    }
+    const { data: orders, error: oErr } = await supabase.from('orders').select('phone').in('customer_id', cards).not('phone', 'is', null).order('created_at', { ascending: false }).limit(50);
+    if (oErr) throw new Error(oErr.message);
+    for (const o of (orders ?? []) as any[]) out.push(String(o.phone));
+    return out;
+}
+
+/** Номера клиента, по которым Василиса уже звонила неудачно за последние 90 дней. */
+async function failedPhones(clientKey: string, now: Date): Promise<string[]> {
+    const { data, error } = await supabase
+        .from('sales_rop_now_event')
+        .select('outcome:payload->>outcome, dialog:payload->dialog, facts:payload->facts, phone_key:payload->>phone_key')
+        .eq('kind', EV_DEV_RESULT)
+        .eq('payload->>client_key', clientKey)
+        .gte('created_at', new Date(now.getTime() - NO_REPEAT_DAYS * 864e5).toISOString())
+        .limit(100);
+    if (error) throw new Error(error.message);
+    return ((data ?? []) as any[]).filter((r) => r.phone_key && devPhoneFailed(String(r.outcome ?? ''), r.dialog, r.facts)).map((r) => String(r.phone_key));
+}
+
+/** «Нет рабочего телефона» в истории карточки: все номера перепробованы. Дальше — поиск номеров по ИНН. */
+async function markNoWorkingPhone(clientId: number): Promise<void> {
+    await writeClientHistory(clientId, [{ field: 'Нет рабочего телефона', oldValue: null, newValue: 'Василиса не дозвонилась ни по одному номеру карточки' }], VASILISA);
+}
+
+/** Звонок не удался: «не туда попали» — номер в «не тот номер»; есть другой номер — клиент снова в списке, в конце. */
+async function afterFailedPhone(p: any, clientId: number, facts: BotResultInput['facts'], now: Date): Promise<void> {
+    if (facts?.kind === 'wrong' && clientId > 0 && p.phone) await setWrongPhone(clientId, String(p.phone), true, VASILISA);
+    const cards = ((p.card_ids ?? []) as any[]).map(Number).filter((x) => x > 0);
+    const { data: row } = await supabase.from('sales_client_insight').select('dev_candidate, dev_bot_rank').eq('client_key', p.client_key).maybeSingle();
+    const first = (row as any)?.dev_candidate?.last_order_id
+        ? ((await supabase.from('orders').select('phone').eq('order_id', Number((row as any).dev_candidate.last_order_id)).maybeSingle()).data as any)?.phone ?? null
+        : null;
+    const next = nextDevPhone(
+        await clientPhones(cards, first),
+        await failedPhones(String(p.client_key), now),
+        (await Promise.all(cards.map((c) => loadWrongPhones(c)))).flat(),
+    );
+    if (next) {
+        const { error } = await supabase
+            .from('sales_client_insight')
+            .update({ dev_bot_called_at: null, dev_bot_rank: Number((row as any)?.dev_bot_rank ?? 0) + 1000 })
+            .eq('client_key', p.client_key);
+        if (error) throw new Error(error.message);
+    } else if (clientId > 0) {
+        await markNoWorkingPhone(clientId);
+    }
 }
 
 /** Сколько разговоров со своими клиентами было сегодня (по Москве). */

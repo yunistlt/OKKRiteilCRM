@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { devCardData, devHasDemand, devRoutingText, devTalked, pickDevCall } from '@/lib/sales-rop/voicebot-dev-rules';
+import { devCardData, devHasDemand, devPhoneFailed, devRoutingText, devTalked, nextDevPhone, pickDevCall } from '@/lib/sales-rop/voicebot-dev-rules';
 
 const hours = { from: 9, to: 18 };
 const now = new Date('2026-12-16T07:00:00Z'); // 10:00 МСК
@@ -72,5 +72,21 @@ describe('норма — разговоры, а не звонки', () => {
         expect(devTalked('too_long', [{ who: 'client', text: 'Продолжаю вызов' }])).toBe(false);
         expect(devTalked('hung_up', [{ who: 'bot', text: 'Алло?' }])).toBe(false);
         expect(devTalked('silent', [])).toBe(false);
+    });
+});
+
+describe('неудачный номер — звоним по следующему', () => {
+    it('неудача: не взяли, никто не заговорил, «не туда попали»', () => {
+        expect(devPhoneFailed('no_answer', [])).toBe(true);
+        expect(devPhoneFailed('hung_up', [{ who: 'bot', text: 'Алло?' }])).toBe(true);
+        expect(devPhoneFailed('done', [{ who: 'client', text: 'Это не та компания' }], { kind: 'wrong' })).toBe(true);
+        expect(devPhoneFailed('done', [{ who: 'client', text: 'Слушаю' }], { kind: 'unknown' })).toBe(false);
+    });
+    it('следующий номер — без пробованных и «не тот номер», без повторов', () => {
+        const phones = ['+7 (927) 111-11-11', '89271111111', '+79272222222', '+79273333333'];
+        expect(nextDevPhone(phones, [], [])).toBe('+7 (927) 111-11-11');
+        expect(nextDevPhone(phones, ['9271111111'], [])).toBe('+79272222222');
+        expect(nextDevPhone(phones, ['9271111111'], ['9272222222'])).toBe('+79273333333');
+        expect(nextDevPhone(phones, ['9271111111', '9273333333'], ['9272222222'])).toBeNull();
     });
 });

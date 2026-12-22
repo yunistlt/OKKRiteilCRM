@@ -31,6 +31,29 @@ export function devTalked(outcome: string, dialog: { who?: string; text?: string
     return (dialog ?? []).some((d) => d.who === 'client' && String(d.text ?? '').trim().length > 0);
 }
 
+/**
+ * Номер не сработал: не дозвонились, автоответчик, никто не заговорил или «не туда попали».
+ * Тогда клиенту звоним по следующему номеру из карточки (Андрей 22.12.2026).
+ */
+export function devPhoneFailed(outcome: string, dialog: { who?: string; text?: string | null }[] | null | undefined, facts?: BotFacts | null): boolean {
+    return facts?.kind === 'wrong' || !devTalked(outcome, dialog);
+}
+
+const tenDigits = (v: unknown) => String(v ?? '').replace(/\D/g, '').slice(-10);
+
+/** Следующий номер клиента: по порядку, без уже набранных неудачно и отмеченных «не тот номер». */
+export function nextDevPhone(phones: unknown[], tried: string[], wrong: string[]): string | null {
+    const skip = new Set([...tried, ...wrong].map(tenDigits));
+    const seen = new Set<string>();
+    for (const p of phones) {
+        const key = tenDigits(p);
+        if (key.length !== 10 || seen.has(key)) continue;
+        seen.add(key);
+        if (!skip.has(key) && dialNumber(String(p))) return String(p);
+    }
+    return null;
+}
+
 /** Первый по списку, у кого сейчас рабочее время и есть номер для набора. */
 export function pickDevCall<T extends DevCallCandidate>(list: T[], now: Date, hours: { from: number; to: number }, spam: Set<string>): T | null {
     return [...list]
