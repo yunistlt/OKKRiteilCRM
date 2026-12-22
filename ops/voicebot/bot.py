@@ -691,7 +691,8 @@ WARM_FRESH = 20  # простаивающий канал могут закрыт
 def live_for(conf: dict):
     from live import Live
     return Live((ROOT / "openai.key").read_text().strip(), conf["prompt"], conf["opening"], conf.get("voice") or "",
-                start_after=float(conf.get("start_after") or 1.8), first=True)
+                start_after=float(conf.get("start_after") or 1.8), first=True,
+                eagerness=conf.get("eagerness") or "")
 
 
 async def warmer():

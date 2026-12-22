@@ -22,7 +22,7 @@ BYE = re.compile(r"до\s+свидани|всего\s+(?:вам\s+)?(?:добр�
 CONNECT = re.compile(r"(?:сейчас|минутку|секунду)[^.?!]{0,25}соедин(?:ю|яю)|соедин(?:ю|яю)\s+(?:вас\s+)?с\s+менеджер", re.I)
 # Живого человека тут не будет — кладём трубку. Обычное меню сюда не входит: за ним ждём человека.
 DEAD = re.compile(r"оставьте\s+(?:ваше\s+)?сообщение|после\s+(?:звукового\s+)?сигнала|абонент\S*\s+(?:\S+\s+)?(?:не\s+может|недоступ"
-                  r"|занят|не\s+отвечает)|голосов\S*\s+помощник\s+абонента|время\s+ожидания\s+ввода", re.I)
+                  r"|занят|не\s+отвечает|не\s+бер[её]т)|попробуйте\s+перезвонить\s+позднее|голосов\S*\s+помощник\s+абонента|время\s+ожидания\s+ввода", re.I)
 
 
 class Live:
@@ -33,10 +33,13 @@ class Live:
     RESTART = ("Связь на пару секунд прервалась, разговор уже идёт. Не здоровайся заново. Свою последнюю фразу клиент мог не дослушать: "
                "коротко повтори её и слушай.")
 
-    def __init__(self, key: str, prompt: str, opening: str, voice: str = "", start_after: float = 1.8, first: bool = False):
+    def __init__(self, key: str, prompt: str, opening: str, voice: str = "", start_after: float = 1.8, first: bool = False,
+                 eagerness: str = ""):
         self.key, self.prompt, self.opening, self.voice = key, prompt, opening, voice or VOICE
         self.model = MODEL
         self.start_after, self.first = start_after, first
+        # Как скоро отвечать, когда человек замолчал: low | medium (по умолчанию у OpenAI) | high. Только при начале сессии.
+        self.eagerness = eagerness if eagerness in ("low", "medium", "high") else ""
         self.out = bytearray()        # звук Василисы, который ещё не прозвучал
         self.log: list[dict] = []     # {"who": "bot"|"client", "text", "t"}
         self.outcome = ""             # done | silent | no_answer | too_long | failed
@@ -85,6 +88,8 @@ class Live:
         session = {"model": MODEL, "instructions": self.prompt,
                    "audio": {"format": {"type": "audio/pcma", "rate": 8000}, "output": {"voice": self.voice}},
                    "delegation": {"type": "client"}}
+        if self.eagerness:
+            session["speech_eagerness"] = self.eagerness
         hints = hints or ([{"role": "developer", "text": self.opening}] if self.opening else [])
         if hints:
             session["input"] = [{"type": "message", "role": h["role"], "content": [
