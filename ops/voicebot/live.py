@@ -21,6 +21,7 @@ SILENCE = b"\x00" * FRAME
 BYE = re.compile(r"до\s+свидани|всего\s+(?:вам\s+)?(?:доброго|хорошего)|хорошего\s+(?:вам\s+)?дня", re.I)
 CONNECT = re.compile(r"(?:сейчас|минутку|секунду)[^.?!]{0,25}соедин(?:ю|яю)|соедин(?:ю|яю)\s+(?:вас\s+)?с\s+менеджер", re.I)
 # Живого человека тут не будет — кладём трубку. Обычное меню сюда не входит: за ним ждём человека.
+HELLO_AT = (3.0, 6.0, 10.0)  # «Алло?», «Алло?», отбой — пока клиент не заговорил
 DEAD = re.compile(r"оставьте\s+(?:ваше\s+)?сообщение|после\s+(?:звукового\s+)?сигнала|абонент\S*\s+(?:\S+\s+)?(?:не\s+может|недоступ"
                   r"|занят|не\s+отвечает|не\s+бер[её]т)|попробуйте\s+перезвонить\s+позднее|голосов\S*\s+помощник\s+абонента|время\s+ожидания\s+ввода", re.I)
 
@@ -48,6 +49,7 @@ class Live:
         self.usage: dict = {}
         self.spent = 0.0              # секунды прежних сессий: после обрыва связи счётчик OpenAI начинается заново
         self.ready = asyncio.Event()
+        self.hellos = 0               # сколько раз сказала «Алло?» в тишину
         self.t0 = time.monotonic()
         self.heard = self.spoke = 0.0  # когда последний раз говорил клиент и когда звучала она
         self.nudged = 0.0  # когда подсказывали продолжить
@@ -207,9 +209,16 @@ class Live:
             else:
                 self.repair = asyncio.create_task(self.restart())
             return
-        if self.first and not self.log and now > self.start_after:
-            self.first = False  # сняли трубку и молчат — начинаем сами
-            await self.say_hidden("Трубку сняли и молчат. Начни разговор сейчас первой фразой.")
+        if self.first:
+            # Как человек: ждём голос клиента. Молчат — «Алло?» на 3-й и 6-й секунде, дальше тишина — отбой.
+            if any(x["who"] == "client" and x["text"].strip() for x in self.log):
+                self.first = False
+            elif now > HELLO_AT[min(self.hellos, len(HELLO_AT) - 1)]:
+                if self.hellos >= len(HELLO_AT) - 1:
+                    self.outcome = "no_answer"
+                    return
+                self.hellos += 1
+                await self.say_hidden("Клиент ещё молчит. Скажи сейчас только одно слово: «Алло?» — и жди. Больше ничего не говори.")
         client = " ".join(x["text"] for x in self.log if x["who"] == "client")
         if DEAD.search(client):
             self.outcome = "no_answer"
