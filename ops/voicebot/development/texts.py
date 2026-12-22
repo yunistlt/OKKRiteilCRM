@@ -2,6 +2,7 @@
 from __future__ import annotations
 import datetime
 import json
+import re
 from pathlib import Path
 
 DEV = Path(__file__).parent
@@ -37,6 +38,23 @@ def future_date(iso: str) -> str:
         d = d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else d.replace(year=d.year + 1, day=28)
     return d.isoformat()
 
+# Звоним в организацию: сначала убеждаемся, что попали туда (Андрей 22.12.2026), потом просим человека.
+LEGAL = {"ООО", "АО", "ПАО", "ЗАО", "ОАО", "ПКФ", "ИП", "НСК", "СЦ", "предприятие"}
+
+
+def org(card: dict) -> str:
+    """Как назвать организацию вслух: «компания «Ассистент»», «санаторий «Сестрорецкий курорт»», без ООО и АО."""
+    if card.get("org"):
+        return card["org"]
+    head = card["who"].split(". ")[0]
+    part = head.split(", ", 1)[1] if ", " in head else head
+    m = re.match(r"(.*?)«(.+)»", part)
+    if not m:
+        return part
+    kind = [w for w in m.group(1).split() if w not in LEGAL]
+    return (" ".join(kind) if kind else "компания") + f" «{m.group(2)}»"
+
+
 def build(card: dict) -> dict:
     """card: who, call (как обратиться), accusative (кого позвать), took (по чему работали), forgot, email."""
     v = {
@@ -65,7 +83,8 @@ def build_live(card: dict, staff: list[dict] | None = None) -> dict:
     """Тот же звонок для живого голоса (live.py): без готовых реплик, модель ведёт разговор сама."""
     v = {
         "card": card["who"],
-        "opening": f"Алло, добрый день! Это компания ЗМК. {card['accusative']} можно услышать?",
+        "opening": f"Алло, добрый день! Это {org(card)}?",
+        "ask": f"Это компания ЗМК. {card['accusative']} можно услышать?",
         "remember": f"{card['call']}, это Василиса. Мы с вами как-то работали по {card['took']}, помните?",
         "forgot": card["forgot"],
         "colleague": (f"С ним раньше работал наш менеджер: {card['colleague']}. Упомяни по имени, без фамилии, в нужном падеже: "
