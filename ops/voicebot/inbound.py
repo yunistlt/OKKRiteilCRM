@@ -115,8 +115,15 @@ def build(task: dict) -> dict:
     prompt = PROMPT.read_text().replace("{who}", who).replace("{first}", first).replace("{transfer_rule}", rule)
     hint = f"Трубку уже сняли: человек сам позвонил нам на завод и ждёт. Сразу, без паузы, скажи первую фразу: {first}"
     lead = ("Звонок вашего клиента" if owner else "Входящий звонок") + ", приняла Василиса"
+    # Запасной голос: те же правила — кого нет на линии, с тем не соединяем, а узнаём вопрос.
+    greeting, plain = f"{hello} Слушаю вас.", PLAIN
+    if absent:
+        plain += ("\nСЕЙЧАС НЕ НА ЛИНИИ: " + ", ".join(SPECIALIST[k] for k in absent) + ". С ними не соединяй. Узнай по одному вопросу: что передать, "
+                  "как обращаться, на этот ли номер перезвонить. Потом: «Записала, передам, вам перезвонят. Всего доброго!» — end=true, transfer=false.")
+    if service in absent:
+        greeting = first.split("«", 1)[1].split("»", 1)[0]
     return {"live": {"prompt": prompt, "opening": hint, "start_after": 0.3}, "facts": FACTS, "lead": lead,
-            "greeting": "Здравствуйте, компания ЗМК, меня зовут Василиса. Слушаю вас.", "prompt": PLAIN}
+            "greeting": greeting, "prompt": plain}
 
 
 def prepare(call_id: str, caller: str):
