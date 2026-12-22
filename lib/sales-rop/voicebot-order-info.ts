@@ -3,9 +3,9 @@
  * (владелец 22.12.2026, тестово): статус и даты из ЦехУспеха, с оговоркой
  * «ориентировочно, по тому, что вижу в системе».
  *
- * Дату отгрузки называем, только когда она согласована производством:
- * Orders.PlanDateReadyDelivery. Срок из договора (DatePlanDelivery) стоит уже у
- * нового заказа и согласованной датой не считается.
+ * Источник — вкладка «Доставка» карточки заказа ЦехУспеха (владелец показал её
+ * 22.12.2026): транспортная компания, накладная, «Дата предполагаемой отгрузки» —
+ * это Orders.DatePlanDelivery. Пусто — дату не называем.
  *
  * Сервер Василисы ждёт ответа ОКК 4 с, пока у клиента идут гудки, поэтому на
  * ЦехУспех — не больше ORDER_INFO_TIMEOUT_MS; не успели — звонок идёт как раньше.
@@ -18,12 +18,13 @@ export const ORDER_INFO_TIMEOUT_MS = 1500;
 
 export type TsehOrderFacts = {
     status: string | null;
-    /** Согласованная производством дата готовности к отгрузке. */
-    planReady: string | null;
+    /** «Дата предполагаемой отгрузки» со вкладки «Доставка». */
+    planShip: string | null;
     /** Фактически готов к отгрузке. */
     ready: string | null;
     /** Фактически отгружен. */
     shipped: string | null;
+    transport: string | null;
     wayBill: string | null;
     pickup: boolean;
 };
@@ -46,18 +47,24 @@ export function orderInfoText(orderNumber: string, f: TsehOrderFacts | null, now
     const lines: string[] = [];
     const shipped = sayDate(f.shipped, now);
     const ready = sayDate(f.ready, now);
-    const plan = sayDate(f.planReady, now);
+    const plan = sayDate(f.planShip, now);
+    const transport = f.transport ? `Транспортная компания: ${f.transport}.` : null;
     if (shipped) {
         lines.push(`Заказ отгружен ${shipped}.`);
+        if (transport) lines.push(transport);
         if (f.wayBill) lines.push(`Номер накладной транспортной компании: ${f.wayBill}.`);
     } else if (ready) {
         lines.push(`Заказ готов к отгрузке с ${ready}.`);
-        lines.push(f.pickup ? 'Доставка — самовывоз из Тольятти.' : 'Когда заберёт транспортная компания — в системе не видно, это скажет логист.');
+        if (plan) lines.push(`Дата предполагаемой отгрузки: ${plan}.`);
+        if (transport) lines.push(transport);
+        if (f.pickup) lines.push('Доставка — самовывоз из Тольятти.');
+        else if (!plan) lines.push('Когда заберёт транспортная компания — в системе не видно, это скажет логист.');
     } else {
         if (f.status) lines.push(`Статус заказа: «${f.status}».`);
         lines.push(plan
-            ? `Согласованная дата готовности к отгрузке: ${plan}.`
-            : 'Дата отгрузки ещё не согласована: называть её нельзя, её скажет логист.');
+            ? `Дата предполагаемой отгрузки: ${plan}.`
+            : 'Дата отгрузки в системе не стоит: называть её нельзя, её скажет логист.');
+        if (transport) lines.push(transport);
         if (f.pickup) lines.push('Доставка — самовывоз из Тольятти.');
     }
     return lines.length ? `Заказ №${orderNumber}. ${lines.join(' ')}` : null;
@@ -73,7 +80,8 @@ function isoDate(v: unknown): string | null {
 async function loadFacts(orderNumber: string): Promise<TsehOrderFacts | null> {
     const rows = await queryExternal<any>(
         'tseh',
-        `SELECT S.NameStatus, O.PlanDateReadyDelivery, O.DateReadyDelivery, O.DateDelivery, O.WayBill, O.AdressDelivery
+        `SELECT S.NameStatus, O.DatePlanDelivery, O.DateReadyDelivery, O.DateDelivery, O.WayBill, O.AdressDelivery,
+                (SELECT C.NameCounterParty FROM CounterParties C WHERE C.ID = O.IDTransportComp) AS TransportName
            FROM Orders O LEFT JOIN StatusesOrders S ON S.ID = O.IDStatus
           WHERE O.NumberSourceOrder = ? AND (O.Deleted IS NULL OR O.Deleted = 0) AND (O.Basket IS NULL OR O.Basket = 0)
           ORDER BY O.ID DESC LIMIT 1`,
@@ -83,9 +91,10 @@ async function loadFacts(orderNumber: string): Promise<TsehOrderFacts | null> {
     if (!r) return null;
     return {
         status: r.NameStatus ? String(r.NameStatus) : null,
-        planReady: isoDate(r.PlanDateReadyDelivery),
+        planShip: isoDate(r.DatePlanDelivery),
         ready: isoDate(r.DateReadyDelivery),
         shipped: isoDate(r.DateDelivery),
+        transport: String(r.TransportName ?? '').trim() || null,
         wayBill: String(r.WayBill ?? '').trim() || null,
         pickup: /самовывоз/i.test(String(r.AdressDelivery ?? '')),
     };

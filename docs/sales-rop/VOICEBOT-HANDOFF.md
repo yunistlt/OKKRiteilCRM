@@ -284,9 +284,10 @@ from sales_client_insight where dev_bot_on = current_date order by dev_bot_rank;
 - ОКК при входящем с `service = shipping` читает заказ в ЦехУспехе по нашему номеру
   (`lib/sales-rop/voicebot-order-info.ts`) и отдаёт серверу готовый текст `orderInfo`;
   он же пишется в событие `inbound_bot_call` (`order_info`) — видно, что Василиса знала.
-- Дата отгрузки = `Orders.PlanDateReadyDelivery` (согласована производством). Срок из
-  договора (`DatePlanDelivery`) не называем: он стоит уже у нового заказа.
-  Отгружен — `DateDelivery` и `WayBill`; готов — `DateReadyDelivery`.
+- Источник — вкладка «Доставка» карточки заказа ЦУ (владелец показал 22.12.2026):
+  «Дата предполагаемой отгрузки» = `Orders.DatePlanDelivery`, транспортная компания
+  (`IDTransportComp` → `CounterParties`), накладная `WayBill`. Пусто — дату не называет.
+  Отгружен — `DateDelivery`; готов — `DateReadyDelivery`.
 - На ЦехУспех не больше 1,5 с: сервер ждёт ОКК 4 с. Не успели — звонок идёт как раньше.
 - Сценарий — блок «ЕСЛИ ЛОГИСТ НЕ ОТВЕТИЛ» в `ops/voicebot/inbound.py` (`build`): сначала
   всё равно перевод на логиста; даты — с оговоркой «ориентировочно, по тому, что вижу в системе».
