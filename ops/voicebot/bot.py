@@ -737,6 +737,7 @@ async def warmer():
 # ---------- входящие (владелец 21.12.2026): все звонки первой берёт Василиса ----------
 # Один звонок — несколько подключений Asterisk: после неудачного перевода он возвращает клиента боту
 # ([voicebot-in] в extensions.conf). Что было до этого, лежит в tasks/<uuid>.state.json.
+TALK_MIN = 5  # с: меньше — не разговор, клиент бросил трубку
 INBOUND_TRIES = 2  # сколько раз за звонок Василиса соединяет; дальше помогает сама
 DIAL_STATUS = {"NOANSWER": "не ответил", "BUSY": "занят", "CHANUNAVAIL": "сейчас недоступен", "CONGESTION": "сейчас недоступен"}
 
@@ -786,17 +787,25 @@ def inbound_finish(call_id: str, task: dict, segment: int, transferring: bool, d
                 break
             time.sleep(1)
         status = dial.read_text().strip() if dial.exists() else ""
-        if status == "ANSWER":
+        end = SPOOL / f"{call_id}.end"
+        if status == "ANSWER":  # подсказка дозвучала; положил трубку раньше или в первые секунды — разговора не было
+            for _ in range(TALK_MIN + 1):
+                if end.exists() and end.read_text().strip():
+                    break
+                time.sleep(1)
+        ended = end.read_text().strip() if end.exists() else ""
+        if status == "ANSWER" and not (ended.isdigit() and int(ended) - dial.stat().st_mtime < TALK_MIN):
             outcome = "transferred"
             peer = SPOOL / f"{call_id}.peer"
             answered = peer.read_text().strip() if peer.exists() else ""
         else:
             for _ in range(12):  # клиент вернулся к Василисе — итог отправит следующий разговор
                 time.sleep(1)
-                if int(inbound_state(call_id).get("segments") or 0) > segment:
+                if int(inbound_state(call_id).get("segments") or 0) > segment + 1:  # свой разговор уже посчитан
                     return
             outcome = "hung_up"
-            data["facts"] = {**(data.get("facts") or {}), "transfer": "не взяли трубку, клиент положил трубку"}
+            data["facts"] = {**(data.get("facts") or {}), "transfer": "клиент положил трубку, поговорить не успели"
+                             if status == "ANSWER" else "не взяли трубку, клиент положил трубку"}
     state = inbound_state(call_id)
     if task.get("id"):
         body = {"taskId": int(task["id"]), "outcome": outcome, "seconds": float(state.get("seconds") or data.get("seconds") or 0),
