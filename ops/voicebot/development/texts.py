@@ -52,7 +52,10 @@ def org(card: dict) -> str:
     if not m:
         return part
     kind = [w for w in m.group(1).split() if w not in LEGAL]
-    return (" ".join(kind) if kind else "компания") + f" «{m.group(2)}»"
+    name = m.group(2)
+    if not kind and "компания" in name.lower():  # «Мебельная компания Северо-Запад»: «компания» уже в названии
+        return f"«{name}»"
+    return (" ".join(kind) if kind else "компания") + f" «{name}»"
 
 
 def build(card: dict) -> dict:
