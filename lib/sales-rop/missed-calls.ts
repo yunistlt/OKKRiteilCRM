@@ -57,6 +57,7 @@ import {
     parseRetrySteps,
     phoneKey,
     pickMissedOrder,
+    previousOwner,
     skipReason,
     type MissedState,
     type RawCallLite,
@@ -626,7 +627,8 @@ type Target = {
  *     откроет карточку клиента.
  *   • Номер новый — только задача «перезвонить», заказа нет (владелец
  *     13.12.2026): менеджер — тот, кому шёл звонок (один добавочный
- *     менеджера в ногах звонка), иначе общая линия — общее правило.
+ *     менеджера в ногах звонка); иначе тот, кто вёл этот номер по прошлой
+ *     задаче (Гордеева, 23.12.2026); иначе общая линия — общее правило.
  */
 async function resolveTarget(params: { phone: string; call: RawCallLite; settings: MissedSettings }): Promise<Target> {
     const columns = 'id, number, manager_id, status, created_at, customer_id, legal_name:raw_payload->contragent->>legalName, nick_name:raw_payload->customer->>nickName, first_name:raw_payload->>firstName';
@@ -682,6 +684,14 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
         const ids = Array.from(new Set(((owners ?? []) as any[]).map((m) => Number(m.id))));
         if (ids.length === 1) candidate = ids[0];
     }
+    // Номер уже вёл менеджер (прошлая задача по нему) — задача снова ему, а не
+    // заново по распределению. Уволен или выключен — общее правило ниже.
+    let returning = false;
+    if (!candidate) {
+        const key = phoneKey(params.phone);
+        candidate = key ? previousOwner(await loadStoredTasks({ keys: [key] })) : null;
+        returning = candidate != null;
+    }
 
     // Номер новый — только задача «перезвонить», без заказа (владелец
     // 13.12.2026, вариант 1): пропущенный может быть спамом. Заказ заводит
@@ -690,7 +700,9 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
     return {
         managerId: assignment?.managerId ?? candidate,
         reason: candidate && assignment?.managerId === candidate
-            ? 'Новый номер — тому, кому шёл звонок; заказ заведут после разговора'
+            ? (returning
+                ? 'Номер без заказа, но уже звонил — тому, кто вёл его в прошлый раз; заказ заведут после разговора'
+                : 'Новый номер — тому, кому шёл звонок; заказ заведут после разговора')
             : `Новый номер, общая линия — ${assignment?.reason ?? 'по правилу распределения'}; заказ заведут после разговора`,
         orderId: null,
         orderNumber: null,

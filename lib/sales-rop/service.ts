@@ -1,4 +1,5 @@
 import { isPlanGated } from '@/lib/training/talk';
+import { chunks, lastLetters, readAllPages, withoutReply } from '@/lib/sales-rop/mail-unanswered';
 import { supabase } from '@/utils/supabase';
 import { ensureLeadShares } from '@/lib/own-crm/lead-shares';
 import { loadMonthFacts, revenueNoVatForOrders } from '@/lib/salary/month-fact';
@@ -1339,60 +1340,61 @@ async function loadUnansweredMailTasks(settings: Settings, orders: PresaleOrder[
     for (const order of orders) byNumber.set(String(order.number), order);
     if (!byNumber.size) return [];
 
-    const [incomingRes, sentRes, mailboxRes] = await Promise.all([
-        supabase
-            .from('incoming_emails')
-            .select('created_crm_order_number, received_at, subject')
-            .not('created_crm_order_number', 'is', null)
-            .gt('received_at', since)
-            .order('received_at', { ascending: false })
-            .limit(3000),
-        supabase
-            .from('order_email_sends')
-            .select('order_number, created_at')
-            .gt('created_at', since)
-            .order('created_at', { ascending: false })
-            .limit(3000),
-        /**
-         * Ответы из самого ящика: менеджер мог ответить почтой, а не из ОКК.
-         * Без этого мы бы требовали ответить на уже отвеченное письмо — верный
-         * способ сделать план недостоверным.
-         */
-        supabase
-            .from('outgoing_emails')
-            .select('order_number, sent_at')
-            .not('order_number', 'is', null)
-            .gt('sent_at', since)
-            .order('sent_at', { ascending: false })
-            .limit(3000),
-    ]);
+    // Страницами до конца: база отдаёт не больше тысячи строк за запрос, а
+    // писем за месяц больше (lib/sales-rop/mail-unanswered.ts).
+    const incoming = await readAllPages<any>((from, to) => supabase
+        .from('incoming_emails')
+        .select('created_crm_order_number, received_at, subject')
+        .not('created_crm_order_number', 'is', null)
+        .gt('received_at', since)
+        .order('received_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to), 'письма клиентов');
 
-    const lastOut = new Map<string, number>();
-    const remember = (key: unknown, at: unknown) => {
-        const number = String(key ?? '').trim();
-        const ms = new Date(String(at ?? '')).getTime();
-        if (!number || !Number.isFinite(ms)) return;
-        if ((lastOut.get(number) ?? 0) < ms) lastOut.set(number, ms);
-    };
+    const letters = lastLetters(incoming.map((r) => ({ number: r.created_crm_order_number, receivedAt: r.received_at, subject: r.subject })))
+        .filter((l) => {
+            const order = byNumber.get(l.number);
+            if (!order) return false;
+            if (settings.excludedStatuses.includes(order.statusCode)) return false;
+            return !(settings.planManagerIds.length > 0 && order.managerId !== null && !settings.planManagerIds.includes(order.managerId));
+        });
+    if (!letters.length) return [];
 
-    for (const row of ((sentRes.data ?? []) as any[])) remember(row.order_number, row.created_at);
-    for (const row of ((mailboxRes.data ?? []) as any[])) remember(row.order_number, row.sent_at);
+    /**
+     * Ответы ищем по номерам этих заказов — из карточки заказа и из самого
+     * ящика: менеджер мог ответить почтой, а не из ОКК. Требовать ответ на уже
+     * отвеченное письмо — верный способ сделать план недостоверным.
+     */
+    const sent: Array<{ number: unknown; at: unknown }> = [];
+    for (const numbers of chunks(letters.map((l) => l.number))) {
+        const [card, box] = await Promise.all([
+            readAllPages<any>((from, to) => supabase
+                .from('order_email_sends')
+                .select('order_number, created_at')
+                .in('order_number', numbers)
+                .gt('created_at', since)
+                .order('created_at', { ascending: false })
+                .order('id', { ascending: true })
+                .range(from, to), 'наши письма из заказов'),
+            readAllPages<any>((from, to) => supabase
+                .from('outgoing_emails')
+                .select('order_number, sent_at')
+                .in('order_number', numbers)
+                .gt('sent_at', since)
+                .order('sent_at', { ascending: false })
+                .order('id', { ascending: true })
+                .range(from, to), 'наши письма из ящика'),
+        ]);
+        for (const r of card) sent.push({ number: r.order_number, at: r.created_at });
+        for (const r of box) sent.push({ number: r.order_number, at: r.sent_at });
+    }
 
-    const seen = new Set<string>();
     const candidates: Array<Task & { letterAt: number }> = [];
 
-    for (const row of ((incomingRes.data ?? []) as any[])) {
-        const number = String(row.created_crm_order_number ?? '');
-        if (!number || seen.has(number)) continue;
-        seen.add(number);
-
-        const order = byNumber.get(number);
-        if (!order) continue;
-        if (settings.excludedStatuses.includes(order.statusCode)) continue;
-        if (settings.planManagerIds.length > 0 && order.managerId !== null && !settings.planManagerIds.includes(order.managerId)) continue;
-
-        const letterAt = new Date(String(row.received_at)).getTime();
-        if ((lastOut.get(number) ?? 0) > letterAt) continue;
+    for (const letter of withoutReply(letters, sent)) {
+        const number = letter.number;
+        const order = byNumber.get(number) as PresaleOrder;
+        const letterAt = new Date(letter.receivedAt).getTime();
 
         const hours = Math.floor((Date.now() - letterAt) / 3_600_000);
         if (hours < MIN_HOURS) continue;
@@ -1409,7 +1411,7 @@ async function loadUnansweredMailTasks(settings: Settings, orders: PresaleOrder[
             reasonCode: 'mail_unanswered',
             reasonText:
                 `клиент написал ${days <= 1 ? 'вчера' : `${days} дн назад`} и ответа не получил` +
-                `${row.subject ? ` («${String(row.subject).slice(0, 60)}»)` : ''} — ответь письмом в заказе`,
+                `${letter.subject ? ` («${letter.subject.slice(0, 60)}»)` : ''} — ответь письмом в заказе`,
             weight: order.amount,
             letterAt,
         });
