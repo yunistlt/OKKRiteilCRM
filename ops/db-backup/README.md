@@ -50,7 +50,7 @@ OWNER_CHAT_ID=<личка владельца>
 | Что | Срок |
 |---|---|
 | Дампы каждые 2 часа | 48 часов |
-| Ночной дамп (03:xx UTC) | 14 дней |
+| Ночной дамп (02:05 UTC = 05:05 МСК) | 30 дней (`OKK_KEEP_DAYS`) |
 
 Формат `-Fc` (сжатый, выборочное восстановление через `pg_restore`).
 
@@ -64,7 +64,7 @@ OWNER_CHAT_ID=<личка владельца>
 ## Третья копия: домашняя Ubuntu
 
 `okk-backup-pull.sh` — домашняя машина (`ssh home`, MacBookPro9-2, 915 ГБ) раз в сутки
-забирает с VPS ночные дампы и держит их 90 дней.
+забирает с VPS вечерний дамп (18:05 UTC = 21:05 МСК) в 21:00 EET и держит 90 дней.
 
 Зачем третья: две первые копии живут у провайдеров. Домашняя спасает от потери аккаунта
 Supabase или Timeweb, от шифровальщика и от нашей же ошибки, замеченной через месяц.
@@ -86,7 +86,7 @@ allowed`), shell отбивается (`SSH_ORIGINAL_COMMAND does not run rsync`
 cp okk-backup-pull.sh ~/ && chmod +x ~/okk-backup-pull.sh
 # ~/.okk-backup.env (права 600): TELEGRAM_BOT_TOKEN и OWNER_CHAT_ID
 crontab -e
-30 7 * * * set -a; . $HOME/.okk-backup.env; set +a; $HOME/okk-backup-pull.sh >> $HOME/okk-backup-pull.log 2>&1
+0 21 * * * set -a; . $HOME/.okk-backup.env; set +a; $HOME/okk-backup-pull.sh >> $HOME/okk-backup-pull.log 2>&1
 ```
 
 Тревога в Telegram: не забралось с VPS, дома пусто, или самый свежий дамп старше 36 часов
@@ -102,3 +102,11 @@ crontab -e
 | 1 | Supabase | сутки | 7 дней | наша ошибка в данных |
 | 2 | VPS Timeweb | 2 часа | 48 ч + 14 ночных | авария Supabase |
 | 3 | Дом | сутки | 90 дней | потеря аккаунта, шифровальщик, старая ошибка |
+
+## Копия файлов ОКК дома (Supabase Storage)
+
+`okk-files-pull.py` — домашняя Ubuntu раз в сутки (cron 21:15 EET, после копии базы) забирает все
+бакеты хранилища в `~/okk-backups/files/<бакет>/…`: только новые и изменённые файлы, дома ничего
+не удаляет. На 05.12.2026: 6 бакетов, 80 812 файлов, 35,2 ГБ (okk-assets 34,8 ГБ, call-recordings 1,2 ГБ).
+Ключ — отдельный S3-ключ Supabase (Storage → S3 access keys) в `~/.okk-files.env`, не пароль базы.
+Журнал: `~/okk-backups/files/ЖУРНАЛ.log`; ошибки — в Telegram владельцу.

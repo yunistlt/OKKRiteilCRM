@@ -6,7 +6,7 @@ set -uo pipefail
 : "${OKK_DB_URL:?нет OKK_DB_URL}"
 DIR="${OKK_BACKUP_DIR:-/var/backups/okk-db}"
 KEEP_HOURS="${OKK_KEEP_HOURS:-72}"     # сколько часов держим частые дампы
-KEEP_DAYS="${OKK_KEEP_DAYS:-30}"       # сколько дней держим ночной дамп (03:xx)
+KEEP_DAYS="${OKK_KEEP_DAYS:-30}"       # сколько дней держим ночной дамп (02:05 UTC)
 BOT="${TELEGRAM_BOT_TOKEN:-}"
 CHAT="${OWNER_CHAT_ID:-}"
 
@@ -45,11 +45,12 @@ if [ -n "$PREV" ]; then
   fi
 fi
 
-# Ротация: частые дампы держим KEEP_HOURS, ночной (03:xx UTC) — KEEP_DAYS.
-find "$DIR" -name 'okk-*T0[0-2]*.dump' -mmin +$(( KEEP_HOURS * 60 )) -delete
-find "$DIR" -name 'okk-*T0[4-9]*.dump' -mmin +$(( KEEP_HOURS * 60 )) -delete
+# Ротация: частые дампы держим KEEP_HOURS, ночной (02:05 UTC) — KEEP_DAYS.
+# Крон «5 */2» даёт только чётные часы: ночной — T02 (раньше был T03, которого не бывает).
+find "$DIR" -name 'okk-*T0[01]*.dump' -mmin +$(( KEEP_HOURS * 60 )) -delete
+find "$DIR" -name 'okk-*T0[3-9]*.dump' -mmin +$(( KEEP_HOURS * 60 )) -delete
 find "$DIR" -name 'okk-*T1*.dump' -mmin +$(( KEEP_HOURS * 60 )) -delete
 find "$DIR" -name 'okk-*T2*.dump' -mmin +$(( KEEP_HOURS * 60 )) -delete
-find "$DIR" -name 'okk-*T03*.dump' -mtime +"$KEEP_DAYS" -delete
+find "$DIR" -name 'okk-*T02*.dump' -mtime +"$KEEP_DAYS" -delete
 
 echo "$(date -Is) готово: $OUT, $SIZE байт, $SECS с"
