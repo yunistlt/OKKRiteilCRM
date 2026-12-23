@@ -108,7 +108,7 @@ type MyDay = {
         computedAt: string | null;
         soldOrders: number;
     };
-    funnel: Array<{ name: string; color: string | null; count: number; amount: number }>;
+    funnel: Array<{ name: string; color: string | null; count: number; amount: number; current: boolean }>;
     metrics: {
         callsToday: number;
         talksToday: number;
@@ -166,7 +166,13 @@ const TABS = [
  */
 type TabKey = typeof TABS[number]['key'] | 'tender';
 
-export default function MyDayClient({ tenders, tendersReadOnly = false, onTenderSent }: { tenders?: DayTender[]; tendersReadOnly?: boolean; onTenderSent?: () => void } = {}) {
+export default function MyDayClient({ tenders, tendersReadOnly = false, onTenderSent, dayDone = false }: {
+    tenders?: DayTender[];
+    tendersReadOnly?: boolean;
+    onTenderSent?: () => void;
+    /** План дня отработан: красной карточки «Сейчас» нет — срочного у человека не осталось. */
+    dayDone?: boolean;
+} = {}) {
     const [day, setDay] = useState<MyDay | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -228,8 +234,11 @@ export default function MyDayClient({ tenders, tendersReadOnly = false, onTender
     return (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
             <div className="min-w-0 space-y-4">
-                <NowCard action={day.now} />
-                <NextQueue actions={day.next} />
+                {!dayDone && <NowCard action={day.now} />}
+                <NextQueue
+                    actions={dayDone && day.now ? [day.now, ...day.next].slice(0, 4) : day.next}
+                    startAt={dayDone ? 1 : 2}
+                />
                 <TaskTable
                     rows={rows}
                     counts={day.counts}
@@ -358,7 +367,7 @@ function NowCard({ action }: { action: Action | null }) {
     );
 }
 
-function NextQueue({ actions }: { actions: Action[] }) {
+function NextQueue({ actions, startAt }: { actions: Action[]; startAt: number }) {
     if (actions.length === 0) return null;
 
     return (
@@ -373,7 +382,7 @@ function NextQueue({ actions }: { actions: Action[] }) {
                     <article key={action.orderNumber} className="flex flex-col border border-gray-200 p-3">
                         <div className="mb-1 flex flex-wrap items-center gap-2">
                             <span className="flex h-5 w-5 items-center justify-center bg-gray-900 text-[11px] font-bold text-white">
-                                {index + 2}
+                                {index + startAt}
                             </span>
                             <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${KIND_STYLE[action.kind]}`}>
                                 {KIND_LABEL[action.kind]}
@@ -720,28 +729,38 @@ function FunnelCard({ funnel }: { funnel: MyDay['funnel'] }) {
     if (funnel.length === 0) return null;
 
     const max = Math.max(...funnel.map((f) => f.count), 1);
+    // Два разных счёта в одной карточке подписываем: «сейчас» и «за месяц».
+    const parts = [
+        { title: 'В работе сейчас', stages: funnel.filter((f) => f.current) },
+        { title: 'Поступили в этом месяце и ушли из работы', stages: funnel.filter((f) => !f.current) },
+    ].filter((part) => part.stages.length > 0);
 
     return (
         <section className="border border-gray-200 bg-white p-3">
-            <h3 className="mb-2 text-sm font-bold text-gray-900">Моя воронка за месяц</h3>
-            <ul className="space-y-1.5">
-                {funnel.map((stage) => (
-                    <li key={stage.name}>
-                        <div className="flex items-baseline justify-between gap-2 text-xs">
-                            <span className="truncate text-gray-800" title={stage.name}>{stage.name}</span>
-                            <span className="shrink-0 tabular-nums text-gray-500">
-                                {stage.count} · {formatRub(stage.amount)}
-                            </span>
-                        </div>
-                        <div className="mt-0.5 h-1.5 w-full bg-gray-100">
-                            <div
-                                className="h-1.5"
-                                style={{ width: `${Math.max(4, (stage.count / max) * 100)}%`, backgroundColor: stage.color || '#94a3b8' }}
-                            />
-                        </div>
-                    </li>
-                ))}
-            </ul>
+            <h3 className="mb-2 text-sm font-bold text-gray-900">Моя воронка</h3>
+            {parts.map((part) => (
+                <div key={part.title} className="mt-3 first-of-type:mt-0">
+                    <p className="mb-1 text-[11px] text-gray-500">{part.title}</p>
+                    <ul className="space-y-1.5">
+                        {part.stages.map((stage) => (
+                            <li key={stage.name}>
+                                <div className="flex items-baseline justify-between gap-2 text-xs">
+                                    <span className="truncate text-gray-800" title={stage.name}>{stage.name}</span>
+                                    <span className="shrink-0 tabular-nums text-gray-500">
+                                        {stage.count} · {formatRub(stage.amount)}
+                                    </span>
+                                </div>
+                                <div className="mt-0.5 h-1.5 w-full bg-gray-100">
+                                    <div
+                                        className="h-1.5"
+                                        style={{ width: `${Math.max(4, (stage.count / max) * 100)}%`, backgroundColor: stage.color || '#94a3b8' }}
+                                    />
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            ))}
         </section>
     );
 }

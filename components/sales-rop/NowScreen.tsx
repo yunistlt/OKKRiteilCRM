@@ -190,7 +190,7 @@ function NowScreen() {
             ) : day.current ? (
                 <WorkArea card={day.current} date={day.date} busy={busy} act={act} onRefresh={load} onSection={() => setOverview(true)} preview={day.preview} />
             ) : (
-                <Waiting day={day} />
+                <Waiting day={day} onSent={load} />
             )}
         </div>
     );
@@ -247,9 +247,18 @@ function DayOverview({ day, onResume, onSent }: { day: NowDay; onResume: () => v
  * каждый вернётся (владелец 11.12.2026: «Заказов на сейчас нет» при 17
  * оставшихся читалось как пустой день).
  */
-function Waiting({ day }: { day: NowDay }) {
+function Waiting({ day, onSent }: { day: NowDay; onSent: () => void }) {
     const left = day.queue;
-    if (!left.length) return <p data-train="now-waiting" className="p-6 text-sm text-gray-700">План дня отработан.</p>;
+    // Все задачи сделаны — сводный экран, а не пустая страница с одной строкой
+    // (владелец 23.12.2026). Придёт новая задача — откроется её карточка.
+    if (!left.length) {
+        return (
+            <div data-train="now-waiting" className="space-y-4">
+                <p className="border-l-4 border-green-700 bg-green-50 px-3 py-2 text-sm font-bold text-gray-900">План дня отработан.</p>
+                <MyDayClient dayDone tendersReadOnly={day.preview} onTenderSent={onSent} />
+            </div>
+        );
+    }
     return (
         <div data-train="now-waiting" className="p-6">
             <p className="text-sm font-bold text-gray-900">Сейчас брать нечего. Остальные заказы дня ждут своего времени:</p>
