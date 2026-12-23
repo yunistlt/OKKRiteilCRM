@@ -94,6 +94,7 @@ const BASE_ROUTE_RULES: RouteRule[] = [
     { prefix: '/api/cron/rop-enrich', label: 'Крон: кто эти клиенты', description: 'Обогащение клиентов данными Dadata по ИНН: отрасль, филиалы, статус.', category: 'Система', allowed: ['admin'] },
     { prefix: '/api/cron/crm-reconcile-deleted', label: 'Крон: сверка удалённых заказов', description: 'Проверяет, жив ли заказ в RetailCRM, и помечает удалённые.', category: 'Система', allowed: ['admin'] },
     { prefix: '/api/cron/rop-relations', label: 'Крон: отношения с клиентами', description: 'Ночной пересчёт снимка отношений с клиентами для утреннего плана.', category: 'Система', allowed: ['admin'] },
+    { prefix: '/api/cron/production-term', label: 'Крон: срок нового заказа', description: 'Раз в неделю считает загрузку завода по ЦехУспеху и ориентир срока для Василисы.', category: 'Система', allowed: ['admin'] },
     { prefix: '/api/cron/tamara-outfit', label: 'Крон: образ дня Тамары', description: 'Ночью выбирает из гардероба, во что Тамара оденется, по сезону, дню недели и погоде.', category: 'Система', allowed: ['admin'] },
     { prefix: '/sales-rop/read-gate', label: 'Чтение разборов', description: 'Кто открыл утренний разбор, когда подтвердил и сколько читал. Повод для разговора, не метрика.', category: 'Управление', allowed: ['admin', 'rop'] },
     { prefix: '/sales-rop/partial-next', label: 'Неполная отработка', description: 'Временное «Дальше» при 2 пунктах из 3: кто, по каким заказам и какого пункта не хватило.', category: 'Управление', allowed: ['admin', 'rop'] },

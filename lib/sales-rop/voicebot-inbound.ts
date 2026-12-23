@@ -24,6 +24,7 @@
 import { supabase } from '@/utils/supabase';
 import { sendNotification } from '@/lib/notify/send';
 import { loadOrderInfo } from '@/lib/sales-rop/voicebot-order-info';
+import { loadProductionTerm } from '@/lib/sales-rop/production-term';
 import { addEvent, markPhoneSpam } from '@/lib/sales-rop/missed-calls';
 import { formatPhone } from '@/lib/sales-rop/missed-calls-rules';
 import { findOwnerByCallerPhone, findServiceRoute } from '@/lib/secretary/core';
@@ -130,6 +131,8 @@ export type InboundTask = {
     orderNumber: string | null;
     /** Что видно по заказу в ЦехУспехе: Василиса говорит это сама, если логист не взял трубку. */
     orderInfo: string | null;
+    /** Ориентир срока для нового заказа словами; null — срок не называет. */
+    productionTerm: string | null;
     transfer: Record<string, string[]>;
     staff: StaffMember[];
     /** Логист и специалист по рекламациям: как зовут и можно ли соединять сейчас. */
@@ -156,10 +159,11 @@ export async function claimInbound(p: { caller: string; callId?: string }, now =
         service ? Promise.resolve(null) : safe(() => findOwnerByCallerPhone(phone), null),
         safe(() => findOrdersByPhone(phone, { columns: 'id, number, created_at', limit: 1 }), [] as any[]),
     ]);
-    const [routes, staff, orderInfo] = await Promise.all([
+    const [routes, staff, orderInfo, productionTerm] = await Promise.all([
         loadTransferRoutes(owner?.id ?? null),
         loadStaff(),
         service?.service === 'shipping' ? loadOrderInfo(service.orderNumber, now) : Promise.resolve(null),
+        loadProductionTerm(now),
     ]);
     const specialists = await loadSpecialists(routes, staff, now, Boolean(service));
     const transfer = withStaff(routes, staff);
@@ -177,6 +181,7 @@ export async function claimInbound(p: { caller: string; callId?: string }, now =
         order_number: service?.orderNumber ?? (last ? String(last.number ?? last.id) : null),
         known: Boolean(owner || last),
         order_info: orderInfo,
+        production_term: productionTerm,
         claimed_at: now.toISOString(),
     });
     return {
@@ -189,6 +194,7 @@ export async function claimInbound(p: { caller: string; callId?: string }, now =
             service: service?.service ?? null,
             orderNumber: service?.orderNumber ?? null,
             orderInfo,
+            productionTerm,
             transfer,
             staff,
             specialists,
