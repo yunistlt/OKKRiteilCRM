@@ -22,7 +22,7 @@ import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/
 import { botSummary, botWindow } from '@/lib/sales-rop/voicebot-rules';
 import { AGENT_NAMES, DELEGATE_SETTINGS, EV_DELEGATE_CALL, EV_DELEGATE_RESULT, delegationOf, type DelegateAgent, type Delegation } from '@/lib/sales-rop/delegate-rules';
 import { loadMailTasks } from '@/lib/sales-rop/now-mail';
-import { attachOrigins, datedReason } from '@/lib/sales-rop/now-reasons';
+import { attachBriefs, attachOrigins, datedReason, type PlanBrief } from '@/lib/sales-rop/now-reasons';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
 import {
     BLOCK_TITLES,
@@ -77,6 +77,8 @@ export type NowCard = QueueItem & {
     /** Откуда взялась задача: кто назначил, кто передал, последняя запись, совет ИИ-РОПа. */
     origin?: string[];
     advice: { action: string; why: string | null; offer: string | null } | null;
+    /** Резюме для утреннего списка: что сделать и почему. */
+    brief?: PlanBrief | null;
     phone: string | null;
     /** Почта заказа — можно ли передать Семёну. */
     email?: string | null;
@@ -1222,7 +1224,10 @@ export async function loadNow(params: {
     }
 
     // «Почему это в плане»: утром — всему списку, дальше — только карточке на экране.
-    await attachOrigins(planRead ? (current ? [current] : []) : ordered, params.managerId, date);
+    await Promise.all([
+        attachOrigins(planRead ? (current ? [current] : []) : ordered, params.managerId, date),
+        planRead ? null : attachBriefs(ordered),
+    ]);
 
     // Взятый заказ запоминаем: карточка не должна прыгать при обновлении.
     if (!params.peek && current && takenKey !== current.key) {

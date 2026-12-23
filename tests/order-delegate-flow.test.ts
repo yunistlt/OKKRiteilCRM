@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-    events: [] as any[], seq: 100, answers: [] as any[], asked: 0, sent: [] as any[], notes: [] as string[], jobs: [] as any[],
+    events: [] as any[], seq: 100, answers: [] as any[], asked: 0, users: [] as string[], sent: [] as any[], notes: [] as string[], jobs: [] as any[],
     noteFails: 0, log: new Set<string>(), queue: [] as any[], calls: [] as any[], letters: [] as any[], settings: {} as Record<string, string>, order: {} as any, deliver: true,
 }));
 
@@ -38,7 +38,7 @@ vi.mock('@/utils/supabase', () => {
 });
 vi.mock('@/utils/openai', () => ({
     isOpenAIConfigured: () => true,
-    getOpenAIClient: () => ({ chat: { completions: { create: async () => { h.asked += 1; return { model: 'm', usage: {}, choices: [{ message: { content: JSON.stringify(h.answers.shift()) } }] }; } } } }),
+    getOpenAIClient: () => ({ chat: { completions: { create: async (q: any) => { h.asked += 1; h.users.push(q.messages[1].content); return { model: 'm', usage: {}, choices: [{ message: { content: JSON.stringify(h.answers.shift()) } }] }; } } } }),
 }));
 vi.mock('@/lib/ai-usage', () => ({ AiAgent: { SEMEN: 'semen', VASILISA: 'vasilisa' }, recordAiUsage: async () => undefined }));
 vi.mock('@/lib/system-jobs', () => ({ enqueueSystemJob: async (j: any) => { h.jobs.push(j); } }));
@@ -68,8 +68,8 @@ const T = Date.parse('2026-12-23T09:00:00Z');
 const now = new Date(T + 60e3);
 const { claimOrderCall, delegateOrders, processDelegate, saveOrderCallResult } = await import('@/lib/sales-rop/delegate');
 
-const give = async (agent: 'semen' | 'vasilisa') => {
-    const r = await delegateOrders({ managerId: 98, agent, orderIds: [5], actor: 'lena', now });
+const give = async (agent: 'semen' | 'vasilisa', note?: string) => {
+    const r = await delegateOrders({ managerId: 98, agent, orderIds: [5], notes: note ? { 5: note } : undefined, actor: 'lena', now });
     return { r, id: Number(h.jobs[h.jobs.length - 1]?.payload.delegateId) };
 };
 const results = () => h.events.filter((e) => e.kind === 'delegate_result');
@@ -77,7 +77,7 @@ const good = { decision: 'go', reason: '', subject: 'По шкафам', text: '
 
 beforeEach(() => {
     Object.assign(h, {
-        events: [], answers: [], asked: 0, sent: [], notes: [], jobs: [], noteFails: 0, log: new Set(), calls: [], letters: [], deliver: true,
+        events: [], answers: [], asked: 0, users: [], sent: [], notes: [], jobs: [], noteFails: 0, log: new Set(), calls: [], letters: [], deliver: true,
         settings: { now_delegate_semen: 'true', now_delegate_vasilisa: 'true', voicebot_enabled: 'true' },
         order: { order_id: 5, number: '900123', status: 'work', manager_id: 98, first_name: 'Иван', patronymic: 'Петрович', phone: '84951112233', email: 'ivan@client.ru', data_kontakta: '2026-12-23', items: [] },
         queue: [{ orderId: 5, orderNumber: '900123', kind: 'call', block: 'work', client: 'ООО Р', reason: 'Дата контакта сегодня', phone: '84951112233', email: 'ivan@client.ru' }],
@@ -116,6 +116,13 @@ describe('Семён', () => {
         expect(results()[0].payload).toMatchObject({ ok: false });
         expect(h.notes).toHaveLength(0);
     });
+    it('цена из комментария менеджера — можно, и он виден обеим проверкам', async () => {
+        const { id } = await give('semen', 'напиши, что отдадим за 45 000 рублей');
+        h.answers = [good, { ...good, text: `${good.text} Отдадим за 45 000 рублей.` }];
+        await processDelegate(id, now);
+        expect(h.sent).toHaveLength(1);
+        expect(h.users.every((u) => u.includes('отдадим за 45 000 рублей'))).toBe(true);
+    });
     it('менеджер перенёс дату, закрыл или отдал заказ — письма нет, модель не спрашиваем', async () => {
         for (const patch of [{ data_kontakta: '2026-12-30' }, { status: 'done' }, { manager_id: 10 }]) {
             h.events = [];
@@ -147,7 +154,14 @@ describe('Семён', () => {
 });
 
 describe('Василиса', () => {
-    const plan = { decision: 'go', reason: '', goal: 'Узнать решение', question: 'Что решили?', facts: ['Считали шкафы'] };
+    const plan = { decision: 'go', reason: '', goal: 'Узнать решение', question: 'Что решили?', facts: ['Считали шкафы'], tell: '' };
+    it('комментарий менеджера доходит до звонка', async () => {
+        const { id } = await give('vasilisa', 'скажи, что готовы отгрузить в январе');
+        h.answers = [{ ...plan, tell: 'Готовы отгрузить в январе' }];
+        await processDelegate(id, now);
+        expect(h.users[0]).toContain('<указание_менеджера>\nскажи, что готовы отгрузить в январе');
+        expect(((await claimOrderCall(now)) as any).texts.live.prompt).toContain('Менеджер поручил сказать клиенту (обязательно передай, своими словами и точно по смыслу): Готовы отгрузить в январе');
+    });
     it('готовится, звонит один раз, пишет итог в заказ', async () => {
         const { id } = await give('vasilisa');
         expect((await claimOrderCall(now)).task).toBeNull();

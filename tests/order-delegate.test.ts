@@ -1,4 +1,5 @@
 /** «Передать в работу» Семёну и Василисе из «Моего дня» — правила. */
+import { planBrief } from '@/lib/sales-rop/now-reasons';
 import { describe, expect, it } from 'vitest';
 import {
     callNote, callReached, delegateProblem, delegationOf, openForCall, orderCallPrompt, orderLetterProblem, personName, type DelegateEvent,
@@ -109,6 +110,13 @@ describe('очередь дня', () => {
         expect(isDone(item('a', { parts: { action: true, note: true, step: false } }), s)).toBe(false);
         expect(isDone(item('a', { parts: { action: true, note: true, step: true } }), s)).toBe(true);
     });
+});
+
+it('резюме в списке: совет ИИ-РОПа, иначе сводка Анны, иначе ничего', () => {
+    const anna = { insights: { summary: 'Ждут счёт', recommendations: ['Отправить счёт'] } as any, computedAt: '2026-12-22T10:00:00Z' };
+    expect(planBrief({ action: 'Позвонить', why: 'обещали ответ' }, anna)).toEqual({ from: 'ИИ-РОП', what: 'Позвонить', why: 'обещали ответ' });
+    expect(planBrief(null, anna)).toEqual({ from: 'Анна, 22.12', what: 'Отправить счёт', why: 'Ждут счёт' });
+    expect(planBrief(null, undefined)).toBeNull();
 });
 
 it('заметка в поле имени — не имя', () => {
