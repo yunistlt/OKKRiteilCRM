@@ -333,20 +333,42 @@ async function loadFocusFacts(orderIds: number[]): Promise<Map<number, FocusFact
 
 export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
     const date = now.toISOString().slice(0, 10);
-    const settings = await loadSettings();
-    const share = workdayShare(now, settings.workdayStartHour, settings.workdayEndHour);
+    /**
+     * Сборка идёт одной волной (23.12.2026): всё, что друг от друга не зависит,
+     * стартует сразу. Раньше шли пять этапов подряд, и день каждого менеджера —
+     * самая долгая часть — начинал считаться только после первых трёх.
+     */
+    const sendersP = loadSenderManagers();
+    const voicebotP = loadVoicebotDay(now).catch(() => null);
+    // День, план и цифры менеджера зависят только от состава отдела.
+    const perManagerP = loadRoster().then((list) =>
+        Promise.all(
+            list.map(async (m) => {
+                const [day, plan, metrics] = await Promise.all([
+                    // peek: только посмотреть — без переноса несделанного и без
+                    // «взял заказ», иначе руководитель сдвигал бы день менеджера.
+                    loadNow({ managerId: m.id, preview: false, peek: true, now }),
+                    loadPlan(m.id, now),
+                    loadMetrics(m.id, now),
+                ]);
+                return { m, day, plan, metrics };
+            }),
+        ),
+    );
+    // Упадёт раньше, чем до него дойдёт очередь, — ошибку поднимет await ниже.
+    perManagerP.catch(() => undefined);
 
-    const senders = await loadSenderManagers();
-    const [roster, touchRows, letters, leads, presale, callBase, letterBase] = await Promise.all([
-        loadRoster(),
+    const [settings, touchRows, letters, leads, presale, callBase, letterBase] = await Promise.all([
+        loadSettings(),
         supabase.rpc('sales_rop_touches', { p_date: date }),
-        loadLettersByManager(date, senders),
+        sendersP.then((senders) => loadLettersByManager(date, senders)),
         loadLeadsToday(date),
         loadPresaleOrders().catch(() => [] as Awaited<ReturnType<typeof loadPresaleOrders>>),
         // Запасная норма разговоров — та же, с которой сравнивает вечерний отчёт.
         supabase.rpc('sales_rop_call_baseline', { p_days: 14 }),
-        loadLettersBaseline(date, senders),
+        sendersP.then((senders) => loadLettersBaseline(date, senders)),
     ]);
+    const share = workdayShare(now, settings.workdayStartHour, settings.workdayEndHour);
 
     const avgTalks = new Map<number, number>(
         (((callBase as any).data ?? []) as any[]).map((r) => [Number(r.manager_id), Math.round(Number(r.avg_talks ?? 0))]),
@@ -373,15 +395,7 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
         loadFocusFacts(candidateIds),
     ]);
 
-    const managers = await Promise.all(
-        roster.map(async (m): Promise<ManagerDay> => {
-            const [day, plan, metrics] = await Promise.all([
-                // peek: только посмотреть — без переноса несделанного и без
-                // «взял заказ», иначе руководитель сдвигал бы день менеджера.
-                loadNow({ managerId: m.id, preview: false, peek: true, now }),
-                loadPlan(m.id, now),
-                loadMetrics(m.id, now),
-            ]);
+    const managers = (await perManagerP).map(({ m, day, plan, metrics }): ManagerDay => {
 
             const done = day.done.map((c) => toDayTask(c, false));
             const open = [
@@ -482,8 +496,7 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
                 },
                 focus,
             };
-        }),
-    );
+    });
 
     return {
         date,
@@ -491,6 +504,6 @@ export async function loadTeamDay(now = new Date()): Promise<TeamDay> {
         workday: { start: settings.workdayStartHour, end: settings.workdayEndHour },
         norms: { talks: talksNorm, letters: lettersNorm, tasks: settings.dailyTarget, bigDeal: settings.bigDealAmount },
         managers,
-        voicebot: await loadVoicebotDay(now).catch(() => null),
+        voicebot: await voicebotP,
     };
 }

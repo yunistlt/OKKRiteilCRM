@@ -13,8 +13,8 @@
  * двое, а сборка дня — это десятки запросов к базе.
  *
  * Сборка идёт 3–4 секунды, поэтому последний собранный день хранится во
- * вкладке (`sessionStorage`): при обновлении страницы он показывается сразу,
- * а свежий подтягивается следом. Время сборки видно в шапке.
+ * вкладке (`sessionStorage`): при перезагрузке страницы показывается он, без
+ * новой сборки. Свежие цифры — кнопкой «Обновить». Время сборки видно в шапке.
  */
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -235,9 +235,14 @@ export default function TeamDayClient() {
 
     useEffect(() => {
         const saved = readSnapshot();
+        // День уже собран в этой вкладке — показываем его как есть. Пересборка
+        // только кнопкой «Обновить» (владелец 23.12.2026): перезагрузка
+        // страницы не должна каждый раз запускать сборку заново.
         if (saved) {
             setDay(saved.day);
             setBuiltAt(saved.at);
+            setLoading(false);
+            return;
         }
         load();
     }, [load]);
@@ -271,7 +276,7 @@ export default function TeamDayClient() {
                 <div className="ml-auto flex items-center gap-3">
                     {builtAt && (
                         <span className="text-xs text-gray-500">
-                            {loading ? `Показан день на ${time(builtAt)}, обновляем…` : `Собрано в ${time(builtAt)}`}
+                            Собрано в {time(builtAt)}
                         </span>
                     )}
                     <Link href="/settings/sales-rop" className="text-xs font-semibold text-blue-700 hover:underline">
@@ -281,9 +286,9 @@ export default function TeamDayClient() {
                         type="button"
                         onClick={load}
                         disabled={loading}
-                        className="flex items-center gap-2 border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-800 hover:bg-gray-900 hover:text-white disabled:opacity-50"
+                        className="flex items-center gap-2 border border-gray-900 bg-gray-900 px-5 py-2.5 text-sm font-black uppercase tracking-wide text-white hover:bg-blue-700 hover:border-blue-700 disabled:opacity-50"
                     >
-                        <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> Обновить
+                        <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> {loading ? 'Обновляем…' : 'Обновить'}
                     </button>
                 </div>
             </section>
