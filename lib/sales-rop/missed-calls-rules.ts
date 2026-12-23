@@ -427,3 +427,20 @@ export function mergeClientOrders<T extends { id?: unknown; created_at?: unknown
     }
     return out.sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
 }
+
+/**
+ * Кто уже вёл этот номер: менеджер последней прошлой задачи по нему.
+ *
+ * Ирина Гордеева, 23.12.2026: с нового номера (заказа нет) 22.12 не
+ * дозвонились — задача ушла Парфеновой, она перезвонила и поговорила. Назавтра
+ * тот же номер позвонил снова, распределение сработало заново, и задача
+ * выпала Гордеевой. «Если звонил другой менеджер ранее, задача должна прийти
+ * к тому менеджеру, кто звонил» — человек продолжает разговор с тем же, а не
+ * объясняет всё второму.
+ */
+export function previousOwner(tasks: Array<{ managerId: number | null; firstMissedAt: string }>): number | null {
+    const mine = tasks
+        .filter((t) => t.managerId)
+        .sort((a, b) => String(b.firstMissedAt).localeCompare(String(a.firstMissedAt)));
+    return mine[0]?.managerId ?? null;
+}
