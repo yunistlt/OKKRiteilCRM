@@ -13,7 +13,8 @@
 import { supabase } from '@/utils/supabase';
 import { touchClosesTask } from '@/lib/sales-rop/touch-rules';
 import { CUSTOM_FIELD_CODES } from '@/lib/orders-filter';
-import { byStatusCode } from '@/lib/own-crm/status-code';
+import { byStatusCode, loadStatusDirectory, statusKeysOf } from '@/lib/own-crm/status-code';
+import type { StatusDirectoryRow } from '@/lib/own-crm/status-code';
 import { loadManagerMonthFact } from '@/lib/salary/month-fact';
 import { taskBlock } from '@/lib/sales-rop/rules';
 import type { TaskBlock } from '@/lib/sales-rop/rules';
@@ -108,7 +109,7 @@ export type MyDay = {
         /** Сколько заказов засчитано в факт — чтобы число раскладывалось. */
         soldOrders: number;
     };
-    funnel: Array<{ name: string; color: string | null; count: number; amount: number }>;
+    funnel: FunnelStage[];
     metrics: {
         callsToday: number;
         talksToday: number;
@@ -252,48 +253,93 @@ export async function loadPlan(managerId: number, today: Date) {
     };
 }
 
-/** Воронка месяца по этапам — те же этапы, что на доске статусов. */
-async function loadFunnel(managerId: number, today: Date) {
-    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10);
+/** Этап воронки: у рабочих — всё, что в этапе сейчас, у остальных — за месяц. */
+export type FunnelStage = { name: string; color: string | null; count: number; amount: number; current: boolean };
 
-    const [{ data: orders }, { data: statuses }, { data: groups }] = await Promise.all([
-        supabase
-            .from('orders')
-            .select('status, totalsumm')
-            .eq('manager_id', managerId)
-            .is('crm_deleted_at', null)
-            .gte('created_at', monthStart)
-            .limit(5000),
-        supabase.from('crm_statuses').select('code, external_code, group_id'),
-        supabase.from('crm_status_groups').select('id, name, color, ordering'),
-    ]);
+/**
+ * Какие этапы — «в работе», то есть считаются целиком, без оглядки на месяц.
+ *
+ * Списка этапов в коде нет: берём с доски. Рабочие этапы — все до последнего,
+ * где есть действующий статус с отметкой «рабочий». «Производство» такой отметки
+ * не имеет (менеджер там не продаёт), но стоит на доске между рабочими этапами —
+ * заказ в нём ещё живой, и в воронке он нужен.
+ */
+export function currentStageIds(statuses: StatusDirectoryRow[]): Set<string> {
+    const last = Math.max(
+        -Infinity,
+        ...statuses.filter((s) => s.active && s.isWorking && s.groupId).map((s) => s.groupOrdering),
+    );
+    return new Set(statuses.filter((s) => s.groupId && s.groupOrdering <= last).map((s) => String(s.groupId)));
+}
 
-    const groupById = new Map(((groups ?? []) as any[]).map((g) => [String(g.id), g]));
-    const groupOfStatus = byStatusCode(
-        ((statuses ?? []) as any[]).filter((s) => s.group_id),
-        (s) => String(s.group_id),
+/** Раскладка заказов по этапам — в порядке доски. */
+export function buildFunnel(
+    orders: Array<{ status: unknown; totalsumm: unknown }>,
+    statuses: StatusDirectoryRow[],
+): FunnelStage[] {
+    const current = currentStageIds(statuses);
+    const stageOf = byStatusCode(
+        statuses.filter((s) => s.groupId).map((s) => ({ code: s.code, external_code: s.externalCode, stage: s })),
+        (row) => row.stage,
     );
 
-    const totals = new Map<string, { count: number; amount: number }>();
-    for (const order of ((orders ?? []) as any[])) {
-        const groupId = groupOfStatus.get(String(order.status));
-        if (!groupId) continue;
-        const current = totals.get(groupId) ?? { count: 0, amount: 0 };
-        current.count += 1;
-        current.amount += money(order.totalsumm);
-        totals.set(groupId, current);
+    const totals = new Map<string, FunnelStage & { ordering: number }>();
+    for (const order of orders) {
+        const stage = stageOf.get(String(order.status));
+        if (!stage?.groupId) continue;
+        const total = totals.get(stage.groupId) ?? {
+            name: stage.groupName ?? 'Без этапа',
+            color: stage.color,
+            count: 0,
+            amount: 0,
+            current: current.has(stage.groupId),
+            ordering: stage.groupOrdering,
+        };
+        total.count += 1;
+        total.amount += money(order.totalsumm);
+        totals.set(stage.groupId, total);
     }
 
-    return Array.from(totals.entries())
-        .map(([groupId, value]) => ({
-            name: String(groupById.get(groupId)?.name ?? 'Без этапа'),
-            color: (groupById.get(groupId)?.color ?? null) as string | null,
-            ordering: Number(groupById.get(groupId)?.ordering ?? 999),
-            count: value.count,
-            amount: value.amount,
-        }))
+    return Array.from(totals.values())
         .sort((a, b) => a.ordering - b.ordering)
         .map(({ ordering, ...rest }) => rest);
+}
+
+/**
+ * Воронка менеджера по этапам доски.
+ *
+ * Рабочие этапы показывают все заказы, которые в них сейчас (решение владельца
+ * 23.12.2026). До этого вся воронка считалась по заказам, созданным в текущем
+ * месяце, и счёт, выставленный в ноябре, в декабре пропадал: у менеджера висело
+ * два счёта на оплате, а этапа «На оплате» на экране не было вовсе. Закрытые
+ * этапы остаются за месяц — за всё время там тысячи заказов.
+ */
+async function loadFunnel(managerId: number, today: Date): Promise<FunnelStage[]> {
+    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10);
+
+    const statuses = await loadStatusDirectory({ withInactive: true });
+    const stages = currentStageIds(statuses);
+    const currentCodes = Array.from(
+        new Set(
+            statuses
+                .filter((s) => s.groupId && stages.has(s.groupId))
+                .flatMap((s) => statusKeysOf({ code: s.code, external_code: s.externalCode })),
+        ),
+    );
+    const isCurrent = new Set(currentCodes);
+
+    const ordersOf = () =>
+        supabase.from('orders').select('status, totalsumm').eq('manager_id', managerId).is('crm_deleted_at', null);
+
+    const [{ data: inWork }, { data: ofMonth }] = await Promise.all([
+        ordersOf().in('status', currentCodes).limit(5000),
+        ordersOf().gte('created_at', monthStart).limit(5000),
+    ]);
+
+    return buildFunnel(
+        [...((inWork ?? []) as any[]), ...((ofMonth ?? []) as any[]).filter((o) => !isCurrent.has(String(o.status)))],
+        statuses,
+    );
 }
 
 /**
