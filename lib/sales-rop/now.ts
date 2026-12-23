@@ -19,7 +19,8 @@ import { orderPhonesOf } from '@/lib/own-crm/phones';
 import { catchUpFreshCalls } from '@/lib/calls/fresh-calls';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/sales-rop/missed-calls-rules';
-import { botSummary } from '@/lib/sales-rop/voicebot-rules';
+import { botSummary, botWindow } from '@/lib/sales-rop/voicebot-rules';
+import { AGENT_NAMES, DELEGATE_SETTINGS, EV_DELEGATE_CALL, EV_DELEGATE_RESULT, delegationOf, type DelegateAgent, type Delegation } from '@/lib/sales-rop/delegate-rules';
 import { loadMailTasks } from '@/lib/sales-rop/now-mail';
 import { attachOrigins, datedReason } from '@/lib/sales-rop/now-reasons';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
@@ -77,6 +78,10 @@ export type NowCard = QueueItem & {
     origin?: string[];
     advice: { action: string; why: string | null; offer: string | null } | null;
     phone: string | null;
+    /** Почта заказа — можно ли передать Семёну. */
+    email?: string | null;
+    /** Передан Семёну или Василисе сегодня: где дело и чем кончилось. */
+    delegation?: Delegation | null;
     contactDate: string | null;
     deferReason: string | null;
     why: string | null;
@@ -125,6 +130,8 @@ export type NowDay = {
     done: NowCard[];
     excluded: Array<{ orderNumber: string; client: string; statusName: string }>;
     rule: string;
+    /** Кому можно передать заказы из утреннего списка — выключатели в настройках. */
+    delegate: Record<DelegateAgent, boolean>;
     /** Что пока не подключено — показываем в интерфейсе (ЗАКОН о заглушках). */
     stubs: string[];
 };
@@ -156,11 +163,11 @@ function statusBlocksFrom(value: unknown): Record<string, NowBlock> {
     return DEFAULT_STATUS_BLOCKS;
 }
 
-async function loadNowSettings(managerId: number): Promise<{ s: NowSettings; blocks: Record<string, NowBlock> }> {
+async function loadNowSettings(managerId: number): Promise<{ s: NowSettings; blocks: Record<string, NowBlock>; delegate: Record<DelegateAgent, boolean> }> {
     const { data } = await supabase
         .from('sales_rop_settings')
         .select('key, value')
-        .like('key', 'now_%');
+        .or('key.like.now_%,key.eq.voicebot_enabled');
     const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
     const num = (k: string, d: number) => (map.has(k) && Number.isFinite(Number(map.get(k))) ? Number(map.get(k)) : d);
 
@@ -172,6 +179,10 @@ async function loadNowSettings(managerId: number): Promise<{ s: NowSettings; blo
 
     return {
         blocks,
+        delegate: {
+            semen: map.get(DELEGATE_SETTINGS.semen) === 'true',
+            vasilisa: map.get(DELEGATE_SETTINGS.vasilisa) === 'true' && map.get('voicebot_enabled') === 'true',
+        },
         s: {
             callsUntil: map.get('now_calls_until') || DEFAULT_NOW_SETTINGS.callsUntil,
             clientFrom: num('now_client_from', DEFAULT_NOW_SETTINGS.clientFrom),
@@ -197,6 +208,7 @@ type OrderRow = {
     manager_id: number | null;
     totalsumm: number | null;
     phone: string | null;
+    email: string | null;
     region: string | null;
     legal_address: string | null;
     contact_date: string | null;
@@ -213,7 +225,7 @@ type OrderRow = {
 };
 
 const ORDER_COLUMNS = [
-    'order_id', 'number', 'status', 'manager_id', 'totalsumm', 'phone', 'created_at',
+    'order_id', 'number', 'status', 'manager_id', 'totalsumm', 'phone', 'email', 'created_at',
     'region:raw_payload->delivery->address->>region',
     // Юридический адрес из реквизитов — пояс клиента с мобильным номером.
     'legal_address:raw_payload->contragent->>legalAddress',
@@ -242,7 +254,7 @@ export async function loadNow(params: {
     const date = moscowDate(now);
     const from = new Date(`${date}T00:00:00+03:00`).toISOString();
     const to = new Date(`${date}T23:59:59+03:00`).toISOString();
-    const { s, blocks } = await loadNowSettings(params.managerId);
+    const { s, blocks, delegate } = await loadNowSettings(params.managerId);
     // В выходные и праздники план дня не формируется (владелец 13.12.2026).
     if (!params.peek && !params.preview && isWorkingDay(date, await loadWorkCalendar())) {
         await ensureCarryOver(params.managerId, date);
@@ -582,7 +594,19 @@ export async function loadNow(params: {
         const id = Number(e.order_id);
         emailed.set(id, [...(emailed.get(id) ?? []), String(e.created_at)]);
     }
-    const callRows = ((calls ?? []) as any[]).filter((c) => allIds.includes(Number(c.order_id)));
+    // Звонок Василисы по переданному заказу — не разговор и не недозвон менеджера: его итог берём из поручения.
+    const botCalls = ev.filter((e) => e.kind === EV_DELEGATE_CALL).map((e) => {
+        const res = ev.find((r) => r.kind === EV_DELEGATE_RESULT && Number(r.payload?.task_id) === Number(e.id));
+        return {
+            orderId: Number(e.order_id),
+            ...botWindow({ claimedAt: String(e.payload?.claimed_at ?? e.created_at), endedAt: res ? String(res.payload?.ended_at ?? res.created_at) : null, outcome: res?.payload?.outcome ?? null }),
+        };
+    });
+    const byBot = (c: any) => {
+        const at = Date.parse(String(c.started_at));
+        return String(c.direction ?? '') === 'outgoing' && botCalls.some((b) => b.orderId === Number(c.order_id) && at >= b.from && at <= b.to);
+    };
+    const callRows = ((calls ?? []) as any[]).filter((c) => allIds.includes(Number(c.order_id)) && !byBot(c));
     const talked = new Set<number>(callRows.filter((c) => c.answered).map((c) => Number(c.order_id)));
     // Исходящий без ответа — недозвон. Кнопки «недозвон» нет: ОКК видит его сам.
     const unanswered = new Map<number, string[]>();
@@ -684,14 +708,22 @@ export async function loadNow(params: {
          * шаг — по-прежнему дата контакта: её ставит то же окно письма.
          */
         const tenderMailed = block === 'tender' && emailed.has(p.orderId);
+        /**
+         * Передан Семёну или Василисе (владелец 23.12.2026): поговорили или
+         * письмо ушло — действие и комментарий уже есть, менеджеру остаётся
+         * следующий шаг. Из дня заказ не уходит.
+         */
+        const delegation = delegationOf(ev, p.orderId, now);
+        const delegated = delegation?.state === 'done' ? delegation : null;
         const parts: DoneParts = {
             // Задача «клиент написал, ответа нет» делается письмом, а не звонком.
             // После новой заявки письмо по заказу засчитывается как звонок.
             action: talked.has(p.orderId)
+                || (delegated !== null && (delegated.agent === 'vasilisa' || mailCountsAsAction(block)))
                 || ((p.reasonCode === 'mail_unanswered' || mailCountsAsAction(block)) && emailed.has(p.orderId))
                 || tenderMailed
                 || evBy('sim_call', p.orderId).length > 0,
-            note: noted.has(p.orderId) || tenderMailed || evBy('sim_note', p.orderId).length > 0,
+            note: noted.has(p.orderId) || delegated !== null || tenderMailed || evBy('sim_note', p.orderId).length > 0,
             step: stepped.has(p.orderId) || (contactDate !== null && contactDate > date) || evBy('sim_step', p.orderId).length > 0,
         };
         /**
@@ -765,6 +797,11 @@ export async function loadNow(params: {
             clientCardId: p.clientCardId,
             statusName: sName,
             reason: p.reason,
+            email: p.o?.email ? String(p.o.email) : null,
+            delegation,
+            delegatedWait: delegation?.state === 'waiting' && !(parts.action && parts.note && parts.step)
+                ? `Передан: ${AGENT_NAMES[delegation.agent]} ${delegation.agent === 'semen' ? 'готовит письмо' : 'звонит клиенту'}`
+                : null,
             advice: p.reasonCode ? adviceBy.get(`${p.orderId}:${p.reasonCode}`) ?? null : null,
             phone: p.o?.phone ? String(p.o.phone) : null,
             contactDate,
@@ -784,7 +821,7 @@ export async function loadNow(params: {
             : card.done
                 ? (card.noAnswers >= s.noAnswerLimit
                     ? `недозвон ×${card.noAnswers}`
-                    : `${talked.has(p.orderId) || !emailed.has(p.orderId) ? 'разговор' : 'письмо'}, итог и следующий шаг`)
+                    : `${talked.has(p.orderId) ? 'разговор' : delegated ? (delegated.agent === 'vasilisa' ? 'звонок Василисы' : 'письмо Семёна') : emailed.has(p.orderId) ? 'письмо' : 'разговор'}, итог и следующий шаг`)
                 : null;
         cards.push(card);
     };
@@ -1069,6 +1106,7 @@ export async function loadNow(params: {
             deferReason: null,
             // Перезвон — про звонок; документ живёт своим временем.
             callBackAt: null,
+            delegatedWait: null,
             clock: base?.clock ?? clientClock(null, nowMsk, s),
             urgentDoc: Boolean(d.payload?.urgent),
             orderId,
@@ -1214,6 +1252,7 @@ export async function loadNow(params: {
         done: dayCards.filter((c) => c.done),
         excluded,
         rule: NOW_DONE_RULE,
+        delegate,
         stubs: [
             'Третий недозвон пока не отправляет клиенту письмо и не ставит дату на завтра — только закрывает заказ на сегодня.',
             'Документ после разговора (счёт, КП, договор) пока отдельной задачей не встаёт.',

@@ -197,6 +197,10 @@
       "schedule": "*/2 * * * *"
     },
     {
+      "path": "/api/cron/system-jobs/order-delegate",
+      "schedule": "*/2 * * * *"
+    },
+    {
       "path": "/api/cron/system-jobs/email-scheduled-send",
       "schedule": "* * * * *"
     },
