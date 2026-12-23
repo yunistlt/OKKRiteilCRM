@@ -11,6 +11,10 @@
  * источников, что «Мой день» менеджера и вечерний отчёт бота-РОПа. Экран
  * только показывает. Фонового опроса нет — обновление кнопкой: руководителей
  * двое, а сборка дня — это десятки запросов к базе.
+ *
+ * Сборка идёт 3–4 секунды, поэтому последний собранный день хранится во
+ * вкладке (`sessionStorage`): при обновлении страницы он показывается сразу,
+ * а свежий подтягивается следом. Время сборки видно в шапке.
  */
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -185,8 +189,24 @@ function PlanFactCell({
     );
 }
 
+/** Последний собранный день — живёт, пока открыта вкладка. */
+const SNAPSHOT_KEY = 'okk:team-day';
+
+function readSnapshot(): { day: TeamDay; at: string } | null {
+    try {
+        const raw = sessionStorage.getItem(SNAPSHOT_KEY);
+        const saved = raw ? JSON.parse(raw) : null;
+        // Вчерашний снимок не показываем: это уже другой день.
+        if (!saved?.day?.managers || saved.day.date !== new Date().toISOString().slice(0, 10)) return null;
+        return saved;
+    } catch {
+        return null;
+    }
+}
+
 export default function TeamDayClient() {
     const [day, setDay] = useState<TeamDay | null>(null);
+    const [builtAt, setBuiltAt] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [open, setOpen] = useState<Map<number, Panel>>(new Map());
@@ -198,7 +218,14 @@ export default function TeamDayClient() {
             const response = await fetch('/api/analytics/team-day');
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'День отдела не собрался');
+            const at = new Date().toISOString();
             setDay(data);
+            setBuiltAt(at);
+            try {
+                sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ day: data, at }));
+            } catch {
+                // Хранилище вкладки переполнено или закрыто — работаем без снимка.
+            }
         } catch (e) {
             setError(e instanceof Error ? e.message : 'День отдела не собрался');
         } finally {
@@ -206,7 +233,14 @@ export default function TeamDayClient() {
         }
     }, []);
 
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => {
+        const saved = readSnapshot();
+        if (saved) {
+            setDay(saved.day);
+            setBuiltAt(saved.at);
+        }
+        load();
+    }, [load]);
 
     const toggle = (id: number, panel: Panel = 'details') =>
         setOpen((prev) => {
@@ -235,6 +269,11 @@ export default function TeamDayClient() {
                     </p>
                 </div>
                 <div className="ml-auto flex items-center gap-3">
+                    {builtAt && (
+                        <span className="text-xs text-gray-500">
+                            {loading ? `Показан день на ${time(builtAt)}, обновляем…` : `Собрано в ${time(builtAt)}`}
+                        </span>
+                    )}
                     <Link href="/settings/sales-rop" className="text-xs font-semibold text-blue-700 hover:underline">
                         Нормы дня
                     </Link>
