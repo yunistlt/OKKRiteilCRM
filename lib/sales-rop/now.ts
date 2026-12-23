@@ -157,16 +157,16 @@ function statusBlocksFrom(value: unknown): Record<string, NowBlock> {
 }
 
 async function loadNowSettings(managerId: number): Promise<{ s: NowSettings; blocks: Record<string, NowBlock> }> {
-    const { data } = await supabase
-        .from('sales_rop_settings')
-        .select('key, value')
-        .like('key', 'now_%');
+    // Два независимых чтения — разом, а не друг за другом.
+    const [{ data }, { data: working, error: workingError }] = await Promise.all([
+        supabase.from('sales_rop_settings').select('key, value').like('key', 'now_%'),
+        supabase.from('status_settings').select('code').eq('is_working', true),
+    ]);
     const map = new Map(((data ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '')]));
     const num = (k: string, d: number) => (map.has(k) && Number.isFinite(Number(map.get(k))) ? Number(map.get(k)) : d);
 
     const table = statusBlocksFrom(map.get('now_status_blocks'));
     // Какие статусы рабочие — галочка «Рабочий» на доске статусов (владелец 13.12.2026).
-    const { data: working, error: workingError } = await supabase.from('status_settings').select('code').eq('is_working', true);
     if (workingError) throw new Error(`рабочие статусы не загрузились: ${workingError.message}`);
     const blocks = blocksForWorking(((working ?? []) as any[]).map((r) => String(r.code)), table);
 
@@ -251,6 +251,25 @@ export async function loadNow(params: {
     // а не ждать опроса: иначе «Дальше» появлялась через 1,5–3 минуты
     // (Матвеева, 14.12.2026). Подробно — lib/calls/fresh-calls.ts.
     if (!params.peek) await catchUpFreshCalls(params.managerId, now);
+
+    /**
+     * Пропущенные звонки и письма клиентов от остального расчёта не зависят —
+     * запускаем их сразу, результат забираем ниже, где он нужен. Иначе их
+     * полтора десятка запросов вставали в общую очередь друг за другом.
+     * Пропущенные заранее — только при просмотре (peek): в рабочем режиме они
+     * пишут в базу, и порядок с остальным чтением дня не меняем.
+     */
+    const loadMissed = () => loadMissedForManager({
+        managerId: params.managerId,
+        dayFrom: from,
+        dayTo: to,
+        refresh: !params.peek,
+        now,
+    }).catch(() => ({ tasks: [] as MissedTask[], awaitingOrderIds: [] as number[] }));
+    const missedEarly = params.peek ? loadMissed() : null;
+    const mailedEarly = loadWorkCalendar()
+        .then((calendar) => loadMailTasks({ managerId: params.managerId, date, dayFrom: from, now, calendar, orderColumns: ORDER_COLUMNS }))
+        .catch((e) => { console.error('[now] письма клиентов:', e?.message || e); return [] as Awaited<ReturnType<typeof loadMailTasks>>; });
 
     /**
      * Состав дня (владелец 10.12.2026): три источника, больше ничего.
@@ -422,13 +441,7 @@ export async function loadNow(params: {
      * день, пока с человеком не поговорили; закрытые сегодня — в сделанном.
      * Сверх нормы дня: план ИИ-РОПа они не трогают.
      */
-    const { tasks: missedTasks, awaitingOrderIds }: { tasks: MissedTask[]; awaitingOrderIds: number[] } = await loadMissedForManager({
-        managerId: params.managerId,
-        dayFrom: from,
-        dayTo: to,
-        refresh: !params.peek,
-        now,
-    }).catch(() => ({ tasks: [], awaitingOrderIds: [] }));
+    const { tasks: missedTasks, awaitingOrderIds }: { tasks: MissedTask[]; awaitingOrderIds: number[] } = await (missedEarly ?? loadMissed());
     const lookupIds = Array.from(new Set([...taskOrderIds, ...missedTasks.map((m) => Number(m.orderId)).filter(Boolean)]));
     const { data: taskOrders } = lookupIds.length
         ? await supabase.from('orders').select(ORDER_COLUMNS).in('order_id', lookupIds)
@@ -1002,8 +1015,7 @@ export async function loadNow(params: {
      * отменённого заказа другой работы в дне и нет. ИИ-РОП утром уже поставил
      * по заказу «письмо без ответа» — второй задачей не дублируем.
      */
-    const mailed = await loadMailTasks({ managerId: params.managerId, date, dayFrom: from, now, calendar: await loadWorkCalendar(), orderColumns: ORDER_COLUMNS })
-        .catch((e) => { console.error('[now] письма клиентов:', e?.message || e); return []; });
+    const mailed = await mailedEarly;
     for (const { task, order } of mailed) {
         const o = order as OrderRow;
         const orderId = Number(o.order_id);
