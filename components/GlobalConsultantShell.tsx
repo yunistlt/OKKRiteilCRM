@@ -46,7 +46,12 @@ function GlobalConsultantShellContent({ children }: { children: React.ReactNode 
     const { user } = useAuth();
     const role = user?.role ? String(user.role) : null;
     const myDayMode = useWorkMode(isSalesManagerRole(role) && pathname === '/analytics') === 'my_day';
-    const { morningPlan, markRead } = useMorningPlan(hideConsultantPath(pathname, role, myDayMode));
+    // Админу окно не показываем: план отдела он видит справа, а читать его
+    // под таймером — дело менеджера и руководителя (владелец 23.12.2026).
+    // Пока роль не загрузилась, тоже ждём — иначе окно успеет всплыть.
+    const { morningPlan, markRead } = useMorningPlan(
+        !role || role === 'admin' || hideConsultantPath(pathname, role, myDayMode),
+    );
     // Ширину правой колонки человек тянет сам и она запоминается.
     const { width, startResize } = useColumnWidth();
     const hideConsultant = hideConsultantPath(pathname, role, myDayMode);
