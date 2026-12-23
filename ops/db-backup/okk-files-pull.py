@@ -23,11 +23,14 @@ cron дома: 15 21 * * * $HOME/okk-files-pull.py   (после копии ба
 """
 import datetime, fcntl, hashlib, hmac, os, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 HOME = os.path.expanduser('~')
 DIR = os.environ.get('OKK_FILES_DIR', os.path.join(HOME, 'okk-backups', 'files'))
 LOG = os.path.join(DIR, 'ЖУРНАЛ.log')
 TRIES = int(os.environ.get('OKK_FILES_TRIES', '20'))
+# 4 потока: по одному файлу 0,44 с × 80 тыс. ≈ 10 ч (замер 23.12.2026); больше не ставим — хранилище рабочее
+THREADS = int(os.environ.get('OKK_FILES_THREADS', '4'))
 
 
 def load_env(path):
@@ -174,23 +177,40 @@ def main():
         alarm(f'хранилище не отвечает: {e}')
         return 1
     log(f'старт: бакетов {len(bl)}')
+    def one(b, key, size, dst):
+        try:
+            download(b, key, size, dst)
+            return size
+        except Exception as e:
+            log(f'  ОШИБКА {b}/{key}: {e}')
+            return None
+
     for b in bl:
-        bn = bb = 0
-        for key, size in objects(b):
-            tot += 1
-            if key.endswith('/'):                  # «папка»-заглушка
-                continue
-            dst = os.path.join(DIR, b, *key.split('/'))
-            if os.path.exists(dst) and os.path.getsize(dst) == size:
-                continue
+        jobs = []
+        with ThreadPoolExecutor(THREADS) as ex:
             try:
-                download(b, key, size, dst)
-                bn += 1; bb += size
-            except Exception as e:
+                for key, size in objects(b):
+                    tot += 1
+                    parts = key.split('/')
+                    if key.endswith('/'):              # «папка»-заглушка
+                        continue
+                    if '..' in parts or '' in parts:   # имя, которое нельзя положить в свою папку
+                        err += 1
+                        log(f'  ОШИБКА {b}/{key}: недопустимое имя')
+                        continue
+                    dst = os.path.join(DIR, b, *parts)
+                    if os.path.exists(dst) and os.path.getsize(dst) == size:
+                        continue
+                    jobs.append(ex.submit(one, b, key, size, dst))
+            except Exception as e:                     # список не дочитан — остальные папки всё равно качаем
                 err += 1
-                log(f'  ОШИБКА {b}/{key}: {e}')
-        new += bn; new_b += bb
-        log(f'  {b}: новых {bn} ({bb / 1048576:.0f} МБ)')
+                log(f'  ОШИБКА список {b}: {e}')
+            log(f'  {b}: к скачиванию {len(jobs)}')
+            res = [f.result() for f in jobs]
+        ok = [x for x in res if x is not None]
+        err += len(res) - len(ok)
+        new += len(ok); new_b += sum(ok)
+        log(f'  {b}: новых {len(ok)} ({sum(ok) / 1048576:.0f} МБ)')
     du = sum(os.path.getsize(os.path.join(p, f)) for p, _, fs in os.walk(DIR) for f in fs
              if not f.endswith('.part') and f not in ('ЖУРНАЛ.log', '.lock'))
     log(f'готово за {time.time() - t0:.2f} с: файлов в ОКК {tot}, скачано {new} ({new_b / 1048576:.0f} МБ), '
