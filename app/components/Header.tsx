@@ -10,8 +10,9 @@ import { resolvePageTitle } from '@/lib/nav';
 import { useBreadcrumbs } from '@/components/ui/BreadcrumbsContext';
 import DayProgressBar from '@/components/sales-rop/DayProgressBar';
 import { TrainerButton } from '@/components/training/Trainer';
+import type { TermOnScreen } from '@/lib/sales-rop/production-term';
 
-export default function Header() {
+export default function Header({ productionTerm = null }: { productionTerm?: TermOnScreen | null }) {
     const pathname = usePathname();
     // План дня открывается сам утром; кнопка нужна, чтобы вернуть его после закрытия.
     const { open: planOpen, setOpen: setPlanOpen } = useDayPlan();
@@ -83,6 +84,17 @@ export default function Header() {
 
                 {/* Счётчик «Моего дня» — в строке крошек, не отдельной полосой. */}
                 <DayProgressBar />
+
+                {/* Срок нового заказа — тот же, что называет Василиса (владелец 23.12.2026).
+                    Слева: справа шапку перекрывает кнопка телефона. На телефоне места нет. */}
+                {productionTerm && (
+                    <span
+                        className="ml-4 hidden shrink-0 whitespace-nowrap text-xs text-muted-foreground lg:inline"
+                        title={`Ориентир по загрузке завода, расчёт от ${new Date(productionTerm.at).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}. Точный срок подтверждает производство.`}
+                    >
+                        Срок нового заказа: <b className="text-foreground">{productionTerm.text}</b>
+                    </span>
+                )}
 
                 <div className="ml-auto flex items-center gap-2">
                 {/* На рабочем месте план висит постоянно справа; кнопка нужна

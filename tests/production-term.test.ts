@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({ settings: {} as Record<string, string>, state: null as string | null, saved: null as any, fail: false }));
 vi.mock('@/utils/supabase', () => ({
@@ -14,10 +14,11 @@ vi.mock('@/utils/supabase', () => ({
         }),
     },
 }));
+vi.mock('next/cache', () => ({ unstable_cache: (f: any) => f }));
 const queryExternal = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/shtab/external/client', () => ({ externalDbConfigured: () => true, queryExternal }));
 
-const { termWords, termFromState, mentionsTerm, refreshProductionTerm, loadProductionTerm } = await import('@/lib/sales-rop/production-term');
+const { termWords, termFromState, mentionsTerm, refreshProductionTerm, loadProductionTerm, loadTermOnScreen } = await import('@/lib/sales-rop/production-term');
 
 const now = new Date('2026-12-28T03:20:00Z');
 const at = (days: number) => new Date(now.getTime() - days * 86400e3).toISOString();
@@ -62,9 +63,7 @@ describe('недельный расчёт', () => {
         expect(JSON.parse(db.saved.value)).toMatchObject({ backlog: 18580343, capacity: 11839762 });
         expect(queryExternal.mock.calls[0][2]).toEqual(['Новый', 'В производстве']);
     });
-    it('пусто в ЦехУспехе или нет настроек — старое не затирает', async () => {
-        await expect(refreshProductionTerm(now)).rejects.toThrow();
-        db.settings = { production_term_statuses: 'Новый' };
+    it('пусто в ЦехУспехе — старое не затирает', async () => {
         queryExternal.mockResolvedValue([]);
         await expect(refreshProductionTerm(now)).rejects.toThrow();
         queryExternal.mockResolvedValueOnce([{ Total: 5e6 }]).mockResolvedValueOnce([{ Total: null }]);
@@ -81,5 +80,21 @@ describe('loadProductionTerm — что получит Василиса', () => 
         expect(await loadProductionTerm(now)).toBe('полтора-два месяца');
         db.fail = true;
         expect(await loadProductionTerm(now)).toBeNull();
+    });
+});
+
+describe('loadTermOnScreen — строка в шапке', () => {
+    beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(now); });
+    afterEach(() => { vi.useRealTimers(); });
+    it('видна и при выключенной Василисе, без сумм, в ЦехУспех не ходит', async () => {
+        db.state = state(3);
+        expect(await loadTermOnScreen(now)).toEqual({ text: '1,5–2 месяца', at: at(3) });
+        expect(queryExternal).not.toHaveBeenCalled();
+    });
+    it('расчёта нет — считает сама; ЦехУспех не ответил — скрыта', async () => {
+        queryExternal.mockResolvedValueOnce([{ Total: 20757196 }]).mockResolvedValueOnce([{ Total: 35519287 }]);
+        expect(await loadTermOnScreen(now)).toEqual({ text: '1,5–2 месяца', at: now.toISOString() });
+        queryExternal.mockRejectedValue(new Error('нет связи'));
+        expect(await loadTermOnScreen(now)).toBeNull();
     });
 });

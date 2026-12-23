@@ -9,6 +9,7 @@ import { DEFAULT_ROLE_CAPABILITIES } from '@/lib/access-control';
 import { getEffectiveRoleCapabilities } from '@/lib/access-control-server';
 import { enrichSessionWithManagerIdentity } from '@/lib/manager-identity';
 import { getEffectiveRouteRules } from '@/lib/rbac-server';
+import { loadTermOnScreen } from '@/lib/sales-rop/production-term';
 import GlobalConsultantShell from '@/components/GlobalConsultantShell';
 import { DayPlanProvider } from '@/components/sales-rop/DayPlanContext';
 import PwaBootstrap from './components/PwaBootstrap';
@@ -72,6 +73,9 @@ export default async function RootLayout({
         console.error('[RootLayout] Failed to resolve role capabilities:', roleCapabilitiesResult.reason);
     }
 
+    // Срок нового заказа видят сотрудники; демо-вход — нет.
+    const productionTerm = session && session.user?.role !== 'demo' ? await loadTermOnScreen() : null;
+
     return (
         /* Страница русская. При lang="en" браузер считал её английской и
            включал автоперевод: подписи полей превращались в «орегано фил.» и
@@ -92,7 +96,7 @@ export default async function RootLayout({
                       <BreadcrumbsProvider>
                         <div className="flex-1 flex flex-col min-h-0 min-w-0 relative h-screen">
                             <Suspense fallback={null}><SystemAlertsBanner /></Suspense>
-                            <Header />
+                            <Header productionTerm={productionTerm} />
                             <main className="flex-1 flex flex-col min-h-0 min-w-0 relative overflow-y-auto overflow-x-hidden">
                                 <GlobalConsultantShell>{children}</GlobalConsultantShell>
                             </main>
