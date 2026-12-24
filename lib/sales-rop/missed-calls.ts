@@ -87,6 +87,8 @@ export type MissedSettings = {
         complaintStatuses: Set<string>;
         /** Коды статусов: заказ в производстве / доставке → Василиса соединяет с логистом. */
         shippingStatuses: Set<string>;
+        /** Из них «уже отгружен»: новая живая сделка важнее такого заказа. */
+        shippedStatuses: Set<string>;
     };
 };
 
@@ -131,6 +133,7 @@ export async function loadMissedSettings(): Promise<MissedSettings> {
             enabled: map.get('voicebot_enabled') === 'true',
             complaintStatuses: codeList(map.get('voicebot_complaint_statuses')),
             shippingStatuses: codeList(map.get('voicebot_shipping_statuses')),
+            shippedStatuses: codeList(map.get('voicebot_shipped_statuses')),
         },
     };
 }
@@ -375,7 +378,7 @@ async function withCurrentService(list: StoredTask[]): Promise<StoredTask[]> {
         if (error) throw new Error(`заказы клиентов не загрузились: ${error.message}`);
         siblings = (data ?? []) as any[];
     }
-    const sets = { working: s.workingStatuses, complaint: s.bot.complaintStatuses, shipping: s.bot.shippingStatuses };
+    const sets = { working: s.workingStatuses, complaint: s.bot.complaintStatuses, shipping: s.bot.shippingStatuses, shipped: s.bot.shippedStatuses };
     return list.map((t) => {
         if (t.state !== 'open') return t;
         const key = keyOf(t);
@@ -644,6 +647,7 @@ async function resolveTarget(params: { phone: string; call: RawCallLite; setting
         working: params.settings.workingStatuses,
         complaint: params.settings.bot.complaintStatuses,
         shipping: params.settings.bot.shippingStatuses,
+        shipped: params.settings.bot.shippedStatuses,
     });
 
     if (picked) {

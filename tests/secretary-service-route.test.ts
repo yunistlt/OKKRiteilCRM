@@ -54,7 +54,7 @@ describe('секретарь Телфина: рекламация и произ�
     });
 
     it('рекламация — на специалиста по рекламациям, не на менеджера', async () => {
-        findServiceRoute.mockResolvedValue({ service: 'complaint', extension: '118', orderId: 54791, orderNumber: '54791' });
+        findServiceRoute.mockResolvedValue({ service: { service: 'complaint', extension: '118', orderId: 54791, orderNumber: '54791' }, dealManagerId: null });
         const xml = await call('79990001122');
         expect(xml).toContain('118');
         expect(xml).toContain('специалистом по рекламациям');
@@ -64,7 +64,7 @@ describe('секретарь Телфина: рекламация и произ�
     });
 
     it('производство / доставка — на логиста', async () => {
-        findServiceRoute.mockResolvedValue({ service: 'shipping', extension: '117', orderId: 54800, orderNumber: '54800' });
+        findServiceRoute.mockResolvedValue({ service: { service: 'shipping', extension: '117', orderId: 54800, orderNumber: '54800' }, dealManagerId: null });
         const xml = await call('79990001122');
         expect(xml).toContain('117');
         expect(xml).toContain('логистом');
@@ -72,9 +72,16 @@ describe('секретарь Телфина: рекламация и произ�
     });
 
     it('ни рекламации, ни производства — как раньше, хозяину клиента', async () => {
-        findServiceRoute.mockResolvedValue(null);
+        findServiceRoute.mockResolvedValue({ service: null, dealManagerId: null });
         const xml = await call('79990001122');
         expect(xml).toContain('105');
+        expect(lastLog()).toMatchObject({ decision: 'routed_by_caller', manager_id: 98 });
+    });
+
+    it('заказ отгружен, есть новая сделка — поиск получает её менеджера', async () => {
+        findServiceRoute.mockResolvedValue({ service: null, dealManagerId: 98 });
+        await call('79990001122');
+        expect(findOwnerByCallerPhone).toHaveBeenCalledWith(expect.anything(), 98);
         expect(lastLog()).toMatchObject({ decision: 'routed_by_caller', manager_id: 98 });
     });
 });

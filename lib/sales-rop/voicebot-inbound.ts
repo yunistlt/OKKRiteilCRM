@@ -154,9 +154,9 @@ export async function claimInbound(p: { caller: string; callId?: string }, now =
             return fallback;
         }
     };
-    const service = await safe(() => findServiceRoute(phone), null);
+    const { service, dealManagerId } = await safe(() => findServiceRoute(phone), { service: null, dealManagerId: null });
     const [owner, orders] = await Promise.all([
-        service ? Promise.resolve(null) : safe(() => findOwnerByCallerPhone(phone), null),
+        service ? Promise.resolve(null) : safe(() => findOwnerByCallerPhone(phone, dealManagerId), null),
         safe(() => findOrdersByPhone(phone, { columns: 'id, number, created_at', limit: 1 }), [] as any[]),
     ]);
     const [routes, staff, orderInfo, productionTerm] = await Promise.all([

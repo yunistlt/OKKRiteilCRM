@@ -90,9 +90,12 @@ async function managerRow(id: number | null | undefined) {
  * живой источник номеров — сами заказы. Сам поиск общий на всю систему
  * (`lib/orders-by-phone.ts`): по хвосту из семи цифр, что переживает +7/8,
  * добавочные и разделители.
+ * `dealManagerId` — менеджер новой сделки (см. findServiceRoute): он первый, если принимает перевод.
  * Возвращаем только того, на кого разрешён перевод; иначе null — звонок идёт в очередь ОП.
  */
-export async function findOwnerByCallerPhone(phone: string): Promise<CallerOwner | null> {
+export async function findOwnerByCallerPhone(phone: string, dealManagerId: number | null = null): Promise<CallerOwner | null> {
+    const deal = dealManagerId ? managerAsTarget(await managerRow(dealManagerId), 'order') : null;
+    if (deal) return deal;
     const orders = await findOrdersByPhone(phone, {
         columns: 'id, manager_id, customer, created_at',
         limit: 10,
@@ -146,6 +149,14 @@ export interface ServiceRoute {
     orderNumber: string;
 }
 
+/** Куда вести звонок: специалисту, менеджеру новой сделки или (оба пусты) хозяину клиента. */
+export interface CallerRoute {
+    service: ServiceRoute | null;
+    dealManagerId: number | null;
+}
+
+const NO_ROUTE: CallerRoute = { service: null, dealManagerId: null };
+
 const codeList = (raw: unknown) => new Set(String(raw ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean));
 
 /**
@@ -154,33 +165,43 @@ const codeList = (raw: unknown) => new Set(String(raw ?? '').split(/[\s,;]+/).ma
  * или с логистом (владелец 14.12.2026), а не с менеджером продаж.
  * Статусы и добавочные — те же настройки, что у Василисы на пропущенных
  * (Бот-РОП → настройки: voicebot_complaint_* / voicebot_shipping_*), порядок
- * тот же (`pickMissedOrder`): рекламация важнее производства.
+ * тот же (`pickMissedOrder`): рекламация важнее производства; живая сделка
+ * новее уже отгруженного заказа — `dealManagerId`, звонок идёт менеджеру этой
+ * сделки, а не хозяину карточки (24.12.2026).
  * Добавочный не задан — null, звонок идёт обычным путём (хозяину клиента).
  */
-export async function findServiceRoute(phone: string): Promise<ServiceRoute | null> {
-    const { data: rows } = await supabase
-        .from('sales_rop_settings')
-        .select('key, value')
-        .in('key', ['voicebot_complaint_statuses', 'voicebot_shipping_statuses', 'voicebot_complaint_extension', 'voicebot_shipping_extension']);
+export async function findServiceRoute(phone: string): Promise<CallerRoute> {
+    const [{ data: rows }, { data: working }] = await Promise.all([
+        supabase
+            .from('sales_rop_settings')
+            .select('key, value')
+            .in('key', ['voicebot_complaint_statuses', 'voicebot_shipping_statuses', 'voicebot_shipped_statuses', 'voicebot_complaint_extension', 'voicebot_shipping_extension']),
+        supabase.from('status_settings').select('code').eq('is_working', true),
+    ]);
     const map = new Map(((rows ?? []) as any[]).map((r) => [String(r.key), String(r.value ?? '').trim()]));
     const ext: Record<ServiceKind, string> = {
         complaint: map.get('voicebot_complaint_extension') || '',
         shipping: map.get('voicebot_shipping_extension') || '',
     };
-    if (!ext.complaint && !ext.shipping) return null;
+    if (!ext.complaint && !ext.shipping) return NO_ROUTE;
 
-    const orders = await findClientOrdersByPhone(phone, 'id, number, status, created_at, customer_id');
+    const orders = await findClientOrdersByPhone(phone, 'id, number, status, created_at, customer_id, manager_id');
     const picked = pickMissedOrder(orders, {
-        working: new Set<string>(),
+        working: new Set(((working ?? []) as any[]).map((r) => String(r.code))),
         complaint: ext.complaint ? codeList(map.get('voicebot_complaint_statuses')) : new Set<string>(),
         shipping: ext.shipping ? codeList(map.get('voicebot_shipping_statuses')) : new Set<string>(),
+        shipped: codeList(map.get('voicebot_shipped_statuses')),
     });
-    if (!picked?.service) return null;
+    if (!picked) return NO_ROUTE;
     const order: any = picked.order;
+    if (!picked.service) return { service: null, dealManagerId: picked.afterShipped && order.manager_id ? Number(order.manager_id) : null };
     return {
-        service: picked.service,
-        extension: ext[picked.service],
-        orderId: Number(order.id),
-        orderNumber: String(order.number ?? order.id),
+        dealManagerId: null,
+        service: {
+            service: picked.service,
+            extension: ext[picked.service],
+            orderId: Number(order.id),
+            orderNumber: String(order.number ?? order.id),
+        },
     };
 }

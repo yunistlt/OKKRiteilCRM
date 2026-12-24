@@ -389,6 +389,9 @@ export function missedReason(t: {
  *   2) производство / доставка — Василиса, перевод на логиста;
  *   3) живая сделка (рабочий статус) — менеджеру, без Василисы;
  *   4) иначе — последний заказ, менеджеру.
+ * Исключение из (2), владелец 24.12.2026: заказ уже ОТГРУЖЕН, в производстве
+ * ничего нет, а живая сделка новее — звонок о ней, менеджеру. Клиент
+ * 901067 трижды звонил по КП и попадал к логисту из-за августовской отгрузки.
  * Рекламация и производство выше живой сделки (владелец 14.12.2026: «надо
  * сразу переводить на Катю»): Василиса сначала спрашивает, о чём звонок, и
  * вопрос про покупку всё равно соединяет с продажами. Обратный порядок
@@ -402,15 +405,21 @@ export function missedReason(t: {
  */
 export function pickMissedOrder<T extends { status?: unknown }>(
     orders: T[],
-    s: { working: Set<string>; complaint: Set<string>; shipping: Set<string> },
-): { order: T; service: 'complaint' | 'shipping' | null } | null {
+    /** `shipped` — часть `shipping`: заказ уже уехал. */
+    s: { working: Set<string>; complaint: Set<string>; shipping: Set<string>; shipped: Set<string> },
+): { order: T; service: 'complaint' | 'shipping' | null; afterShipped?: boolean } | null {
     if (!orders.length) return null;
     const has = (set: Set<string>) => orders.find((o) => set.has(String(o.status ?? '')));
     const complaint = has(s.complaint);
     if (complaint) return { order: complaint, service: 'complaint' };
     const shipping = has(s.shipping);
-    if (shipping) return { order: shipping, service: 'shipping' };
     const live = has(s.working);
+    if (shipping) {
+        const inProgress = orders.some((o) => s.shipping.has(String(o.status ?? '')) && !s.shipped.has(String(o.status ?? '')));
+        const newerDeal = live && orders.indexOf(live) < orders.indexOf(shipping);
+        if (inProgress || !newerDeal) return { order: shipping, service: 'shipping' };
+        return { order: live, service: null, afterShipped: true };
+    }
     if (live) return { order: live, service: null };
     return { order: orders[0], service: null };
 }
