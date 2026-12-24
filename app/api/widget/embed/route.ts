@@ -98,7 +98,9 @@ var WIDGET_CONFIG = {
         hasInteracted: 'okk_lc_has_interacted',
         exitIntentFired: 'okk_lc_exit_intent_fired',
         exitIntentPath: 'okk_lc_exit_intent_path',
-        greetingShown: 'okk_lc_greeting_shown'
+        greetingShown: 'okk_lc_greeting_shown',
+        qualificationClosed: 'okk_lc_qualification_closed',
+        modalReset: 'okk_lc_modal_reset'
     },
     maxHistory: 20,
     pollingInterval: 10000,
@@ -207,14 +209,37 @@ async function initWidget() {
     var typingIndicator = document.getElementById('okk-typing-indicator');
     var addedMessages = new Set();
 
-    var isQualificationMode = false;
+    // Режим квалификации — только для писем бота по заказу:
+    // ?utm_source=rop_bot&utm_campaign=<номер заказа>. Рекламные и прочие метки его не включают.
+    // Код лежит в шаблонной строке, где одинарный обратный слэш теряется, поэтому [0-9].
+    function isOrderUtm(source, campaign) { return source === 'rop_bot' && /^[0-9]+$/.test(campaign || ''); }
     var utmParams = {};
     try {
-        utmParams = JSON.parse(localStorage.getItem(WIDGET_CONFIG.storageKeys.utm) || '{}');
+        utmParams = JSON.parse(localStorage.getItem(WIDGET_CONFIG.storageKeys.utm) || '{}') || {};
     } catch(e) {}
-    var campaign = utmParams.campaign || new URLSearchParams(window.location.search).get('utm_campaign');
-    if (campaign && /\d+/.test(campaign)) {
-        isQualificationMode = true;
+    var urlParams = new URLSearchParams(window.location.search);
+    // Клиент пришёл по письму с заказом: на всех страницах без форм захвата и exit-intent
+    var isOrderVisitor = isOrderUtm(utmParams.source, utmParams.campaign)
+        || isOrderUtm(urlParams.get('utm_source'), urlParams.get('utm_campaign'));
+    // Окно по центру — только на странице из письма и пока его не закрыли
+    var isQualificationMode = isOrderUtm(urlParams.get('utm_source'), urlParams.get('utm_campaign'))
+        && sessionStorage.getItem(WIDGET_CONFIG.storageKeys.qualificationClosed) !== '1';
+    // До 24.12.2026 окно по ошибке открывалось по любой метке с буквой «d» и запоминалось открытым — сбрасываем один раз
+    if (!localStorage.getItem(WIDGET_CONFIG.storageKeys.modalReset)) {
+        localStorage.setItem(WIDGET_CONFIG.storageKeys.modalReset, '1');
+        if (/d/.test(utmParams.campaign || '')) localStorage.removeItem(WIDGET_CONFIG.storageKeys.widgetOpen);
+    }
+
+    function closeQualification() {
+        if (!isQualificationMode) return;
+        isQualificationMode = false;
+        sessionStorage.setItem(WIDGET_CONFIG.storageKeys.qualificationClosed, '1');
+        localStorage.setItem(WIDGET_CONFIG.storageKeys.widgetOpen, 'false');
+        var bd = document.getElementById('okk-qualification-backdrop');
+        if (bd) bd.remove();
+        if (widget) { widget.classList.remove('okk-qualification-modal'); widget.classList.add('minimized'); }
+        if (toggle) toggle.innerHTML = '▲';
+        window.OKK_LEAD_CATCHER_CALLBACKS.onWidgetToggle(false);
     }
 
     if (widget) {
@@ -222,13 +247,15 @@ async function initWidget() {
         if (isQualificationMode) {
             widget.classList.add('okk-qualification-modal');
             widget.classList.remove('minimized');
-            localStorage.setItem(WIDGET_CONFIG.storageKeys.widgetOpen, 'true');
-            
+            if (toggle) toggle.innerHTML = '✕';
+
             // Render backdrop
             var backdrop = document.createElement('div');
             backdrop.id = 'okk-qualification-backdrop';
             backdrop.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(15,23,42,0.45);backdrop-filter:blur(4px);z-index:2147483646;animation:okkFadeIn 0.3s ease-out;';
+            backdrop.onclick = closeQualification;
             document.body.appendChild(backdrop);
+            document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeQualification(); });
         }
     }
 
@@ -431,9 +458,7 @@ async function initWidget() {
             localStorage.setItem(WIDGET_CONFIG.storageKeys.hasInteracted, 'true');
             if (autoExpandTimer) clearTimeout(autoExpandTimer);
             if (isQualificationMode) {
-                widget.style.display = 'none';
-                var bd = document.getElementById('okk-qualification-backdrop');
-                if (bd) bd.remove();
+                closeQualification();
             } else {
                 widget.classList.toggle('minimized');
                 var isOpen = !widget.classList.contains('minimized');
@@ -479,7 +504,7 @@ async function initWidget() {
 
     // ── Email capture ──────────────────────────────────────────────────────────
     function addEmailCapture() {
-        if (isQualificationMode) return;
+        if (isOrderVisitor) return;
         if (!messages || !WIDGET_CONFIG.emailCaptureEnabled) return;
         if (document.getElementById('okk-lc-email-capture')) return;
         var wrap = document.createElement('div');
@@ -541,7 +566,7 @@ async function initWidget() {
 
     // ── Quick buttons ──────────────────────────────────────────────────────────
     function addQuickButtons() {
-        if (isQualificationMode) return;
+        if (isOrderVisitor) return;
         if (!messages || document.getElementById('okk-lc-quick-btns')) return;
         var wrap = document.createElement('div');
         wrap.id = 'okk-lc-quick-btns';
@@ -571,7 +596,7 @@ async function initWidget() {
 
     // ── Phone capture ──────────────────────────────────────────────────────────
     function addPhoneCapture() {
-        if (isQualificationMode) return;
+        if (isOrderVisitor) return;
         if (!messages || document.getElementById('okk-lc-phone-capture')) return;
         var wrap = document.createElement('div'); wrap.id = 'okk-lc-phone-capture'; wrap.className = 'okk-msg ai';
         wrap.style.cssText = 'padding:0;background:transparent;box-shadow:none;border:none;';
@@ -643,7 +668,7 @@ async function initWidget() {
     }
 
     function setupExitIntent() {
-        if (isQualificationMode) return;
+        if (isOrderVisitor) return;
         if (!WIDGET_CONFIG.exitIntentEnabled) return;
         if (localStorage.getItem(WIDGET_CONFIG.storageKeys.exitIntentFired)) return;
         // Не показываем exit-intent пока пользователь не посетил ≥2 страниц
@@ -871,8 +896,8 @@ function buildCSS(cfg: any): string {
 .okk-dot:nth-child(3){animation-delay:.4s;}
 @keyframes okkDotPulse{0%,80%,100%{transform:scale(.3);opacity:.3}40%{transform:scale(1);opacity:1}}
 #okk-lead-catcher-preview{position:fixed;${previewPosCSS}background:#fff;padding:12px 18px;border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.1);max-width:280px;font-size:13px;color:#333;display:none;z-index:2147483646;animation:okkFadeIn .3s ease-out;border-bottom-right-radius:4px;${cfg.hide_on_mobile ? '@media(max-width:600px){display:none!important;}' : ''}}
-#okk-lead-catcher-widget.okk-qualification-modal{position:fixed;top:50%!important;left:50%!important;bottom:auto!important;right:auto!important;transform:translate(-50%,-50%)!important;width:600px!important;height:650px!important;border-radius:28px!important;box-shadow:0 20px 80px rgba(15,23,42,0.25)!important;transition:none!important;}
+#okk-lead-catcher-widget.okk-qualification-modal{position:fixed;top:50%!important;left:50%!important;bottom:auto!important;right:auto!important;transform:translate(-50%,-50%)!important;width:600px!important;max-width:94vw!important;height:650px!important;max-height:90vh!important;border-radius:28px!important;box-shadow:0 20px 80px rgba(15,23,42,0.25)!important;transition:none!important;}
 #okk-lead-catcher-widget.okk-qualification-modal.minimized{display:none!important;}
-#okk-lead-catcher-widget.okk-qualification-modal #okk-lead-catcher-toggle{display:none!important;}
+#okk-lead-catcher-widget.okk-qualification-modal #okk-lead-catcher-toggle{font-size:22px;line-height:1;padding:8px;}
 `.trim();
 }
