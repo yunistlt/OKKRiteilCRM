@@ -237,7 +237,7 @@ function DayOverview({ day, onResume, onSent }: { day: NowDay; onResume: () => v
                     {current ? `Вернуться к заказу №${current.orderNumber}` : 'Вернуться к работе'}
                 </button>
             </div>
-            <MyDayClient tenders={tendersOf(day)} tendersReadOnly={day.preview} onTenderSent={onSent} />
+            <MyDayClient nowDay={day} tenders={tendersOf(day)} tendersReadOnly={day.preview} onTenderSent={onSent} />
         </div>
     );
 }
@@ -255,7 +255,7 @@ function Waiting({ day, onSent }: { day: NowDay; onSent: () => void }) {
         return (
             <div data-train="now-waiting" className="space-y-4">
                 <p className="border-l-4 border-green-700 bg-green-50 px-3 py-2 text-sm font-bold text-gray-900">План дня отработан.</p>
-                <MyDayClient dayDone tendersReadOnly={day.preview} onTenderSent={onSent} />
+                <MyDayClient nowDay={day} tendersReadOnly={day.preview} onTenderSent={onSent} />
             </div>
         );
     }

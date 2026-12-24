@@ -26,6 +26,8 @@ import { taskHref } from '@/components/sales-rop/TaskTargetLink';
 import { Phone, Mail, ArrowRight, Flame, Clock, Lightbulb } from 'lucide-react';
 import { formatRub } from '@/lib/format';
 import BulkEmailModal from '@/components/orders/BulkEmailModal';
+import { dayTasksFromNow } from '@/lib/analytics/my-day-from-now';
+import type { NowDay } from '@/lib/sales-rop/now';
 
 /**
  * Тендер дня из «Работы по Моему дню». Экран дня сам тендеров не собирает:
@@ -35,6 +37,8 @@ import BulkEmailModal from '@/components/orders/BulkEmailModal';
 export type DayTender = { orderNumber: string; client: string; amount: number; statusName: string };
 
 type Action = {
+    /** Ключ строки: один заказ бывает в дне дважды — письмо и сам заказ. */
+    key?: string;
     orderId: number;
     orderNumber: string;
     client: string;
@@ -87,7 +91,8 @@ function DuplicatesNote({ action, compact = false }: { action: Action; compact?:
  * чтобы кнопка не была пустой.
  */
 function hrefOf(action: Action): string {
-    return taskHref(action) ?? `/orders?order=${action.orderId}&from=my-day`;
+    // Пропущенный звонок с незнакомого номера: заказа ещё нет, работа — на экране дня.
+    return taskHref(action) ?? (action.orderId ? `/orders?order=${action.orderId}&from=my-day` : '/analytics');
 }
 
 type MyDay = {
@@ -166,14 +171,22 @@ const TABS = [
  */
 type TabKey = typeof TABS[number]['key'] | 'tender';
 
-export default function MyDayClient({ tenders, tendersReadOnly = false, onTenderSent, dayDone = false }: {
+export default function MyDayClient({ tenders, tendersReadOnly = false, onTenderSent, nowDay }: {
     tenders?: DayTender[];
     tendersReadOnly?: boolean;
     onTenderSent?: () => void;
-    /** План дня отработан: красной карточки «Сейчас» нет — срочного у человека не осталось. */
-    dayDone?: boolean;
+    /**
+     * «Работа по Моему дню»: задачи и счётчики — из этого плана, а не из
+     * списка старого формата. Иначе план отработан, а показатель — «3 из 15»
+     * (Матвеева 24.12.2026).
+     */
+    nowDay?: Pick<NowDay, 'current' | 'queue' | 'done'>;
 } = {}) {
-    const [day, setDay] = useState<MyDay | null>(null);
+    const [loaded, setDay] = useState<MyDay | null>(null);
+    const day = useMemo<MyDay | null>(
+        () => (loaded && nowDay ? { ...loaded, ...dayTasksFromNow(nowDay, loaded.all) } : loaded),
+        [loaded, nowDay],
+    );
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [tab, setTab] = useState<TabKey>('all');
@@ -234,11 +247,9 @@ export default function MyDayClient({ tenders, tendersReadOnly = false, onTender
     return (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
             <div className="min-w-0 space-y-4">
-                {!dayDone && <NowCard action={day.now} />}
-                <NextQueue
-                    actions={dayDone && day.now ? [day.now, ...day.next].slice(0, 4) : day.next}
-                    startAt={dayDone ? 1 : 2}
-                />
+                {/* По «Моему дню» брать сейчас нечего — красной карточки нет, об этом сказано строкой выше. */}
+                {(day.now || !nowDay) && <NowCard action={day.now} />}
+                <NextQueue actions={day.next} startAt={day.now ? 2 : 1} />
                 <TaskTable
                     rows={rows}
                     counts={day.counts}
@@ -335,7 +346,7 @@ function NowCard({ action }: { action: Action | null }) {
                                 </Link>
                             </p>
                         ) : null
-                    ) : (
+                    ) : action.orderNumber && (
                         <p className="mt-1 text-xs text-gray-600">
                             Заказ №<OrderNumberLink number={action.orderNumber} from="my-day" />
                         </p>
@@ -379,7 +390,7 @@ function NextQueue({ actions, startAt }: { actions: Action[]; startAt: number })
 
             <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
                 {actions.map((action, index) => (
-                    <article key={action.orderNumber} className="flex flex-col border border-gray-200 p-3">
+                    <article key={action.key ?? action.orderNumber} className="flex flex-col border border-gray-200 p-3">
                         <div className="mb-1 flex flex-wrap items-center gap-2">
                             <span className="flex h-5 w-5 items-center justify-center bg-gray-900 text-[11px] font-bold text-white">
                                 {index + startAt}
@@ -542,7 +553,7 @@ function TaskTable({
                                     </tr>
                                 )}
                                 {blockRows.map((action) => (
-                                    <tr key={action.orderNumber} className={`border-b border-gray-100 ${action.done ? 'bg-green-50/50' : ''}`}>
+                                    <tr key={action.key ?? action.orderNumber} className={`border-b border-gray-100 ${action.done ? 'bg-green-50/50' : ''}`}>
                                         <td className="px-3 py-2">
                                             <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${KIND_STYLE[action.kind]}`}>
                                                 {KIND_LABEL[action.kind]}
@@ -886,7 +897,7 @@ function UpcomingCard({ actions }: { actions: Action[] }) {
             <h3 className="mb-2 text-sm font-bold text-gray-900">Дальше по очереди</h3>
             <ul className="space-y-2">
                 {rest.map((action) => (
-                    <li key={action.orderNumber} className="flex items-baseline justify-between gap-2">
+                    <li key={action.key ?? action.orderNumber} className="flex items-baseline justify-between gap-2">
                         <div className="min-w-0">
                             <Link
                                 href={hrefOf(action)}
