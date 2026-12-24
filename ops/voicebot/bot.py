@@ -814,6 +814,8 @@ def inbound_finish(call_id: str, task: dict, segment: int, transferring: bool, d
         asked = next((x for x in reversed(state.get("tried") or []) if x in ("shipping", "complaint")), "")
         if asked:  # соединяли с логистом / рекламациями — им ОКК и напишет, если разговор не состоялся
             body["service"] = asked
+        if re.fullmatch(r"\d{2,6}", str(state.get("wanted") or "")):  # последним просил человека по имени — передать ему, а не логисту
+            body["asked"] = str(state["wanted"])
         if state.get("gpt"):
             body["gpt"] = {"model": state.get("model") or "gpt-live-1.1", "seconds": float(state["gpt"])}
         if re.fullmatch(r"[0-9a-z]{1,10}", answered or ""):
@@ -859,6 +861,8 @@ class LiveCall(Call):
         last = next((x["text"] for x in reversed(live.log) if x["who"] == "bot"), "")
         client = " ".join(x["text"] for x in live.log if x["who"] == "client")
         if self.task_info.get("inbound"):  # входящий: куда она сама сказала
+            from live import promise
+            last = promise(live.log[live.cut:]) or last
             owner = self.task_info.get("owner") or {}
             if re.search(r"рекламац", last, re.I):
                 return "complaint"
@@ -881,6 +885,7 @@ class LiveCall(Call):
         if not conf:
             return await super().run()
         self.task_info = task.get("task") or {}
+        self.wanted = ""
         inbound = bool(self.task_info.get("inbound"))
         state = inbound_state(self.id) if inbound else {}
         segment = int(state.get("segments") or 0)
@@ -950,9 +955,14 @@ class LiveCall(Call):
                                                       or not await asyncio.to_thread(free_extensions, self.transfer_exts())):
                         # входящий: соединить нельзя — не прощается, а помогает сама
                         live.log.append({"who": "note", "text": "соединить не вышло", "t": live.t()})
-                        live.cut, live.transfer, live.outcome = len(live.log), False, ""
-                        await live.say_hidden("Соединить сейчас не получится: там не отвечают или все на линии. Скажи это коротко и помоги сама: "
-                                              "выясни, что нужно, и скажи, что передашь менеджеру. Слово «соединю» больше не говори.")
+                        live.back()
+                        self.wanted = self.route  # кого просил — тому ОКК и передаст
+                        who = self.person() or {"shipping": "логист", "complaint": "специалист по рекламациям"}.get(self.route, "менеджер")
+                        why = "уже не ответил на этот звонок" if self.route in (state.get("tried") or []) else \
+                              "сейчас не на линии" if self.route in self.away_routes() else "сейчас разговаривает по другой линии"
+                        await live.say_hidden(f"Соединить сейчас не получится: {who} — {why}. Сразу скажи это коротко, извинись и предложи передать, "
+                                              "чтобы этот человек перезвонил. Узнай по одному вопросу, что передать, как обращаться и на этот ли номер "
+                                              "перезвонить. Слово «соединю» больше не говори.")
                         continue
                     if live.transfer and not warned and not await asyncio.to_thread(free_extensions, self.transfer_exts() + self.spare_exts()):
                         warned = True
@@ -984,7 +994,10 @@ class LiveCall(Call):
                 state = inbound_state(self.id)
                 state["log"] = (state.get("log") or []) + [x for x in said_now if x.get("who") in ("bot", "client") and x.get("text")]
                 state["seconds"] = float(state.get("seconds") or 0) + self.t()
+                if self.wanted:
+                    state["wanted"] = self.wanted
                 if self.transferring:
+                    state["wanted"] = self.route
                     state["tried"] = (state.get("tried") or []) + [self.route]
                 save_inbound_state(self.id, state)
             if not self.closed:

@@ -20,6 +20,11 @@ SILENCE = b"\x00" * FRAME
 # Она сама закончила разговор: прощание или обещание соединить. «Соединить вас?» — вопрос, не обещание.
 BYE = re.compile(r"до\s+свидани|всего\s+(?:вам\s+)?(?:доброго|хорошего)|хорошего\s+(?:вам\s+)?дня", re.I)
 CONNECT = re.compile(r"(?:сейчас|минутку|секунду)[^.?!]{0,25}соедин(?:ю|яю)|соедин(?:ю|яю)\s+(?:вас\s+)?с\s+менеджер", re.I)
+# «соединю вас с Евгенией» без «сейчас» — тоже обещание, если это не вопрос и не «если…» (22.12.2026 так и осталась на линии молча).
+NAMED = re.compile(r"соедин(?:ю|яю)\s+(?:вас\s+)?со?\s+[а-яё]{3,}", re.I)
+NOT_YET = re.compile(r"\bесли\b|\bкогда\b|\bпотом\b|\bпозже\b|\bне\s+соедин", re.I)
+STAY = re.compile(r"\bнет\b|\bне\s+(?:надо|нужно|соединя)|подожди|постой|\bстоп\b", re.I)  # клиент передумал после обещания
+WAITING = re.compile(r"\b(?:мин|сек)\S*|\b(?:ку|одну|ожидайте|пожалуйста|оставайтесь|на|линии|ага|угу|да|хорошо)\b", re.I)
 # Живого человека тут не будет — кладём трубку. Обычное меню сюда не входит: за ним ждём человека.
 VOICE_RMS = 600  # громкость кадра: тишина на линии ~10, речь 1 400–5 400 (записи 22.12.2026)
 HELLO_AT = (3.0, 6.0, 10.0)  # «Алло?», «Алло?», отбой — пока клиент не заговорил
@@ -44,6 +49,37 @@ FIRM = re.compile(r"сам[аи]?\s+(?:вас\s+)?(?:обращ|свяж|най�
 HURRY = re.compile(r"некогда|надо\s+бежать|за\s+рул[её]м|не\s*удобно\s+говорить|на\s+совещани", re.I)
 STOP = re.compile(r"не\s+звон|не\s+беспоко|удалите|больше\s+не\s+(?:звон|надо\s+звон)|чтобы\s+не\s+звонили", re.I)
 OFFERED = re.compile(r"каталог|кто-то\s+ещ[её]|кто\s+ещ[её]", re.I)
+
+
+def promise(log: list[dict]) -> str:
+    """Её обещание соединить вместе с тем, что она сказала после него; нет обещания — пусто.
+    Клиент вставил «угу» или имя — фраза в журнале порвана на части, поэтому склеиваем до трёх последних."""
+    text, parts = "", 0
+    for x in reversed(log):
+        if x["who"] == "note" or parts == 3:
+            break
+        if x["who"] == "client":
+            if STAY.search(x["text"]):
+                break
+            if text and len(x["text"].split()) > 3:
+                break
+        elif x["who"] == "bot":
+            text, parts = x["text"].strip() + " " + text, parts + 1
+            if CONNECT.search(text):
+                return text
+            if m := NAMED.search(text):
+                head, tail = re.split(r"[.?!]", text[:m.start()])[-1], re.search(r"[.?!]", text[m.end():])
+                if not NOT_YET.search(head + m.group(0)) and not (tail and tail.group(0) == "?"):
+                    # целиком ли фраза: «Сейчас» могло остаться в прошлой части — на выбор человека не влияет
+                    return text
+    return ""
+
+
+def goes_on(text: str) -> bool:
+    """Пообещала соединить — и говорит дальше о другом: «минутку» не в счёт."""
+    m = CONNECT.search(text) or NAMED.search(text)
+    rest = re.split(r"[.!?]\s", text[m.end():], maxsplit=1) if m else []
+    return len(rest) > 1 and len(re.findall(r"[а-яё]+", WAITING.sub(" ", rest[1]), re.I)) >= 2
 
 
 def in_menu(client: str) -> bool:
@@ -111,6 +147,7 @@ class Live:
         self.outcome = ""             # done | silent | no_answer | too_long | failed
         self.transfer = False
         self.cut = 0                  # реплики до этого места в расчёт конца разговора уже не идут
+        self.hold = False             # пообещала соединить и заговорила дальше: договариваем только то, что уже пришло
         self.usage: dict = {}
         self.spent = 0.0              # секунды прежних сессий: после обрыва связи счётчик OpenAI начинается заново
         self.ready = asyncio.Event()
@@ -210,10 +247,13 @@ class Live:
                 self.kinds[kind] = self.kinds.get(kind, 0) + 1
                 if kind not in self.USUAL:
                     self.events.append((now, kind, raw[:300] if isinstance(raw, str) else ""))
+                if self.hold and kind in ("session.output_audio.delta", "session.output_transcript.delta"):
+                    continue
                 if kind == "session.output_audio.delta":
                     self.out += audioop.alaw2lin(base64.b64decode(e["delta"]), 2)
                 elif kind == "session.output_transcript.delta":
                     self.add("bot", e.get("delta") or "")
+                    self.hold = goes_on(promise(self.log[self.cut:]))
                 elif kind == "session.input_transcript.delta":
                     self.add("client", e.get("delta") or "")
                     self.heard = self.t()
@@ -250,10 +290,14 @@ class Live:
         except websockets.ConnectionClosed:
             pass
 
+    def back(self):
+        """Соединить не вышло — разговор продолжается, прежнее обещание больше не в счёт."""
+        self.cut, self.transfer, self.outcome, self.hold = len(self.log), False, "", False
+
     async def no_managers(self):
         """Обещала соединить, а свободных нет: говорит об этом сама и прощается."""
         self.log.append({"who": "note", "text": "все менеджеры заняты", "t": self.t()})
-        self.cut, self.transfer, self.outcome = len(self.log), False, ""
+        self.back()
         await self.say_hidden("Все менеджеры сейчас заняты, соединить не вышло. Скажи сейчас, что менеджер сам перезвонит, и попрощайся.")
 
     def frame(self) -> bytes:
@@ -293,19 +337,21 @@ class Live:
             return
         last = next((x["text"] for x in reversed(self.log[self.cut:]) if x["who"] == "bot"), "")
         quiet = now - max(self.spoke, self.heard)
+        going = promise(self.log[self.cut:])
         menu = self.outgoing and in_menu(client)
         if menu and not self.menu_told:
             self.menu_told = True
             await self.say_hidden("Это автомат компании, а не человек. Молчи полностью и жди. Живой человек отзовётся — начни с первой фразы.")
-        if self.outgoing and not self.no_told and not menu and not CONNECT.search(last) and not BYE.search(last) \
+        if self.outgoing and not self.no_told and not menu and not going and not BYE.search(last) \
                 and (why := refusal(self.log)):
             self.no_told = True
             print("отказ клиента:", why, flush=True)  # в разговор не пишем: заметка разрежет её фразу, и «соединю» не узнаем
             await self.say_hidden(AFTER_NO[why])
-        if CONNECT.search(last) or BYE.search(last):
-            connect = bool(CONNECT.search(last))
+        if going or BYE.search(last):
+            connect = bool(going)
             # после прощания даём человеку ответить «до свидания» или остановить: «подождите»
-            if quiet > (0.7 if connect else 1.6):
+            # обещала — соединяем, даже если клиент говорит с кем-то рядом (23.12.2026 так прождал минуту)
+            if (self.hold and not self.out) or quiet > (0.7 if connect else 1.6) or (connect and not self.out and now - self.spoke > 4):
                 self.transfer, self.outcome = connect, "done"
         elif menu:
             if quiet > MENU_WAIT:

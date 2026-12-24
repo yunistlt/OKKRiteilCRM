@@ -1,10 +1,10 @@
 """Правила живого разговора без OpenAI и без звонков: отказ, меню компании, робот-помощник. Фразы — из звонков 21–23.12.2026.
 Запуск: venv/bin/python development/test_live_rules.py"""
-import asyncio, sys
+import asyncio, base64, json, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from live import DEAD, Live, in_menu, refusal  # noqa: E402
+from live import DEAD, Live, goes_on, in_menu, promise, refusal  # noqa: E402
 
 HI = ("bot", "Сергей, это Василиса. Мы с вами как-то работали, помните?")
 ASK = ("bot", "Подскажите, что можем для вас произвести? Будет закупка в новом году?")
@@ -32,6 +32,46 @@ MENU = [("Здравствуйте. Вы позвонили в компанию 
         ("Оставайтесь на линии", True), ("Оставайтесь на линии Алло, слушаю", False), ("Алло", False), ("Компания МК-Электро, добрый день", False)]
 ROBOT = [("Я виртуальный помощник абонента. Продиктуйте суть вашего сообщения", True), ("Я виртуальный голосовой помощник абонента", True),
          ("Абонент сейчас не может", True), ("Оставайтесь на линии", False), ("Вы голосовой помощник?", False), ("Давайте я запишу и передам", False)]
+
+
+# Обещание соединить: (название, журнал, обещала ли, говорит ли дальше о другом)
+B, C = "bot", "client"
+PROMISE = [
+    ("обычное", log((B, "Сейчас соединю вас с менеджером, минутку.")), True, False),
+    ("22.12: клиент вставил имя", log((C, "Нам нужна Матвеева"), (B, "Сейчас"), (C, "Евгения"), (B, "соединю вас с Евгенией Матве евой")), True, False),
+    ("23.12: клиент вставил «угу»", log((B, "Сейчас соединю вас с менеджером."), (C, ". Угу"), (B, "Минутку.")), True, False),
+    ("24.12 Юлиан: пообещала и говорит дальше", log((B, "Да, конечно. Сейчас соединю вас с Евгенией Матвеевой. Она с вами")), True, True),
+    ("распознанное «Минут ку»", log((B, "Сейчас соединю вас с Еленой Парфёновой. Минут ку")), True, False),
+    ("вопрос — не обещание", log((B, "Соединю вас с Еленой?")), False, False),
+    ("если — не обещание", log((B, "Если хотите, соединю вас с Еленой.")), False, False),
+    ("«соединить не получилось»", log((B, "Сейчас не получилось соединить, чем могу помочь сама?")), False, False),
+    ("клиент остановил", log((B, "Сейчас соединю вас с Ириной, минутку."), (C, "Нет, подождите"), (B, "Да, слушаю")), False, False),
+    ("после неудачи прежнее не в счёт", log((B, "Сейчас соединю вас с Ириной."), ("note", "соединить не вышло"), (B, "Она занята")), False, False),
+]
+
+
+async def julian():
+    """Звонок 24.12.2026 через настоящий разбор событий: после обещания речь обрывается, отправляем на соединение."""
+    b = Live("", "", "")
+    sound = base64.b64encode(b"\xd5" * 160 * 5).decode()
+    words = ["Да, конечно. ", "Сейчас соединю вас ", "с Евгенией Матвеевой.", " Она с вами", " обязательно свяжется", " по готовности."]
+
+    async def ws():
+        for w in words:
+            yield json.dumps({"type": "session.output_audio.delta", "delta": sound})
+            yield json.dumps({"type": "session.output_transcript.delta", "delta": w})
+    b.log = log((C, "соединить с Матвеевой Евгенией"))
+    b.t = lambda: 100.0
+    await b.read(ws())
+    b.alive = b.spoke = b.heard = 100.0
+    heard = len(b.out) // 320
+    await b.tick()
+    early = b.outcome
+    b.out.clear()
+    await b.tick()
+    got = (heard, early, b.outcome, b.transfer, b.log[-1]["text"].endswith("Она с вами"))
+    b.back()
+    return got, (b.hold, b.outcome, promise(b.log[b.cut:]))
 
 
 async def ticks(client: str, quiet: float, outgoing: bool = True):
@@ -65,6 +105,11 @@ for t, want in MENU:
     check(t, in_menu(t), want)
 for t, want in ROBOT:
     check(t, bool(DEAD.search(t)), want)
+for name, l, want, more in PROMISE:
+    check(name, (bool(promise(l)), goes_on(promise(l))), (want, more))
+got, after = asyncio.run(julian())
+check("Юлиан: договорила обещание и соединяет", got, (20, "", "done", True, True))
+check("соединить не вышло — разговор идёт дальше", after, (False, "", ""))
 o, said = asyncio.run(ticks("Оставайтесь на линии", 10))
 check("меню: ждёт, подсказка одна — молчать", (o, len(said), "автомат" in said[0]), ("", 1, True))
 check("меню: минута тишины — отбой", asyncio.run(ticks("Оставайтесь на линии", 61))[0], "no_answer")

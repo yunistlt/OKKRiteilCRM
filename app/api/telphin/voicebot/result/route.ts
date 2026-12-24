@@ -36,6 +36,8 @@ const Body = z.object({
     answeredBy: z.string().regex(/^[0-9a-z]{1,10}$/).optional(),
     /** Входящий: с каким специалистом Василиса пыталась соединить. */
     service: z.enum(['complaint', 'shipping']).optional(),
+    /** Входящий: добавочный человека, которого клиент просил последним. */
+    asked: z.string().regex(/^\d{2,6}$/).optional(),
 });
 
 /** Голосовой бот возвращает итог звонка по задаче (см. claim). */
