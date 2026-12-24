@@ -22,6 +22,7 @@ import { DuplicatesBar, useDuplicates } from '@/components/orders/DuplicatesBar'
 import type { NowCard, NowDay, NowTask } from '@/lib/sales-rop/now';
 import { publishNowDay } from '@/lib/sales-rop/now-day-store';
 import { doneChecklist, MAIL_LATER_MINUTES } from '@/lib/sales-rop/now-rules';
+import { AGENT_NAMES, DELEGATE_AGENTS, DELEGATE_MAX, DELEGATE_NOTE_MAX, delegateProblem, type DelegateAgent } from '@/lib/sales-rop/delegate-rules';
 import { FormError } from '@/components/ui/FormError';
 import { dayProgressOf, setDayProgress } from '@/components/sales-rop/useWorkMode';
 import { TRAINER_OPEN_EVENT } from '@/components/training/Trainer';
@@ -83,6 +84,15 @@ function NowScreen() {
         document.addEventListener('visibilitychange', onVisible);
         return () => document.removeEventListener('visibilitychange', onVisible);
     }, [load]);
+
+    // Все оставшиеся заказы у Семёна или Василисы — ждём итогов: раз в минуту и
+    // только на открытой вкладке (ЗАКОН о нагрузке: 3 человека × 1 запрос в минуту).
+    const waitsDelegate = Boolean(view && 'queue' in view && view.planRead && !view.current && view.queue.some((c) => c.delegatedWait));
+    useEffect(() => {
+        if (!waitsDelegate) return;
+        const timer = setInterval(() => { if (!document.hidden) load(); }, 60_000);
+        return () => clearInterval(timer);
+    }, [waitsDelegate, load]);
 
     // Прошёл тренировку «Разговор» — план дня появляется сразу.
     useEffect(() => {
@@ -184,7 +194,7 @@ function NowScreen() {
             {error && <FormError>{error}</FormError>}
 
             {!day.planRead ? (
-                <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} />
+                <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} onChanged={load} />
             ) : overview ? (
                 <DayOverview day={day} onResume={() => { setOverview(false); void load(); }} onSent={load} />
             ) : day.current ? (
@@ -326,7 +336,108 @@ function PreviewBar(props: {
     );
 }
 
-function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: () => void }) {
+/** «Василисе» / «Семёну» — для кнопок передачи. */
+const AGENT_TO: Record<DelegateAgent, string> = { vasilisa: 'Василисе', semen: 'Семёну' };
+const AGENT_OF: Record<DelegateAgent, string> = { vasilisa: 'Василисы', semen: 'Семёна' };
+const AGENT_DOES: Record<DelegateAgent, string> = {
+    vasilisa: 'Василиса позвонит клиентам',
+    semen: 'Семён отправит письма от вашего имени, без вашего просмотра',
+};
+
+type DelegateReply = { accepted: string[]; refused: Array<{ orderNumber: string; reason: string }> };
+
+/**
+ * «Передать в работу» (владелец 23.12.2026): менеджер отмечает заказы
+ * утреннего плана, Василиса звонит, Семён пишет. Итог — в комментарии заказа,
+ * из дня заказ не уходит.
+ */
+function DelegateBar({ agents, orderIds, notes, onDone }: { agents: DelegateAgent[]; orderIds: number[]; notes: Record<number, string>; onDone: () => Promise<void> }) {
+    const [sending, setSending] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [reply, setReply] = useState<(DelegateReply & { agent: DelegateAgent }) | null>(null);
+
+    const send = async (agent: DelegateAgent) => {
+        setSending(true);
+        setError(null);
+        setReply(null);
+        try {
+            const res = await fetch('/api/sales-rop/now/delegate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ agent, orderIds, notes: Object.fromEntries(orderIds.filter((id) => notes[id]?.trim()).map((id) => [id, notes[id].trim()])) }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Не получилось передать');
+            setReply({ ...(data as DelegateReply), agent });
+            await onDone();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не получилось передать');
+        } finally {
+            setSending(false);
+        }
+    };
+
+    const tooMany = orderIds.length > DELEGATE_MAX;
+    return (
+        <div className="sticky bottom-0 z-10 mt-4 border border-blue-700 bg-blue-50 px-3 py-2 text-sm text-gray-900">
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="w-full font-bold">{orderIds.length ? `Отмечено заказов: ${orderIds.length}` : 'Отметьте заказы, чтобы передать их в работу'}</span>
+                {agents.map((agent) => (
+                    <button key={agent} type="button" disabled={sending || !orderIds.length || tooMany} onClick={() => void send(agent)} className="bg-blue-700 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
+                        {sending ? 'Передаём…' : `Передать ${AGENT_TO[agent]}`}
+                    </button>
+                ))}
+            </div>
+            <p className="mt-1 text-xs text-gray-700">{agents.map((a) => AGENT_DOES[a]).join('. ')}. Итог будет в комментарии заказа.</p>
+            {tooMany && <p className="mt-1 font-semibold text-red-700">За один раз можно передать не больше {DELEGATE_MAX}.</p>}
+            {error && <p className="mt-1 font-semibold text-red-700">{error}</p>}
+            {reply && reply.accepted.length > 0 && <p className="mt-1 text-green-800">{AGENT_NAMES[reply.agent]}: принято заказов — {reply.accepted.length}.</p>}
+            {reply && reply.refused.length > 0 && (
+                <ul className="mt-1 text-red-700">
+                    {reply.refused.map((r) => (
+                        <li key={r.orderNumber}>№<OrderNumberLink number={r.orderNumber} from="my-day" className="font-bold underline" /> не передан: {r.reason}</li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+}
+
+/** Передан ли заказ и чем кончилось — строкой в списке и над карточкой. */
+function DelegationLine({ card }: { card: NowCard }) {
+    const d = card.delegation;
+    if (!d) return null;
+    const text = d.state === 'waiting' ? card.delegatedWait ?? `Передан: ${AGENT_NAMES[d.agent]}` : `${AGENT_NAMES[d.agent]}: ${d.text ?? 'готово'}`;
+    return (
+        <>
+            <p className={`text-xs font-semibold ${d.state === 'done' ? 'text-green-800' : d.state === 'failed' ? 'text-red-700' : 'text-blue-800'}`}>{text}</p>
+            {d.note && <p className="whitespace-pre-line text-xs text-gray-700">Ваш комментарий: {d.note}</p>}
+        </>
+    );
+}
+
+function PlanFirst({ day, busy, onRead, onChanged }: { day: NowDay; busy: boolean; onRead: () => void; onChanged: () => Promise<void> }) {
+    const [picked, setPicked] = useState<Set<number>>(new Set());
+    const [notes, setNotes] = useState<Record<number, string>>({});
+    // Начали писать комментарий — заказ отмечаем сами, иначе текст никуда не уйдёт.
+    const writeNote = (id: number, text: string) => {
+        setNotes((prev) => ({ ...prev, [id]: text }));
+        if (text.trim()) setPicked((prev) => new Set(prev).add(id));
+    };
+    // В режиме проверки передавать нельзя: звонок и письмо ушли бы настоящим клиентам.
+    const agents = day.preview ? [] : DELEGATE_AGENTS.filter((a) => day.delegate?.[a]);
+    const problemOf = (c: NowCard): string | null => {
+        if (c.delegation && c.delegation.state !== 'failed') return 'уже передан';
+        const problems = agents.map((a) => delegateProblem(c, a));
+        return problems.some((p) => p === null) ? null : problems[0] ?? null;
+    };
+    const canPick = new Set(agents.length ? day.queue.filter((c) => problemOf(c) === null).map((c) => c.orderId) : []);
+    const chosen = Array.from(picked).filter((id) => canPick.has(id));
+    const toggle = (id: number) => setPicked((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    });
     const groups = BLOCK_ORDER
         .map((b) => ({ block: b, items: day.queue.filter((c) => c.block === b) }))
         .filter((g) => g.items.length);
@@ -341,13 +452,43 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
                     <ol className="divide-y divide-gray-100">
                         {g.items.map((c) => (
                             <li key={c.key} className="flex items-baseline justify-between gap-3 py-2">
-                                <div className="min-w-0">
+                                {agents.length > 0 && (
+                                    <input
+                                        type="checkbox"
+                                        aria-label={`Отметить заказ №${c.orderNumber}`}
+                                        title={problemOf(c) ? `Не передать: ${problemOf(c)}` : 'Отметить, чтобы передать в работу'}
+                                        disabled={problemOf(c) !== null}
+                                        checked={picked.has(c.orderId) && problemOf(c) === null}
+                                        onChange={() => toggle(c.orderId)}
+                                        className="mt-0.5 h-4 w-4 shrink-0 self-start disabled:opacity-40"
+                                    />
+                                )}
+                                <div className="min-w-0 flex-1">
                                     <p className="text-sm font-bold text-gray-900">
                                         {c.kind === 'doc' ? `${c.docWhat} · ` : ''}№{c.orderNumber} — {c.client}
                                     </p>
                                     <p className="text-xs text-gray-600">{c.statusName}{c.reason ? ` · ${c.reason.split('\n')[0]}` : ''}</p>
-                                    {/* Совет ИИ-РОПа — на самой карточке: в списке он занимал бы весь экран. */}
-                                    {(c.origin ?? []).filter((line) => !line.startsWith('ИИ-РОП:')).map((line) => <p key={line} className="text-xs text-gray-600">{line}</p>)}
+                                    <DelegationLine card={c} />
+                                    {/* Совет ИИ-РОПа идёт ниже отдельным блоком — второй раз строкой не повторяем. */}
+                                    {(c.origin ?? []).filter((line) => !line.startsWith('ИИ-РОП:') && line !== c.advice?.action).map((line) => <p key={line} className="text-xs text-gray-600">{line}</p>)}
+                                    {c.brief && (
+                                        <div className="mt-1 border-l-2 border-amber-500 pl-2 text-xs text-gray-900">
+                                            {c.brief.what && <p><span className="font-bold">Что сделать: </span>{c.brief.what}</p>}
+                                            {c.brief.why && <p><span className="font-bold">{c.advice?.action ? 'Почему: ' : 'О заказе: '}</span>{c.brief.why}</p>}
+                                            <p className="text-gray-600">{c.brief.from}</p>
+                                        </div>
+                                    )}
+                                    {agents.length > 0 && problemOf(c) === null && (
+                                        <textarea
+                                            rows={notes[c.orderId] ? 3 : 1}
+                                            maxLength={DELEGATE_NOTE_MAX}
+                                            value={notes[c.orderId] ?? ''}
+                                            onChange={(e) => writeNote(c.orderId, e.target.value)}
+                                            aria-label={`Комментарий к заказу №${c.orderNumber}`}
+                                            placeholder={`Комментарий для ${agents.map((a) => AGENT_OF[a]).join(' или ')}: что сказать клиенту`}
+                                            className="mt-1.5 block w-full resize-y border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900 placeholder:text-gray-500 focus:border-blue-700 focus:outline-none"
+                                        />
+                                    )}
                                 </div>
                                 <span className="shrink-0 text-sm tabular-nums text-gray-800">{formatRub(c.amount)}</span>
                             </li>
@@ -355,6 +496,7 @@ function PlanFirst({ day, busy, onRead }: { day: NowDay; busy: boolean; onRead: 
                     </ol>
                 </section>
             ))}
+            {agents.length > 0 && groups.length > 0 && <DelegateBar agents={agents} orderIds={chosen} notes={notes} onDone={onChanged} />}
             <button type="button" data-train="now-plan-read" disabled={busy} onClick={onRead} className="mt-6 bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
                 Ознакомилась, начать работу
             </button>
@@ -509,6 +651,7 @@ function WhyInPlan({ card }: { card: NowCard }) {
             {lines.map((line, i) => (
                 <span key={line}>{i > 0 && <span className="text-gray-500"> · </span>}{line}</span>
             ))}
+            <DelegationLine card={card} />
         </div>
     );
 }

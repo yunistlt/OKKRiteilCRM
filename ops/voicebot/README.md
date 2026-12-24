@@ -53,7 +53,7 @@ YANDEX_API_KEY=...   # отдельным файлом yandex.env
 
 ## Связь с ОКК
 
-`dispatch.py` (служба `okk-voicebot-dispatch`) раз в 20 с спрашивает у ОКК задачу
+`dispatch.py` (служба `okk-voicebot-dispatch`) раз в 20 с спрашивает у ОКК (`claim?orders=1&dev=1`: пропущенные → заказы из «Моего дня» → свои клиенты) задачу
 «перезвонить» (`/api/telphin/voicebot/claim`), кладёт `tasks/<uuid>.json` с текстами из
 настроек ИИ-РОП и звонит. Бот по UUID берёт тексты, в конце пишет `.result.json`,
 диспетчер отправляет итог в `/api/telphin/voicebot/result`. Ключ и адрес — `/root/stt/worker.env`.

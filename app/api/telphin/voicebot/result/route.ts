@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { saveBotResult, type BotResultInput } from '@/lib/sales-rop/voicebot';
+import { saveOrderCallResult } from '@/lib/sales-rop/delegate';
 import { saveDevBotResult } from '@/lib/sales-rop/voicebot-dev';
 import { saveInboundResult } from '@/lib/sales-rop/voicebot-inbound';
 
@@ -56,8 +57,8 @@ export async function POST(req: NextRequest) {
         // Неизвестный вид от модели не роняем — «не понять».
         const kind = (['client', 'spam', 'wrong'] as const).find((k) => k === d.facts.kind) ?? 'unknown';
         const result: BotResultInput = { ...d, facts: { ...d.facts, kind } };
-        // Звонок своему клиенту узнаём по событию; не он — перезвон по пропущенному.
-        const r = (await saveDevBotResult(result)) ?? (await saveBotResult(result));
+        // Звонок по заказу и своему клиенту узнаём по событию; не они — перезвон по пропущенному.
+        const r = (await saveOrderCallResult(result)) ?? (await saveDevBotResult(result)) ?? (await saveBotResult(result));
         return NextResponse.json(r, { status: r.ok ? 200 : 404 });
     } catch (e: any) {
         console.error('[voicebot/result]', e?.message);

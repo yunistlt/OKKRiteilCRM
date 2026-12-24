@@ -36,6 +36,7 @@ import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { editOrder } from '@/lib/own-crm/edit-order';
 import { createCallLead } from '@/lib/retailcrm/leads';
 import { EV_DEV_CALL, EV_DEV_RESULT, type DevCardData } from '@/lib/sales-rop/voicebot-dev-rules';
+import { EV_DELEGATE_CALL, EV_DELEGATE_RESULT } from '@/lib/sales-rop/delegate-rules';
 import {
     isBotTask,
     staffText,
@@ -83,6 +84,8 @@ export type BotClaim =
     | {
           task: {
               id: number;
+              /** Звонок по заказу из «Моего дня»: сервер берёт тексты как есть, пачку своих клиентов не тратит. */
+              kind?: 'order';
               dial: string;
               phone: string;
               orderNumber: string | null;
@@ -111,6 +114,8 @@ export type BotTexts = {
     silent?: string;
     /** Начало подсказки менеджеру перед соединением. */
     lead?: string;
+    /** Сценарий живого голоса; нет ключа OpenAI на сервере — говорит обычный. */
+    live?: { prompt: string; opening: string; eagerness: 'low' | 'medium' | 'high' };
 };
 
 /**
@@ -498,14 +503,14 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
         supabase
             .from('sales_rop_now_event')
             .select('id, kind, manager_id, order_id, payload, created_at')
-            .in('kind', [EV_BOT_CALL, EV_BOT_RESULT, EV_DEV_CALL, EV_DEV_RESULT])
+            .in('kind', [EV_BOT_CALL, EV_BOT_RESULT, EV_DEV_CALL, EV_DEV_RESULT, EV_DELEGATE_CALL, EV_DELEGATE_RESULT])
             .eq('plan_date', date)
             .order('created_at', { ascending: true }),
     ]);
     const rows = (data ?? []) as any[];
     const results = new Map<string, any>();
-    for (const r of rows) if (r.kind === EV_BOT_RESULT || r.kind === EV_DEV_RESULT) results.set(String(r.payload?.task_id), r.payload ?? {});
-    const calls = rows.filter((r) => r.kind === EV_BOT_CALL || r.kind === EV_DEV_CALL);
+    for (const r of rows) if (r.kind === EV_BOT_RESULT || r.kind === EV_DEV_RESULT || (r.kind === EV_DELEGATE_RESULT && r.payload?.task_id)) results.set(String(r.payload?.task_id), r.payload ?? {});
+    const calls = rows.filter((r) => r.kind === EV_BOT_CALL || r.kind === EV_DEV_CALL || r.kind === EV_DELEGATE_CALL);
 
     const orderIds = Array.from(new Set(calls.map((c) => Number(c.order_id)).filter((x) => x > 0)));
     const managerIds = Array.from(new Set(calls.map((c) => Number(c.manager_id)).filter((x) => x > 0)));
@@ -517,15 +522,15 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
     const nameBy = new Map(((managers ?? []) as any[]).map((m) => [Number(m.id), [m.last_name, m.first_name].filter(Boolean).join(' ') || null]));
 
     const list = calls.map((c) => {
-        const own = c.kind === EV_DEV_CALL;
-        // У звонка своему клиенту задача — само событие звонка.
+        const own = c.kind !== EV_BOT_CALL;
+        // У звонка своему клиенту и по заказу из «Моего дня» задача — само событие звонка.
         const res = results.get(String(own ? c.id : c.payload?.task_id));
         const outcome = (res?.outcome ?? null) as BotOutcome | null;
         const facts = (res?.facts ?? {}) as BotFacts;
         return {
             at: String(c.payload?.claimed_at ?? c.created_at),
             phone: formatPhone(String(c.payload?.phone ?? '')),
-            client: own ? String(c.payload?.client_name ?? '') || 'свой клиент' : null,
+            client: own ? String(c.payload?.client_name ?? c.payload?.client ?? '') || 'свой клиент' : null,
             orderId: c.order_id == null ? null : Number(c.order_id),
             orderNumber: c.order_id == null ? null : numberBy.get(Number(c.order_id)) ?? null,
             manager: nameBy.get(Number(c.manager_id)) ?? null,

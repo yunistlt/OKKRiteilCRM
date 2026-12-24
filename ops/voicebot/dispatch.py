@@ -89,11 +89,14 @@ def one_round() -> bool:
         okk("/api/telphin/voicebot/claim?seen=1")  # отметиться, что сервер на связи, задачу не брать
         return False
     left = dev_left()
-    claim = okk("/api/telphin/voicebot/claim" + ("?dev=1" if left > 0 else ""))
+    claim = okk("/api/telphin/voicebot/claim?orders=1" + ("&dev=1" if left > 0 else ""))
     task = claim.get("task")
     if not task:
         return False
-    dev = bool((claim.get("texts") or {}).get("facts"))  # свой клиент, а не пропущенный
+    order = task.get("kind") == "order"  # заказ из «Моего дня»: тексты готовит ОКК, пачку своих клиентов не тратит
+    dev = not order and bool((claim.get("texts") or {}).get("facts"))  # свой клиент, а не пропущенный
+    if order and not (ROOT / "openai.key").exists():
+        claim["texts"].pop("live", None)  # живой голос не подключён — говорит обычный
     if dev:
         DEV_LIMIT.write_text(str(left - 1))
         # Шпаргалку собирает ОКК (22.12.2026); файл карточек — запасной, пока ОКК её не присылает.
