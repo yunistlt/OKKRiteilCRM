@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { knownClientPhones, phoneKey } from '@/lib/calls/known-numbers';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
+import { sameSpeakerExtensions } from '@/lib/calls/bot-extensions';
 import { buildCallSearchFilter } from '@/lib/calls/search-filter';
 
 export const dynamic = 'force-dynamic';
@@ -33,7 +34,10 @@ export async function GET(req: Request) {
     if (!session) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
 
     const { searchParams } = new URL(req.url);
-    const limit = Math.min(500, Math.max(20, parseInt(searchParams.get('limit') || '200', 10)));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const pageSize = Math.min(100, Math.max(20, parseInt(searchParams.get('pageSize') || '50', 10) || 50));
+    // Менеджер — по добавочному; у Василисы их два.
+    const manager = (searchParams.get('manager') || '').replace(/\D/g, '');
     const directionParam = searchParams.get('direction') || 'all'; // all | in | out
     const missed = searchParams.get('missed'); // '1' — только без ответа
     const search = (searchParams.get('search') || '').trim();
@@ -46,8 +50,16 @@ export async function GET(req: Request) {
     let query = supabase
         .from('raw_telphin_calls')
         .select('telphin_call_id, direction, from_number, to_number, from_number_normalized, to_number_normalized, started_at, duration_sec, recording_url, transcript, record_uuids, manager_extension')
-        .order('started_at', { ascending: false })
-        .limit(limit);
+        /**
+         * Порядок — только по времени: по нему есть указатель. По остальным полям
+         * пришлось бы перебирать все 65 тысяч звонков, а диск у базы слабый.
+         */
+        .order('started_at', { ascending: searchParams.get('dir') === 'asc' })
+        .order('event_id', { ascending: searchParams.get('dir') === 'asc' })
+        // На одну строку больше — так узнаём, есть ли следующая страница, не считая всю таблицу.
+        .range((page - 1) * pageSize, page * pageSize);
+
+    if (manager) query = query.in('manager_extension', sameSpeakerExtensions(manager));
 
     if (directionParam === 'in') query = query.eq('direction', 'incoming');
     if (directionParam === 'out') query = query.eq('direction', 'outgoing');
@@ -73,7 +85,8 @@ export async function GET(req: Request) {
         return NextResponse.json({ error: 'Не удалось прочитать звонки' }, { status: 500 });
     }
 
-    const rows = (data || []) as any[];
+    const hasMore = (data || []).length > pageSize;
+    const rows = ((data || []) as any[]).slice(0, pageSize);
 
     /** Номер собеседника: у входящего звонит он, у исходящего звоним мы. */
     const partyPhone = (row: any): string =>
@@ -144,20 +157,20 @@ export async function GET(req: Request) {
 
     /** Кто говорил: по добавочному из записи звонка. */
     const byExtension = new Map<string, string>();
-    const extensions = Array.from(new Set(rows.map(extensionOf).filter(Boolean)));
-    if (extensions.length) {
-        const { data: managers } = await supabase
-            .from('managers')
-            .select('first_name, last_name, telphin_extension')
-            .in('telphin_extension', extensions);
-
-        for (const manager of ((managers ?? []) as any[])) {
-            byExtension.set(
-                String(manager.telphin_extension).trim(),
-                [manager.last_name, manager.first_name].filter(Boolean).join(' '),
-            );
-        }
+    const { data: managerRows } = await supabase
+        .from('managers')
+        .select('first_name, last_name, telphin_extension')
+        .not('telphin_extension', 'is', null);
+    /** Из кого выбирать в отборе «Менеджер»: все, у кого есть добавочный, и Василиса. */
+    const managers: Array<{ extension: string; name: string }> = [];
+    for (const row of ((managerRows ?? []) as any[])) {
+        const extension = String(row.telphin_extension).trim();
+        const name = [row.last_name, row.first_name].filter(Boolean).join(' ');
+        if (!extension || !name) continue;
+        managers.push({ extension, name });
+        for (const ext of sameSpeakerExtensions(extension)) byExtension.set(ext, name);
     }
+    managers.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 
     /**
      * Можно ли звонить по номеру из реестра. Звоним ТОЛЬКО на номера из
@@ -167,6 +180,8 @@ export async function GET(req: Request) {
     const known = await knownClientPhones(rows.map(partyPhone)).catch(() => new Map());
 
     return NextResponse.json({
+        hasMore,
+        managers,
         calls: rows.map((row) => {
             const id = String(row.telphin_call_id);
             const phone = partyPhone(row);

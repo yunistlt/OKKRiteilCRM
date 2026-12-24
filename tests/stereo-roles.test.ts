@@ -25,6 +25,9 @@ describe('канал сотрудника по карточке Телфина',
     it('перевод от Василисы (108) — сотрудник в канале 1', () => {
         expect(channelPrior(recordedLeg(leg('12037*108', '12037*105'), 'u'))).toMatchObject({ channel: 1, sure: true, fromBot: true });
     });
+    it('входящий приняла Василиса (121) — наша сторона в канале 0', () => {
+        expect(channelPrior(recordedLeg(leg('+79044921533', '12037*121'), 'u'))).toMatchObject({ channel: 0, sure: true });
+    });
     it('прямой исходящий с телефона — не уверены', () => {
         expect(channelPrior(recordedLeg(leg('12037*108', '79061021034'), 'u'))).toMatchObject({ sure: false });
     });

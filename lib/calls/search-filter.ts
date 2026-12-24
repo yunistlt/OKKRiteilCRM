@@ -1,5 +1,6 @@
 import { supabase } from '@/utils/supabase';
 import { phoneKey } from '@/lib/calls/known-numbers';
+import { sameSpeakerExtensions } from '@/lib/calls/bot-extensions';
 import { clientCallKeys, likeValue } from '@/lib/calls-client-search';
 
 /**
@@ -33,7 +34,7 @@ async function managerExtensions(text: string): Promise<string[]> {
     const extensions = ((data ?? []) as any[])
         .map((row) => String(row.telphin_extension ?? '').trim())
         .filter(Boolean);
-    return Array.from(new Set(extensions));
+    return Array.from(new Set(extensions.flatMap(sameSpeakerExtensions)));
 }
 
 /**
@@ -115,10 +116,14 @@ export async function buildCallSearchFilter(search: string): Promise<string[]> {
     const text = search.trim();
     if (!text) return [];
 
-    const parts: string[] = [`from_number.ilike.${likeValue(text)}`, `to_number.ilike.${likeValue(text)}`];
+    const digits = text.replace(/\D/g, '');
+    // Фамилию с номерами не сверяем: такая проверка перебирает все звонки, и со
+    // «старыми сверху» запрос не укладывался в лимит базы (24.12.2026).
+    const parts: string[] = digits
+        ? [`from_number.ilike.${likeValue(text)}`, `to_number.ilike.${likeValue(text)}`]
+        : [];
 
     // Телефон: у звонка номер хранится последними десятью цифрами.
-    const digits = text.replace(/\D/g, '');
     if (digits.length >= 4) {
         const tail = phoneKey(digits) ?? digits;
         parts.push(`from_number_normalized.ilike.%${tail}%`, `to_number_normalized.ilike.%${tail}%`);
@@ -171,5 +176,6 @@ export async function buildCallSearchFilter(search: string): Promise<string[]> {
     ).slice(0, MAX_CALL_IDS);
     if (callIds.length) parts.push(`telphin_call_id.in.(${callIds.join(',')})`);
 
-    return parts;
+    // Ничего не нашли — это «звонков нет», а не «покажи все».
+    return parts.length ? parts : ['event_id.eq.-1'];
 }

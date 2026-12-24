@@ -4,6 +4,8 @@
  * Сверено на 30 записях 14.12.2026 (каждый канал расшифрован отдельно):
  *   • плечо записи «звонит внешний номер» (входящий, очередь) —
  *     сотрудник в канале 1, 15 из 15;
+ *   • входящий, который взяла Василиса (121), — в канале 0 она и сотрудник, с которым она
+ *     соединила, клиент в канале 1 (24.12.2026 сверено по звуку, 4 из 4);
  *   • исходящий, набранный из ОКК (Телфин звонит сначала сотруднику) — зависит от
  *     аппарата: обычно 1, а у Ярослава (143) 15.12.2026 все 6 звонков были в канале 0,
  *     и весь разговор записался наоборот. Поэтому сначала наши слова;
@@ -18,6 +20,8 @@
  * Раньше канал угадывал ИИ по тексту и путал, когда клиент сам отвечает как компания или
  * автоответчик («Вы позвонили в компанию…»).
  */
+
+import { BOT_IN_EXTENSION, BOT_OUT_EXTENSION } from '@/lib/calls/bot-extensions';
 
 export type Channel = 0 | 1;
 /** Вид исходящего звонка: у одного аппарата канал в них может быть разным. */
@@ -35,8 +39,6 @@ export type ChannelPrior = {
     fromBot?: boolean;
 };
 
-/** Добавочный, с которого звонит голосовой помощник Василиса. */
-const BOT_EXTENSION = '108';
 
 type Leg = {
     application?: string | null; from_username?: string | null; to_username?: string | null; storage_url?: string | null; record_uuid?: string | null };
@@ -72,10 +74,13 @@ export function channelPrior(leg: Leg | null): ChannelPrior | null {
     if (!leg || !leg.from_username) return null;
     const fromOurs = isOurs(leg.from_username);
     const toOurs = isOurs(leg.to_username);
-    if (fromOurs && toOurs && leg.from_username.split('*').pop() === BOT_EXTENSION) {
+    if (fromOurs && toOurs && leg.from_username.split('*').pop() === BOT_OUT_EXTENSION) {
         return { channel: 1, sure: true, why: 'перевод от Василисы', fromBot: true };
     }
     if (fromOurs && toOurs) return { channel: 0, sure: true, why: 'перевод от коллеги' };
+    if (!fromOurs && toOurs && leg.to_username!.split('*').pop() === BOT_IN_EXTENSION) {
+        return { channel: 0, sure: true, why: 'входящий приняла Василиса' };
+    }
     if (isOkkCall(leg)) return { channel: 1, sure: false, why: 'исходящий из ОКК', outgoing: 'okk' };
     if (!fromOurs) return { channel: 1, sure: true, why: 'звонит внешний номер' };
     return { channel: 1, sure: false, why: 'исходящий с телефона', outgoing: 'phone' };
