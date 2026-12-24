@@ -239,6 +239,18 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
     const [searching, setSearching] = useState(false);
     const [found, setFound] = useState<Array<{ id: number; orderNumber: string; name: string }> | null>(null);
     const [note, setNote] = useState<string | null>(null);
+    /** Наши УПД в Диадоке: отправлен, подписан, отказ (владелец 24.12.2026). */
+    const [upd, setUpd] = useState<Array<{ name: string; status: string }>>([]);
+
+    useEffect(() => {
+        let alive = true;
+        setUpd([]);
+        fetch(`/api/orders/${encodeURIComponent(orderNumber)}/upd`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => { if (alive) setUpd(d?.documents ?? []); })
+            .catch(() => undefined);
+        return () => { alive = false; };
+    }, [orderNumber]);
 
     const load = useCallback(() => {
         fetch(`/api/orders/${encodeURIComponent(orderNumber)}/files`)
@@ -359,6 +371,11 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
 
     return (
         <>
+            {upd.map((d) => (
+                <div key={d.name} className="mb-2 text-[12px] text-gray-700">
+                    {d.name} — <span className={`font-semibold ${/^(отказ|аннулирован)/.test(d.status) ? 'text-red-700' : 'text-gray-900'}`}>{d.status}</span> · Диадок
+                </div>
+            ))}
             <div data-action className="mb-2 flex flex-wrap items-center gap-3">
                 <label className={`cursor-pointer border border-gray-300 px-3 py-1.5 text-xs font-semibold ${busy ? 'text-gray-400' : 'text-gray-700 hover:bg-gray-100'}`}>
                     {busy ? 'Загружаю…' : 'Приложить файл'}
