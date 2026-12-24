@@ -149,7 +149,7 @@ export interface ServiceRoute {
     orderNumber: string;
 }
 
-/** Куда вести звонок: специалисту, менеджеру новой сделки или (оба пусты) хозяину клиента. */
+/** Куда вести звонок: специалисту, иначе менеджеру новой сделки, иначе хозяину клиента. У звонка специалисту `dealManagerId` — менеджер этого заказа. */
 export interface CallerRoute {
     service: ServiceRoute | null;
     dealManagerId: number | null;
@@ -196,7 +196,7 @@ export async function findServiceRoute(phone: string): Promise<CallerRoute> {
     const order: any = picked.order;
     if (!picked.service) return { service: null, dealManagerId: picked.afterShipped && order.manager_id ? Number(order.manager_id) : null };
     return {
-        dealManagerId: null,
+        dealManagerId: order.manager_id ? Number(order.manager_id) : null,
         service: {
             service: picked.service,
             extension: ext[picked.service],

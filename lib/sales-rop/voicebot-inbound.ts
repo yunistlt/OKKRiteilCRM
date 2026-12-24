@@ -156,7 +156,8 @@ export async function claimInbound(p: { caller: string; callId?: string }, now =
     };
     const { service, dealManagerId } = await safe(() => findServiceRoute(phone), { service: null, dealManagerId: null });
     const [owner, orders] = await Promise.all([
-        service ? Promise.resolve(null) : safe(() => findOwnerByCallerPhone(phone, dealManagerId), null),
+        // И у заказа в производстве: Василиса сначала узнаёт вопрос и может соединить с менеджером (Андрей 24.12.2026).
+        safe(() => findOwnerByCallerPhone(phone, dealManagerId), null),
         safe(() => findOrdersByPhone(phone, { columns: 'id, number, created_at', limit: 1 }), [] as any[]),
     ]);
     const [routes, staff, orderInfo, productionTerm] = await Promise.all([
