@@ -59,6 +59,12 @@ describe('inboundDecision — что делать по итогу', () => {
         expect(inboundDecision({ ...s, kind: 'wrong' })).toBe('nothing');
         expect(inboundDecision({ ...s, kind: 'client' })).toBe('lead');
     });
+    it('заказ в производстве, но просил своего менеджера — сообщение менеджеру, не логисту', () => {
+        const s = { ...base, known: true, service: 'shipping', askedSales: true };
+        expect(inboundDecision({ ...s, kind: 'question' })).toBe('notify');
+        expect(inboundDecision({ ...s, kind: undefined, outcome: 'hung_up' })).toBe('notify');
+        expect(inboundDecision({ ...s, kind: 'client' })).toBe('lead');
+    });
     it('ошибся номером или непонятно — ничего', () => {
         expect(inboundDecision({ ...base, kind: 'wrong' })).toBe('nothing');
         expect(inboundDecision({ ...base, kind: 'unknown' })).toBe('nothing');
