@@ -22,6 +22,17 @@ const DAY_MS = 86_400_000;
 
 export type ReportTalk = { callId: string; managerId: number; seconds: number };
 
+/** Любой звонок менеджера, включая недозвоны. */
+export type ReportCall = ReportTalk & { answered: boolean; startedAt: string };
+
+export type CallOrder = {
+    order_id: number;
+    number: string;
+    status: string | null;
+    totalsumm: number | null;
+    manager_id: number | null;
+};
+
 export type ContactsRow = {
     managerId: number;
     name: string;
@@ -61,13 +72,12 @@ export function buildContactsReport(input: {
         .sort((a, b) => b.talks - a.talks);
 }
 
-async function talksOf(from: string, to: string, managerIds: number[]): Promise<ReportTalk[]> {
-    const out: ReportTalk[] = [];
+async function callsOf(from: string, to: string, managerIds: number[]): Promise<ReportCall[]> {
+    const out: ReportCall[] = [];
     for (let i = 0; ; i += PAGE) {
         const { data, error } = await supabase
             .rpc('own_calls_for_period', { p_from: from, p_to: to })
-            .select('telphin_call_id, manager_id, duration_sec')
-            .eq('answered', true)
+            .select('telphin_call_id, manager_id, duration_sec, answered, started_at')
             .in('manager_id', managerIds)
             .order('telphin_call_id')
             .range(i, i + PAGE - 1);
@@ -77,13 +87,15 @@ async function talksOf(from: string, to: string, managerIds: number[]): Promise<
             callId: String(r.telphin_call_id),
             managerId: Number(r.manager_id),
             seconds: Number(r.duration_sec ?? 0),
+            answered: r.answered === true,
+            startedAt: String(r.started_at),
         })));
         if (rows.length < PAGE) return out;
     }
 }
 
-/** Заказы разговоров: только установленная привязка, без догадки по телефону. */
-async function ordersOfCalls(callIds: string[]): Promise<Map<string, string>> {
+/** Заказы звонков по ключу звонка: только установленная привязка, без догадки по телефону. */
+async function ordersOfCalls(callIds: string[]): Promise<Map<string, CallOrder>> {
     const chunks: string[][] = [];
     for (let i = 0; i < callIds.length; i += IDS) chunks.push(callIds.slice(i, i + IDS));
     const links = (await Promise.all(chunks.map(async (ids) => {
@@ -93,42 +105,47 @@ async function ordersOfCalls(callIds: string[]): Promise<Map<string, string>> {
     }))).flat();
 
     const orderIds = Array.from(new Set(links.map((l) => Number(l.order_id))));
-    const numberOf = new Map<number, string>();
+    const orderOf = new Map<number, CallOrder>();
     for (let i = 0; i < orderIds.length; i += IDS) {
         const { data, error } = await supabase
-            .from('orders').select('order_id, number').in('order_id', orderIds.slice(i, i + IDS));
+            .from('orders').select('order_id, number, status, totalsumm, manager_id')
+            .in('order_id', orderIds.slice(i, i + IDS));
         if (error) throw new Error(error.message);
-        for (const o of (data ?? []) as any[]) numberOf.set(Number(o.order_id), String(o.number));
+        for (const o of (data ?? []) as any[]) orderOf.set(Number(o.order_id), { ...o, number: String(o.number) });
     }
-    const out = new Map<string, string>();
+    const out = new Map<string, CallOrder>();
     for (const l of links) {
-        const number = numberOf.get(Number(l.order_id));
-        if (number) out.set(String(l.call_key), number);
+        const order = orderOf.get(Number(l.order_id));
+        if (order) out.set(String(l.call_key), order);
     }
     return out;
 }
 
-export async function loadContactsReport(now = new Date()) {
+/** `only` — отчёт по одному человеку (профиль менеджера); без него — весь отдел. */
+export async function loadContactsReport(only?: { id: number; name: string }, now = new Date()) {
     const today = new Date(`${todayMsk(now)}T00:00:00+03:00`).getTime();
     const start = today - (REPORT_DAYS - 1) * DAY_MS;
     const end = today + DAY_MS;
 
-    const [roster, senders] = await Promise.all([loadRoster(), loadSenderManagers()]);
+    const [roster, senders] = await Promise.all([only ? [only] : loadRoster(), loadSenderManagers()]);
     const ids = roster.map((m) => m.id);
 
     const periods: Array<[string, string]> = [];
     for (let t = start; t < end; t += CHUNK_DAYS * DAY_MS) {
         periods.push([new Date(t).toISOString(), new Date(Math.min(t + CHUNK_DAYS * DAY_MS, end)).toISOString()]);
     }
-    const [talks, letters] = await Promise.all([
-        Promise.all(periods.map(([from, to]) => talksOf(from, to, ids))).then((x) => x.flat()),
+    const [calls, letters] = await Promise.all([
+        Promise.all(periods.map(([from, to]) => callsOf(from, to, ids))).then((x) => x.flat()),
         listLetters(new Date(start).toISOString(), new Date(end).toISOString(), senders),
     ]);
-    const orderOfCall = await ordersOfCalls(talks.map((t) => t.callId));
+    const callOrders = await ordersOfCalls(calls.map((c) => c.callId));
+    const orderOfCall = new Map(Array.from(callOrders, ([key, o]) => [key, o.number] as const));
 
     return {
         from: todayMsk(new Date(start)),
         to: todayMsk(now),
-        rows: buildContactsReport({ roster, talks, orderOfCall, letters }),
+        rows: buildContactsReport({ roster, talks: calls.filter((c) => c.answered), orderOfCall, letters }),
+        calls,
+        callOrders,
     };
 }
