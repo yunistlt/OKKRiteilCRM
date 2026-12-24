@@ -145,6 +145,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/catalog-watchdog",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/system-jobs/rule-engine",
       "schedule": "*/5 * * * *"
     },

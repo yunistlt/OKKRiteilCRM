@@ -6,7 +6,7 @@
  * цену уточняем живым запросом к сайту, и честно помечаем, какая это цена.
  */
 import { NextResponse } from 'next/server';
-import { catalogSearch } from '@/lib/shtab/lvz';
+import { CATALOG_DOWN_NOTE, catalogSearch } from '@/lib/shtab/lvz';
 import { enrichWithLivePrice } from '@/lib/webasyst';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,10 @@ export async function GET(request: Request) {
     }
 
     const found: any = await catalogSearch(query, 15, { typing: true });
+    if (found?.down) {
+        console.error('[catalog/search]', found.reason);
+        return NextResponse.json({ items: [], unavailable: true, note: CATALOG_DOWN_NOTE });
+    }
     if (found?.available === false) {
         return NextResponse.json({ items: [], unavailable: true, note: String(found.reason || 'Каталог недоступен') });
     }

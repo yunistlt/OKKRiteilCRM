@@ -23,7 +23,7 @@ describe('каталог типов уведомлений', () => {
   });
 
   it('сбои системы уходят владельцу в личку', () => {
-    for (const code of ['system.audit_alert', 'system.stt_watchdog', 'system.ai_balance', 'system.crash']) {
+    for (const code of ['system.audit_alert', 'system.stt_watchdog', 'system.catalog_watchdog', 'system.ai_balance', 'system.crash']) {
       expect(NOTIFY_TYPE_BY_CODE.get(code)!.target, code).toBe('owner_dm');
     }
   });

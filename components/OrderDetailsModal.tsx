@@ -1005,7 +1005,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                 setCatalogFound(items);
                 setCatalogNote(
                     payload.unavailable
-                        ? `Каталог сайта не подключён: ${payload.note || 'нет доступа'}. Позицию можно вписать руками.`
+                        ? payload.note || 'Каталог сайта временно недоступен. Попробуйте через несколько минут.'
                         : items.length === 0
                             ? 'На сайте ничего не нашлось — впишите позицию руками.'
                             : payload.note || null,
@@ -1016,7 +1016,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
             setCatalogFound([]);
             setCatalogNote(parts
                 ? 'ЦехУспех не ответил. Попробуйте ещё раз.'
-                : 'Каталог сайта не ответил. Позицию можно вписать руками.');
+                : 'Каталог сайта временно недоступен. Попробуйте через несколько минут.');
         }
         setCatalogSearching(false);
     };

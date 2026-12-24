@@ -310,6 +310,14 @@ export const NOTIFY_TYPES: NotifyTypeDef[] = [
     target: 'owner_dm',
   },
   {
+    code: 'system.catalog_watchdog',
+    name: 'Каталог сайта недоступен',
+    description: 'База каталога не отвечает — менеджеры не могут добавить товар в заказ. Второе сообщение — когда заработала.',
+    group: 'system',
+    bot: 'igor',
+    target: 'owner_dm',
+  },
+  {
     code: 'system.ai_balance',
     name: 'Баланс платных сервисов ИИ',
     description: 'Деньги на OpenAI и прочих сервисах заканчиваются.',

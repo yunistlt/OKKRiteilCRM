@@ -25,6 +25,38 @@ function client() {
     return createClient(process.env[URL_KEY]!, process.env[KEY_KEY]!);
 }
 
+/** Что видит менеджер, когда каталог лежит. Техническую причину пишем в журнал. */
+export const CATALOG_DOWN_NOTE = 'Каталог сайта временно недоступен. Попробуйте через несколько минут.';
+
+/**
+ * Причина сбоя одной строкой.
+ *
+ * Когда база каталога лежит, Supabase отвечает не ошибкой, а целой страницей
+ * HTML («522: Connection timed out»). 24.12.2026 эта страница целиком
+ * выводилась менеджеру под строкой поиска. Берём из неё только заголовок.
+ */
+export function shortCatalogError(message: unknown): string {
+    const text = String(message ?? '').trim();
+    const isPage = /<!doctype|<html/i.test(text);
+    const title = isPage ? text.match(/<title>([^<]*)<\/title>/i)?.[1] : text;
+    const line = String(title ?? '').replace(/\s+/g, ' ').trim();
+    return (line || 'нет ответа').slice(0, 200);
+}
+
+/** Отвечает ли база каталога: один самый дешёвый запрос, ждём не дольше 15 секунд. */
+export async function catalogPing(): Promise<{ ok: boolean; reason?: string }> {
+    try {
+        const { error } = await client()
+            .from('marketing_products')
+            .select('id')
+            .limit(1)
+            .abortSignal(AbortSignal.timeout(15_000));
+        return error ? { ok: false, reason: shortCatalogError(error.message) } : { ok: true };
+    } catch (e: any) {
+        return { ok: false, reason: shortCatalogError(e?.message) };
+    }
+}
+
 /** Активная позиция витрины. Статус лежит строкой в meta — так его пишет Webasyst. */
 const ACTIVE = { column: 'meta->>status', value: '1' };
 
@@ -336,7 +368,7 @@ export async function catalogSearch(
     options: { typing?: boolean } = {},
 ): Promise<Record<string, unknown>> {
     if (!marketingConfigured()) {
-        return { available: false, reason: `Каталог не подключён: нет ${URL_KEY} / ${KEY_KEY}` };
+        return { available: false, down: true, reason: `Каталог не подключён: нет ${URL_KEY} / ${KEY_KEY}` };
     }
 
     const { models, words } = catalogQueryParts(query);
@@ -536,13 +568,13 @@ export async function catalogSearch(
             })),
         };
     } catch (e: any) {
-        return { available: false, reason: `Каталог не ответил: ${e.message}` };
+        return { available: false, down: true, reason: `Каталог не ответил: ${shortCatalogError(e?.message)}` };
     }
 }
 
 export async function catalogOverview(): Promise<Record<string, unknown>> {
     if (!marketingConfigured()) {
-        return { available: false, reason: `Каталог не подключён: нет ${URL_KEY} / ${KEY_KEY}` };
+        return { available: false, down: true, reason: `Каталог не подключён: нет ${URL_KEY} / ${KEY_KEY}` };
     }
     try {
         const db = client();
@@ -565,7 +597,7 @@ export async function catalogOverview(): Promise<Record<string, unknown>> {
             note: 'Витрина zmktlt.ru: данные из соседнего проекта, цена — снимок на момент импорта.',
         };
     } catch (e: any) {
-        return { available: false, reason: `Каталог не ответил: ${e.message}` };
+        return { available: false, down: true, reason: `Каталог не ответил: ${shortCatalogError(e?.message)}` };
     }
 }
 
