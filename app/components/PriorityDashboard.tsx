@@ -1,7 +1,7 @@
 'use client';
 
 import CallRecordingButton from '@/components/calls/CallRecordingButton';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -21,21 +21,22 @@ interface PriorityOrder {
     totalSumm: number;
     managerId: number;
     managerName?: string;
+    statusInfo: { name: string; group_name: string | null } | null;
+    itemsText: string | null;
     today_stats: {
-        last_call_at: string | null;
         calls: any[];
         call_count: number;
         has_dialogue: boolean;
         has_email: boolean;
         status: 'success' | 'overdue' | 'fallback_required' | 'process';
     };
-    raw_payload: any;
 }
 
 export const PriorityDashboard = () => {
     // Мгновенный отклик на клик (golds/GOLD_DESIGN_UX.md §2)
     const { run, isPending } = useAsyncAction();
     const [orders, setOrders] = useState<PriorityOrder[]>([]);
+    const [total, setTotal] = useState(0);
     const [activeManagers, setActiveManagers] = useState<{ id: number, name: string }[]>([]);
     const [activeStatuses, setActiveStatuses] = useState<{ code: string, name: string, group_name: string }[]>([]);
     const [loading, setLoading] = useState(true);
@@ -58,8 +59,11 @@ export const PriorityDashboard = () => {
     const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
     const [activePresetId, setActivePresetId] = useState<string | null>(null);
 
-    const fetchOrders = async (filtersOverride?: typeof filters) => {
-        const activeFilters = filtersOverride || filters;
+    // Фильтр, по которому показан список: его повторяют «Обновить» и автообновление.
+    const appliedFilters = useRef(filters);
+
+    const fetchOrders = async (activeFilters: typeof filters) => {
+        appliedFilters.current = activeFilters;
         try {
             setLoading(true);
 
@@ -79,7 +83,9 @@ export const PriorityDashboard = () => {
             const data = await res.json();
 
             if (data.error) throw new Error(data.error);
+            setError(null);
             setOrders(data.orders || []);
+            setTotal(data.total || 0);
             setActiveManagers(data.activeManagers || []);
             setActiveStatuses(data.activeStatuses || []);
         } catch (err: any) {
@@ -97,9 +103,12 @@ export const PriorityDashboard = () => {
     };
 
     useEffect(() => {
-        fetchOrders();
+        fetchOrders(appliedFilters.current);
         loadPresets();
-        const interval = setInterval(fetchOrders, 60000); // Auto refresh every minute
+        // Раз в минуту; скрытую вкладку не опрашиваем.
+        const interval = setInterval(() => {
+            if (!document.hidden) fetchOrders(appliedFilters.current);
+        }, 60000);
         return () => clearInterval(interval);
     }, []);
 
@@ -231,7 +240,7 @@ export const PriorityDashboard = () => {
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
                         Фильтры
                     </Button>
-                    <Button variant="outline" size="sm" onClick={fetchOrders} disabled={loading} aria-busy={loading || undefined}>
+                    <Button variant="outline" size="sm" onClick={() => fetchOrders(appliedFilters.current)} disabled={loading} aria-busy={loading || undefined}>
                         {loading && <Spinner className="mr-2" />}
                         {loading ? 'Обновляем…' : 'Обновить'}
                     </Button>
@@ -422,7 +431,7 @@ export const PriorityDashboard = () => {
                         {/* Apply Button - Prominent Footer Action */}
                         <div className="flex justify-end pt-2 border-t border-gray-100 md:border-transparent mt-2 md:mt-0">
                             <Button
-                                onClick={() => fetchOrders()}
+                                onClick={() => fetchOrders(filters)}
                                 disabled={loading}
                                 aria-busy={loading || undefined}
                                 className="w-full md:w-auto font-semibold shadow-md active:scale-95 transition-transform bg-primary hover:bg-primary/90"
@@ -444,7 +453,10 @@ export const PriorityDashboard = () => {
                         <ChevronRight className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
-                        <div className="text-2xl font-bold mb-2">{filteredOrders.length}</div>
+                        <div className="text-2xl font-bold mb-2">{total.toLocaleString('ru-RU')}</div>
+                        {total > filteredOrders.length && (
+                            <div className="mb-2 text-xs text-muted-foreground">Показаны последние {filteredOrders.length}</div>
+                        )}
                         <div className="text-xs text-muted-foreground space-y-0.5 max-h-[150px] overflow-y-auto pr-1 hidden md:block">
                             {(() => {
                                 const safeOrders = Array.isArray(filteredOrders) ? filteredOrders : [];
@@ -536,7 +548,7 @@ export const PriorityDashboard = () => {
                 <div className="grid gap-4">
 
                     {filteredOrders.map((order) => {
-                        const statusInfo = activeStatuses.find(s => s.code === order.raw_payload?.status);
+                        const statusInfo = order.statusInfo;
 
                         return (
                             <Card key={order.id} className="overflow-hidden border-l-4" style={{
@@ -559,7 +571,7 @@ export const PriorityDashboard = () => {
                                                 </a>
 
                                                 {statusInfo && (
-                                                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${getStatusColor(statusInfo.group_name)}`}>
+                                                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${getStatusColor(statusInfo.group_name ?? undefined)}`}>
                                                         {statusInfo.name}
                                                     </span>
                                                 )}
@@ -576,7 +588,7 @@ export const PriorityDashboard = () => {
                                                 </a>
                                             </div>
                                             <div className="text-sm text-muted-foreground line-clamp-1">
-                                                {order.raw_payload?.items?.[0]?.offer?.name || 'Заказ без товаров'}
+                                                {order.itemsText || 'Заказ без товаров'}
                                             </div>
                                             <div className="text-xs text-muted-foreground flex items-center gap-1">
                                                 <span className="font-medium hidden md:inline">Менеджер:</span>
@@ -606,11 +618,8 @@ export const PriorityDashboard = () => {
                                                 </div>
                                             </div>
 
-                                            {/* Отправку писем RetailCRM в истории заказа не фиксирует —
-                                                индикатор всегда пуст. Помечаем прямо в интерфейсе,
-                                                чтобы его не читали как «письма не отправляли». */}
-                                            <div className="text-center space-y-1" title="Не работает: RetailCRM не передаёт факт отправки письма">
-                                                <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider hidden md:block">Email · не работает</div>
+                                            <div className="text-center space-y-1">
+                                                <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider hidden md:block">Письмо</div>
                                                 <div className="flex justify-center">
                                                     <Mail className={`w-5 h-5 ${order.today_stats.has_email ? 'text-blue-500' : 'text-muted-foreground opacity-30'}`} />
                                                 </div>
