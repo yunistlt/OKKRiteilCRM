@@ -567,7 +567,10 @@ export default function TrainingExamplesPage() {
                                                 📅 {new Date(currentOrder.lastCall.timestamp).toLocaleString('ru-RU')}
                                                 {' • '}⏱️ {currentOrder.lastCall.duration}с
                                             </div>
-                                            <div className="mb-3 text-xs"><CallRecordingButton url={currentOrder.lastCall.recordingUrl} /></div>
+                                            {/* В примерах, сохранённых до 24.12.2026, про запись ничего не известно — не пишем «нет записи». */}
+                                            {currentOrder.lastCall.recordingUrl !== undefined && (
+                                                <div className="mb-3 text-xs"><CallRecordingButton url={currentOrder.lastCall.recordingUrl} /></div>
+                                            )}
                                             <div className="bg-gray-50 p-4 rounded-xl border border-gray-100 text-xs md:text-sm max-h-64 overflow-y-auto shadow-inner">
                                                 <strong className="text-[9px] text-gray-400 uppercase block mb-2">Транскрипт:</strong>
                                                 <p className="leading-relaxed text-gray-700 italic">"{currentOrder.lastCall.transcript}"</p>
