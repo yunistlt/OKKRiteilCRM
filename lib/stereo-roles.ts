@@ -8,6 +8,9 @@
  *     аппарата: обычно 1, а у Ярослава (143) 15.12.2026 все 6 звонков были в канале 0,
  *     и весь разговор записался наоборот. Поэтому сначала наши слова;
  *   • плечо «сотрудник → сотрудник» (клиента перевёл коллега) — сотрудник в канале 0, 4 из 4;
+ *   • плечо «Василиса (108) → сотрудник» — наоборот: в канале 0 Василиса говорит
+ *     «…Соединяю», и в нём же дальше звучит клиент; сотрудник в канале 1
+ *     (24.12.2026 сверено по звуку, 4 из 4). До этого все такие разговоры писались наоборот;
  *   • прямой исходящий с телефона сотрудника — по-разному (обычно 1, у 108 и 118 — 0):
  *     решаем по нашим словам в канале («ЗМК», «завод металлических конструкций», «Василиса»).
  *   • слов нет — берём канал, в котором этот добавочный опознан по словам в прошлых
@@ -28,7 +31,12 @@ export type ChannelPrior = {
     outgoing?: OutgoingKind;
     /** Канал этого добавочного по прошлым звонкам, если уже известен. */
     habit?: Channel | null;
+    /** Перевод от Василисы: чужой канал начинается с её объявления, потом в нём клиент. */
+    fromBot?: boolean;
 };
+
+/** Добавочный, с которого звонит голосовой помощник Василиса. */
+const BOT_EXTENSION = '108';
 
 type Leg = {
     application?: string | null; from_username?: string | null; to_username?: string | null; storage_url?: string | null; record_uuid?: string | null };
@@ -64,6 +72,9 @@ export function channelPrior(leg: Leg | null): ChannelPrior | null {
     if (!leg || !leg.from_username) return null;
     const fromOurs = isOurs(leg.from_username);
     const toOurs = isOurs(leg.to_username);
+    if (fromOurs && toOurs && leg.from_username.split('*').pop() === BOT_EXTENSION) {
+        return { channel: 1, sure: true, why: 'перевод от Василисы', fromBot: true };
+    }
     if (fromOurs && toOurs) return { channel: 0, sure: true, why: 'перевод от коллеги' };
     if (isOkkCall(leg)) return { channel: 1, sure: false, why: 'исходящий из ОКК', outgoing: 'okk' };
     if (!fromOurs) return { channel: 1, sure: true, why: 'звонит внешний номер' };
@@ -133,4 +144,42 @@ export function splitByPauses<T extends Segment>(segments: T[]): Segment[] {
             text: part.map((w) => w.word).join('').trim(),
         }));
     });
+}
+
+const CONNECTING = /соединя(?:ю|ем)(?![а-яё])[.!…]*/i;
+// Объявление оборвалось до «Соединяю» — узнаём его по началу.
+const ANNOUNCEMENT = /пропущенного звонка|приняла василис|клиент\S* (?:который|хочет|попросил|запросил|интересуется)|срок\S* (?:и |по )?отгрузк/i;
+
+/** Объявление Василисы в тексте: где оно кончается. 0 — объявления нет. */
+export function announcementEnd(text: string): number {
+    const m = CONNECTING.exec(text);
+    return m ? m.index + m[0].length : 0;
+}
+
+export function isAnnouncement(text: string): boolean {
+    return ANNOUNCEMENT.test(text) || CONNECTING.test(text);
+}
+
+/**
+ * Отделить объявление Василисы («Звонок приняла Василиса… Соединяю.») от слов клиента:
+ * после перевода клиент звучит в том же канале. Куски — одного канала, по порядку времени.
+ */
+export function splitAnnouncement<T extends Segment>(segments: T[]): { announcement: Segment[]; rest: Segment[] } {
+    const at = segments.findIndex((s) => announcementEnd(s.text) > 0);
+    if (at < 0) {
+        const cut = segments.length && isAnnouncement(segments[0].text) ? 1 : 0;
+        return { announcement: segments.slice(0, cut), rest: segments.slice(cut) };
+    }
+    const last = segments[at];
+    const end = announcementEnd(last.text);
+    const announcement: Segment[] = segments.slice(0, at);
+    const rest: Segment[] = segments.slice(at + 1);
+    const tail = last.text.slice(end).trim();
+    if (!tail) return { announcement: [...announcement, last], rest };
+    const words = last.words ?? [];
+    const w = words.findIndex((x) => CONNECTING.test(x?.word ?? ''));
+    const byWords = w >= 0 && w < words.length - 1;
+    announcement.push({ ...last, text: last.text.slice(0, end).trim(), words: byWords ? words.slice(0, w + 1) : undefined });
+    rest.unshift({ ...last, text: tail, start: byWords ? words[w + 1].start : last.start, words: byWords ? words.slice(w + 1) : undefined });
+    return { announcement, rest };
 }

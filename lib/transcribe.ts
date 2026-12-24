@@ -6,7 +6,7 @@ import { supabase } from '@/utils/supabase';
 import { syncRecordingToStorage } from './telphin-storage';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getOpenAIClient } from '@/utils/openai';
-import { channelByWords, channelHabit, channelPrior, recordedLeg, splitByPauses, type Channel, type ChannelPrior, type OutgoingKind } from '@/lib/stereo-roles';
+import { channelByWords, channelHabit, channelPrior, recordedLeg, splitAnnouncement, splitByPauses, type Channel, type ChannelPrior, type OutgoingKind } from '@/lib/stereo-roles';
 
 let _openai: OpenAI | null = null;
 function getOpenAI() {
@@ -516,8 +516,15 @@ async function determineOperatorChannel(text0: string, text1: string, fallback: 
  * Возвращает null, если каналы непригодны (пусто/псевдо-стерео/не понять, кто говорит) — тогда моно-fallback.
  */
 export async function buildTranscriptFromChannels(segments: ChannelSegment[], prior: ChannelPrior | null = null): Promise<string | null> {
-    const segs = splitByPauses(segments || []).filter(s =>
+    const usable = (segments || []).filter(s =>
         s && typeof s.text === 'string' && s.text.trim() && typeof s.start === 'number' && (s.channel === 0 || s.channel === 1));
+    // Перевод от Василисы: её объявление — наша сторона, хотя звучит в канале клиента.
+    const bot = prior?.fromBot
+        ? splitAnnouncement(usable.filter(s => s.channel !== prior.channel).sort((a, b) => a.start - b.start))
+        : null;
+    const announcement = splitByPauses(bot?.announcement ?? []).filter(s => s.text.trim());
+    const spoken = bot ? [...usable.filter(s => s.channel === prior!.channel), ...bot.rest] : usable;
+    const segs = [...announcement, ...splitByPauses(spoken).filter(s => s.text.trim())];
     if (!segs.length) return null;
 
     const t0 = segs.filter(s => s.channel === 0).sort((a, b) => a.start - b.start).map(s => s.text.trim()).join(' ').trim();
@@ -533,11 +540,15 @@ export async function buildTranscriptFromChannels(segments: ChannelSegment[], pr
         operatorChannel = await determineOperatorChannel(t0, t1, prior?.channel ?? 0);
     }
 
+    const ours = new Set(announcement);
+    // Проверочный звонок: с сотрудником говорит сама Василиса, клиента на линии нет.
+    if (prior?.fromBot && /меня зовут василис/i.test(prior.channel === 1 ? t0 : t1)) operatorChannel = prior.channel === 1 ? 0 : 1;
+
     const ordered = segs.slice().sort((a, b) => a.start - b.start);
     const lines: string[] = [];
     let curRole = ''; let buf: string[] = [];
     for (const s of ordered) {
-        const role = s.channel === operatorChannel ? 'Менеджер' : 'Клиент';
+        const role = ours.has(s) || s.channel === operatorChannel ? 'Менеджер' : 'Клиент';
         const text = s.text.trim();
         if (!text) continue;
         if (role === curRole) buf.push(text);

@@ -22,6 +22,9 @@ describe('канал сотрудника по карточке Телфина',
     it('перевод от коллеги — канал 0', () => {
         expect(channelPrior(recordedLeg(leg('12037*105', '12037*117'), 'u'))).toMatchObject({ channel: 0, sure: true });
     });
+    it('перевод от Василисы (108) — сотрудник в канале 1', () => {
+        expect(channelPrior(recordedLeg(leg('12037*108', '12037*105'), 'u'))).toMatchObject({ channel: 1, sure: true, fromBot: true });
+    });
     it('прямой исходящий с телефона — не уверены', () => {
         expect(channelPrior(recordedLeg(leg('12037*108', '79061021034'), 'u'))).toMatchObject({ sure: false });
     });
@@ -132,5 +135,41 @@ describe('реплики режутся по паузам', () => {
     });
     it('без времени слов кусок остаётся целым', () => {
         expect(splitByPauses([{ channel: 0, start: 1, text: 'Алло. Да.' }])).toEqual([{ channel: 0, start: 1, text: 'Алло. Да.' }]);
+    });
+});
+
+describe('перевод от Василисы', () => {
+    const prior = { channel: 1 as const, sure: true, why: 'перевод от Василисы', fromBot: true };
+    const seg = (channel: number, start: number, text: string) => ({ channel, start, text });
+    const w = (start: number, end: number, word: string) => ({ start, end, word });
+
+    it('объявление — наше, дальше в том же канале клиент (24.12.2026, 105)', async () => {
+        const t = await buildTranscriptFromChannels([
+            seg(0, 0, 'Звонок вашего клиента приняла Василиса. Клиент хочет поговорить. Соединяю.'),
+            seg(1, 7, 'Здравствуйте, компания ЗМК.'),
+            seg(0, 9, 'Привет. Нижний Новгород.'),
+        ], prior);
+        expect(t).toBe('Менеджер: Звонок вашего клиента приняла Василиса. Клиент хочет поговорить. Соединяю. Здравствуйте, компания ЗМК.\nКлиент: Привет. Нижний Новгород.');
+    });
+    it('слова клиента в одном куске с объявлением отрезаются по времени слов', async () => {
+        const t = await buildTranscriptFromChannels([
+            { channel: 0, start: 0, end: 9, text: 'Клиент хочет поговорить. Соединяю. Алло.', words: [
+                w(0, 0.5, ' Клиент'), w(0.5, 1, ' хочет'), w(1, 1.5, ' поговорить.'), w(1.5, 2, ' Соединяю.'), w(8, 8.5, ' Алло.'),
+            ] },
+            seg(1, 5, 'Компания ЗМК.'),
+        ], prior);
+        expect(t).toBe('Менеджер: Клиент хочет поговорить. Соединяю. Компания ЗМК.\nКлиент: Алло.');
+    });
+    it('объявления в записи нет — канал 0 целиком клиент', async () => {
+        const t = await buildTranscriptFromChannels([seg(1, 0, 'Компания ЗМК, добрый день.'), seg(0, 3, 'Екатерина, добрый день.')], prior);
+        expect(t).toBe('Менеджер: Компания ЗМК, добрый день.\nКлиент: Екатерина, добрый день.');
+    });
+    it('объявление оборвалось до «Соединяю»', async () => {
+        const t = await buildTranscriptFromChannels([seg(0, 0, 'Клиент с пропущенного звонка.'), seg(1, 3, 'ЗМК, добрый день.')], prior);
+        expect(t).toBe('Менеджер: Клиент с пропущенного звонка. ЗМК, добрый день.');
+    });
+    it('проверочный звонок: говорит сама Василиса', async () => {
+        const t = await buildTranscriptFromChannels([seg(0, 0, 'Здравствуйте, меня зовут Василиса.'), seg(1, 3, 'Нужен шкаф.')], prior);
+        expect(t).toBe('Менеджер: Здравствуйте, меня зовут Василиса.\nКлиент: Нужен шкаф.');
     });
 });
