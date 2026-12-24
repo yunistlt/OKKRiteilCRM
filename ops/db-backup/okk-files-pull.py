@@ -12,13 +12,13 @@ Supabase — база восстановится, а договоры и зап�
 - качает только то, чего дома нет или что изменилось по размеру — первый раз ~35 ГБ, дальше минуты;
 - дома НИЧЕГО не удаляет: удалённый в ОКК файл остаётся в копии (от этого копия и защищает);
 - файл пишется в .part и получает имя только целиком — обрыв не оставит «полфайла»;
-- обрыв связи → повтор с паузой; итог и ошибки — в журнал и в Telegram владельцу.
+- обрыв связи → повтор с паузой; итог и ошибки — в журнал, оттуда их берёт сводка backup-status.py;
+- файл удалили в ОКК, пока шла закачка (404), — не ошибка; но больше GONE_MAX таких за раз — ошибка.
 
 Настройки — ~/.okk-files.env (права 600):
   OKK_S3_ENDPOINT=https://<проект>.supabase.co/storage/v1/s3
   OKK_S3_REGION=<регион из панели>
   OKK_S3_KEY_ID=…  OKK_S3_SECRET=…
-Telegram — из ~/.okk-backup.env (TELEGRAM_BOT_TOKEN, OWNER_CHAT_ID).
 cron дома: 15 21 * * * $HOME/okk-files-pull.py   (после копии базы в 21:00, до цепочки 1Gb в 03:15)
 """
 import datetime, fcntl, hashlib, hmac, os, sys, time, urllib.error, urllib.parse, urllib.request
@@ -30,6 +30,7 @@ DIR = os.environ.get('OKK_FILES_DIR', os.path.join(HOME, 'okk-backups', 'files')
 LOG = os.path.join(DIR, 'ЖУРНАЛ.log')
 TRIES = int(os.environ.get('OKK_FILES_TRIES', '20'))
 # 4 потока: по одному файлу 0,44 с × 80 тыс. ≈ 10 ч (замер 23.12.2026); больше не ставим — хранилище рабочее
+GONE, GONE_MAX = -1, 10      # метка «файл исчез» и сколько таких за раз считаем обычным делом
 THREADS = int(os.environ.get('OKK_FILES_THREADS', '4'))
 
 
@@ -44,7 +45,7 @@ def load_env(path):
     return env
 
 
-CFG = {**load_env(os.path.join(HOME, '.okk-backup.env')), **load_env(os.path.join(HOME, '.okk-files.env'))}
+CFG = load_env(os.path.join(HOME, '.okk-files.env'))
 
 
 def log(msg):
@@ -54,14 +55,8 @@ def log(msg):
 
 
 def alarm(msg):
+    # в Telegram отсюда не пишем: одно сообщение в день обо всех бэкапах шлёт backup-status.py (Андрей, 24.12.2026)
     log('АВАРИЯ: ' + msg)
-    bot, chat = CFG.get('TELEGRAM_BOT_TOKEN'), CFG.get('OWNER_CHAT_ID')
-    if bot and chat:
-        data = urllib.parse.urlencode({'chat_id': chat, 'text': 'Домашняя копия файлов ОКК: ' + msg}).encode()
-        try:
-            urllib.request.urlopen(f'https://api.telegram.org/bot{bot}/sendMessage', data, timeout=20)
-        except Exception:
-            pass
 
 
 # ---- подпись запросов S3 (AWS Signature V4), без внешних библиотек ----
@@ -170,7 +165,7 @@ def main():
         alarm('нет настроек в ~/.okk-files.env: ' + ', '.join(miss))
         return 1
     t0 = time.time()
-    tot = new = new_b = err = 0
+    tot = new = new_b = err = gone = 0
     try:
         bl = buckets()
     except Exception as e:
@@ -181,6 +176,12 @@ def main():
         try:
             download(b, key, size, dst)
             return size
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                log(f'  {b}/{key}: удалён в ОКК, пока шла закачка')
+                return GONE
+            log(f'  ОШИБКА {b}/{key}: {e}')
+            return None
         except Exception as e:
             log(f'  ОШИБКА {b}/{key}: {e}')
             return None
@@ -207,10 +208,14 @@ def main():
                 log(f'  ОШИБКА список {b}: {e}')
             log(f'  {b}: к скачиванию {len(jobs)}')
             res = [f.result() for f in jobs]
-        ok = [x for x in res if x is not None]
-        err += len(res) - len(ok)
+        lost = res.count(GONE)
+        ok = [x for x in res if x is not None and x != GONE]
+        gone += lost
+        err += len(res) - len(ok) - lost
         new += len(ok); new_b += sum(ok)
         log(f'  {b}: новых {len(ok)} ({sum(ok) / 1048576:.0f} МБ)')
+    if gone > GONE_MAX:                                # столько случайно не удаляют — разбираться человеку
+        err += gone
     du = sum(os.path.getsize(os.path.join(p, f)) for p, _, fs in os.walk(DIR) for f in fs
              if not f.endswith('.part') and f not in ('ЖУРНАЛ.log', '.lock'))
     log(f'готово за {time.time() - t0:.2f} с: файлов в ОКК {tot}, скачано {new} ({new_b / 1048576:.0f} МБ), '
