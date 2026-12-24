@@ -1,25 +1,15 @@
-// @ts-nocheck
 import { NextResponse } from 'next/server';
-import { calculateEfficiency } from '@/lib/efficiency';
+import { loadContactsReport } from '@/lib/analytics/contacts-report';
 
 export const dynamic = 'force-dynamic';
 
+/** «Детальный отчёт» экрана «Эффективность»: разговоры и письма за 30 дней. */
 export async function GET() {
     try {
-        const endDate = new Date();
-        const to = endDate.toISOString().split('T')[0];
-        endDate.setDate(endDate.getDate() - 30);
-        const from = endDate.toISOString().split('T')[0];
-
-        const report = await calculateEfficiency(from, to);
-
-        return NextResponse.json({
-            success: true,
-            range: { from, to },
-            data: report
-        });
-
+        const { from, to, rows } = await loadContactsReport();
+        return NextResponse.json({ success: true, range: { from, to }, data: rows });
     } catch (error: any) {
+        console.error('Efficiency API Error:', error);
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
 }
