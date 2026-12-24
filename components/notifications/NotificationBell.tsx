@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import { itemAccent, itemLabel, type NotificationItem as Item } from '@/lib/notifications/items';
 
 /** Как часто обновляем ленту. Чаще не нужно: всплывашки работают сами. */
@@ -130,6 +131,9 @@ export default function NotificationBell() {
                                             </span>
                                         )}
                                         {item.note && <span>{item.note}</span>}
+                                        {item.recordingUrl && (
+                                            <span onClick={(e) => e.stopPropagation()}><CallRecordingButton url={item.recordingUrl} /></span>
+                                        )}
                                     </div>
                                 </div>
                             ))}

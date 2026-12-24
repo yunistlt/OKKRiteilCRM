@@ -49,7 +49,7 @@ export async function GET() {
             .limit(100),
         supabase
             .from('raw_telphin_calls')
-            .select('telphin_call_id, from_number, from_number_normalized, started_at')
+            .select('telphin_call_id, from_number, from_number_normalized, started_at, recording_url')
             .eq('direction', 'incoming')
             .gt('started_at', since)
             .order('started_at', { ascending: false })
@@ -162,6 +162,7 @@ export async function GET() {
             note: null,
             orderNumber: found?.number ?? null,
             read: readIds.has(`call-${call.telphin_call_id}`),
+            recordingUrl: call.recording_url ?? null,
         });
     }
 

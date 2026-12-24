@@ -1,5 +1,6 @@
 'use client';
 
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import React, { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
@@ -640,6 +641,9 @@ export const PriorityDashboard = () => {
                                                         <div className="text-xs italic text-muted-foreground line-clamp-2 leading-relaxed">
                                                             {call.transcript || (call.transcription_status === 'processing' ? 'Транскрибация идёт...' : 'Нет записи разговора')}
                                                         </div>
+                                                        {call.recording_url && (
+                                                            <div className="mt-1 text-xs"><CallRecordingButton url={call.recording_url} /></div>
+                                                        )}
                                                     </div>
                                                 ))}
                                             </div>

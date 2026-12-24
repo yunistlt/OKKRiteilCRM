@@ -7,6 +7,7 @@
  * Фонового опроса нет: после учебного звонка экран спрашивает оценку раз в 5 с,
  * не больше двух минут и только на открытой вкладке.
  */
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { openMicrophone, startVoiceCall, type VoiceCall } from '@/components/training/voice-call';
 import type { Verdict } from '@/lib/training/talk-rules';
@@ -51,7 +52,7 @@ export function TalkActivity({ kind, onDone }: { kind: 'talk-calls' | 'talk-prep
 
 // ——— Часть 1. Свои звонки ———
 
-type ReviewedCall = { callId: string; startedAt: string; seconds: number; client: string; done: number; total: number; errors: Verdict[] };
+type ReviewedCall = { callId: string; startedAt: string; seconds: number; client: string; done: number; total: number; errors: Verdict[]; recordingUrl: string | null };
 
 function Fix({ v }: { v: Verdict }) {
     return (
@@ -86,6 +87,7 @@ function OwnCalls({ onDone }: { onDone: () => void }) {
                             <p className="text-sm font-bold text-gray-900">{when(c.startedAt)} · {c.client}</p>
                             <p className="shrink-0 text-xs tabular-nums text-gray-600">{clock(c.seconds)} · {c.done} из {c.total}</p>
                         </div>
+                        <div className="mt-1 text-sm"><CallRecordingButton url={c.recordingUrl} /></div>
                         {c.errors.length ? c.errors.map((v) => <Fix key={v.n} v={v} />) : <p className="mt-1 text-sm text-green-800">Без ошибок.</p>}
                     </li>
                 ))}

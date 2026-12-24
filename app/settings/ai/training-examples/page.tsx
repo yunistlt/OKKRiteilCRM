@@ -1,5 +1,6 @@
 'use client';
 
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 
@@ -24,6 +25,7 @@ interface OrderData {
     totalSum: number;
     daysSinceUpdate: number;
     lastCall: {
+        recordingUrl?: string | null;
         timestamp: string;
         duration: number;
         transcript: string;
@@ -565,6 +567,7 @@ export default function TrainingExamplesPage() {
                                                 📅 {new Date(currentOrder.lastCall.timestamp).toLocaleString('ru-RU')}
                                                 {' • '}⏱️ {currentOrder.lastCall.duration}с
                                             </div>
+                                            <div className="mb-3 text-xs"><CallRecordingButton url={currentOrder.lastCall.recordingUrl} /></div>
                                             <div className="bg-gray-50 p-4 rounded-xl border border-gray-100 text-xs md:text-sm max-h-64 overflow-y-auto shadow-inner">
                                                 <strong className="text-[9px] text-gray-400 uppercase block mb-2">Транскрипт:</strong>
                                                 <p className="leading-relaxed text-gray-700 italic">"{currentOrder.lastCall.transcript}"</p>

@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import OrderNumberLink from '@/components/ui/OrderNumberLink';
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import { itemAccent, itemLabel, type NotificationItem as Item, type TaskSource } from '@/lib/notifications/items';
 
 const KINDS: Array<{ code: '' | Item['kind']; label: string }> = [
@@ -146,6 +147,9 @@ export default function NotificationsClient() {
                                 </span>
                             )}
                             {item.note && <span>{item.note}</span>}
+                            {item.recordingUrl && (
+                                <span onClick={(e) => e.stopPropagation()}><CallRecordingButton url={item.recordingUrl} /></span>
+                            )}
                         </div>
                     </div>
                 ))}

@@ -94,7 +94,7 @@ type VoicebotDay = {
     notClient: number;
     noAnswer: number;
     gptRub: number | null;
-    list: Array<{ at: string; phone: string; client: string | null; orderId: number | null; orderNumber: string | null; manager: string | null; result: string; summary: string | null; gpt: { seconds: number; rub: number | null } | null }>;
+    list: Array<{ at: string; phone: string; client: string | null; orderId: number | null; orderNumber: string | null; manager: string | null; result: string; summary: string | null; gpt: { seconds: number; rub: number | null } | null; recordingUrl: string | null }>;
 };
 
 /** Звонок стоит рубли с копейками: без копеек короткие звонки были бы «0 ₽». */
@@ -782,8 +782,8 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {v.list.map((c, i) => (
-                                        <tr key={i} className="border-t border-gray-200">
+                                    {v.list.map((c) => (
+                                        <tr key={`${c.at}-${c.phone}`} className="border-t border-gray-200">
                                             <td className="px-2 py-1 tabular-nums">
                                                 {new Date(c.at).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' })}
                                             </td>
@@ -795,7 +795,10 @@ function VoicebotRow({ v }: { v: VoicebotDay }) {
                                                 {c.orderNumber ? <>№<OrderNumberLink number={c.orderNumber} from="my-day" /></> : '—'}
                                             </td>
                                             <td className="px-2 py-1">{c.manager ?? '—'}</td>
-                                            <td className="px-2 py-1">{c.result}</td>
+                                            <td className="px-2 py-1">
+                                                {c.result}
+                                                <span className="block text-[11px]"><CallRecordingButton url={c.recordingUrl} /></span>
+                                            </td>
                                             <td className="px-2 py-1 text-gray-700">{c.summary ?? '—'}</td>
                                             <td className="whitespace-nowrap px-2 py-1 text-right tabular-nums">
                                                 {!c.gpt ? '—' : c.gpt.rub == null ? 'нет цены' : rubKop(c.gpt.rub)}

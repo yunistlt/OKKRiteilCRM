@@ -13,6 +13,7 @@
  * Своих таблиц нет — события в журнале «Моего дня», как у задач пропущенных.
  * Нагрузка: бот спрашивает раз в 20 с и только в рабочее время (≈3 запроса в минуту).
  */
+import { loadBotOutgoing, pickBotRecording, type BotCallWindow } from '@/lib/sales-rop/voicebot-recordings';
 import { AiAgent, getUsdToRub, recordAiVoice } from '@/lib/ai-usage';
 import { supabase } from '@/utils/supabase';
 import { sendNotification } from '@/lib/notify/send';
@@ -485,6 +486,8 @@ export type VoicebotDay = {
         summary: string | null;
         /** Голос GPT: секунды и ₽; null — обычный голос. rub null — цена не посчиталась. */
         gpt: { seconds: number; rub: number | null } | null;
+        /** Запись разговора; null — записи нет (не соединилось). */
+        recordingUrl: string | null;
     }>;
 };
 
@@ -507,9 +510,16 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
 
     const orderIds = Array.from(new Set(calls.map((c) => Number(c.order_id)).filter((x) => x > 0)));
     const managerIds = Array.from(new Set(calls.map((c) => Number(c.manager_id)).filter((x) => x > 0)));
-    const [{ data: orders }, { data: managers }] = await Promise.all([
+    const resultOf = (c: any) => results.get(String(c.kind === EV_DEV_CALL ? c.id : c.payload?.task_id));
+    const windowOf = (c: any): BotCallWindow => ({
+        phone: String(c.payload?.phone ?? ''),
+        claimedAt: String(c.payload?.claimed_at ?? c.created_at),
+        endedAt: resultOf(c)?.ended_at ?? null,
+    });
+    const [{ data: orders }, { data: managers }, outgoing] = await Promise.all([
         orderIds.length ? supabase.from('orders').select('id, number').in('id', orderIds) : Promise.resolve({ data: [] as any[] }),
         managerIds.length ? supabase.from('managers').select('id, first_name, last_name').in('id', managerIds) : Promise.resolve({ data: [] as any[] }),
+        loadBotOutgoing(calls.map(windowOf)),
     ]);
     const numberBy = new Map(((orders ?? []) as any[]).map((o) => [Number(o.id), o.number ? String(o.number) : null]));
     const nameBy = new Map(((managers ?? []) as any[]).map((m) => [Number(m.id), [m.last_name, m.first_name].filter(Boolean).join(' ') || null]));
@@ -517,7 +527,7 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
     const list = calls.map((c) => {
         const own = c.kind === EV_DEV_CALL;
         // У звонка своему клиенту задача — само событие звонка.
-        const res = results.get(String(own ? c.id : c.payload?.task_id));
+        const res = resultOf(c);
         const outcome = (res?.outcome ?? null) as BotOutcome | null;
         const facts = (res?.facts ?? {}) as BotFacts;
         return {
@@ -530,6 +540,7 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
             result: own && facts.stop ? 'просил больше не звонить' : botOutcomeText(outcome, facts),
             summary: facts.kind === 'client' || !facts.kind ? facts.summary || facts.product || null : null,
             gpt: res?.gpt_seconds == null ? null : { seconds: Number(res.gpt_seconds), rub: res.gpt_cost_usd == null ? null : Number(res.gpt_cost_usd) * usdToRub },
+            recordingUrl: pickBotRecording(windowOf(c), outgoing),
             _outcome: outcome,
             _facts: facts,
         };
