@@ -141,7 +141,7 @@ async def main():
         await plain_checks()
     if part != "plain":
         await live_checks()
-    print("всё верно" if not bad else f"ошибок: {bad}")
+    print("всё верно" if not bad else f"ошибок: {bad}", flush=True)
 
 asyncio.run(main())
 os._exit(bool(bad))
