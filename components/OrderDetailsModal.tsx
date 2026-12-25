@@ -24,7 +24,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { STANDARD_CONTRACT_TERMS } from '@/lib/legal/contract-terms';
 import { priceSourceLabel } from '@/lib/format';
 import { itemPriceWithDiscount, itemTotalWithDiscount, orderTotals } from '@/lib/own-crm/discount';
-import { orderPhonesOf } from '@/lib/own-crm/phones';
+import { orderPhoneFields } from '@/lib/own-crm/phones';
 
 /** Где помним, что менеджер свернул блок расчётов из калькулятора. */
 const CALC_HIDDEN_KEY = 'order-card:calc-hidden';
@@ -1280,7 +1280,7 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
         // «+7 (812) 670-23-03» и «+78126702303». Без склейки по цифрам все три
         // поля показывали рабочий номер, а мобильный не был виден вовсе
         // (поймано 02.10.2026). Тот же список проверяет «Мой день».
-        const normalizedPhones = orderPhonesOf({
+        const shownPhones = orderPhoneFields({
             payloadPhone: payload.phone,
             additionalPhone: payload.additionalPhone,
             phone: order.phone,
@@ -1289,7 +1289,6 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
             dop2: customFields.dop_telefon2,
             dop3: customFields.dop_telefon3,
         });
-        const [primaryPhone, secondaryPhone, thirdPhone] = normalizedPhones;
         const segments = Array.isArray(contact.segments) ? contact.segments.map((segment: any) => segment.name).filter(Boolean).join(', ') : null;
         // Название компании: из заказа, а если его там нет — из карточки
         // клиента (решение после замечания Лены 05.10.2026).
@@ -1499,25 +1498,25 @@ export default function OrderDetailsModal({ orderId, isOpen, onClose, onBackToSe
                                 // Местное время клиента в подписи поля: звонок в
                                 // 17:00 по Москве — это полночь во Владивостоке
                                 // (просьба Евгении Матвеевой 05.10.2026).
-                                label={phoneLabel('Основной телефон', String(fieldValue('phone', primaryPhone || '') ?? ''))}
-                                value={fieldValue('phone', primaryPhone || '')}
+                                label={phoneLabel('Основной телефон', String(fieldValue('phone', shownPhones.main) ?? ''))}
+                                value={fieldValue('phone', shownPhones.main)}
                                 onChange={(v) => setField('phone', v)}
-                                action={<PhoneFieldCall phone={String(fieldValue('phone', primaryPhone || '') ?? '')} managerId={callManagerId} orderId={String(orderId)} />}
+                                action={<PhoneFieldCall phone={String(fieldValue('phone', shownPhones.main) ?? '')} managerId={callManagerId} orderId={String(orderId)} />}
                             />
                             {/* Второй номер — поле заказа `additionalPhone`: читаем и
                                 пишем одно и то же место, иначе введённый номер
                                 пропадал с экрана после сохранения. */}
                             <EditField fieldKey="additionalPhone"
-                                label={phoneLabel('Доп. телефон (2)', String(fieldValue('additionalPhone', payload.additionalPhone || secondaryPhone || '') ?? ''))}
-                                value={fieldValue('additionalPhone', payload.additionalPhone || secondaryPhone || '')}
+                                label={phoneLabel('Доп. телефон (2)', String(fieldValue('additionalPhone', shownPhones.second) ?? ''))}
+                                value={fieldValue('additionalPhone', shownPhones.second)}
                                 onChange={(v) => setField('additionalPhone', v)}
-                                action={<PhoneFieldCall phone={String(fieldValue('additionalPhone', payload.additionalPhone || secondaryPhone || '') ?? '')} managerId={callManagerId} orderId={String(orderId)} />}
+                                action={<PhoneFieldCall phone={String(fieldValue('additionalPhone', shownPhones.second) ?? '')} managerId={callManagerId} orderId={String(orderId)} />}
                             />
                             <EditField fieldKey="cf.dop_telefon3"
                                 label="Доп. телефон (3)"
-                                value={fieldValue('cf.dop_telefon3', customFields.dop_telefon3 || thirdPhone || '')}
+                                value={fieldValue('cf.dop_telefon3', shownPhones.third)}
                                 onChange={(v) => setField('cf.dop_telefon3', v)}
-                                action={<PhoneFieldCall phone={String(fieldValue('cf.dop_telefon3', customFields.dop_telefon3 || thirdPhone || '') ?? '')} managerId={callManagerId} orderId={String(orderId)} />}
+                                action={<PhoneFieldCall phone={String(fieldValue('cf.dop_telefon3', shownPhones.third) ?? '')} managerId={callManagerId} orderId={String(orderId)} />}
                             />
                             <EditField fieldKey="cf.poshta" label="Доп. Email" value={fieldValue('cf.poshta', additionalEmail || '')} onChange={(v) => setField('cf.poshta', v)} />
                         </div>
