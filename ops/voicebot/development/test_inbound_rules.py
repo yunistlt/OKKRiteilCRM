@@ -21,7 +21,7 @@ bad = 0
 for name, task, want, no in CASES:
     t = build(task)
     hint, prompt = t["live"]["opening"], t["live"]["prompt"]
-    ok = want in hint and no not in hint and "{" not in prompt and "Решаешь по вопросу" in prompt
+    ok = want in hint and no not in hint and "{" not in prompt and "Не спрашивай, по какому вопросу" in prompt
     ok = ok and ("КУДА СОЕДИНЯТЬ" in prompt) == bool(task.get("service") and task.get("owner"))
     ok = ok and (not task.get("service") or "вопрос" in t["greeting"])
     if not ok:
