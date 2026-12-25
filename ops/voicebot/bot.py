@@ -489,6 +489,11 @@ class Call:
         if routing:
             self.system = self.system + "\n\n" + routing
         self.facts_prompt = (texts.get("facts") or "").strip() or FACTS_PROMPT
+        tried = (inbound_state(self.id).get("tried") or []) if self.task_info.get("inbound") else []
+        if tried:  # вернулся после неудачного соединения: заново не здороваемся и «по какому вопросу» не спрашиваем
+            greeting = "Сейчас не получилось соединить, извините. Что передать? Вам перезвонят."
+            self.system += ("\nСОЕДИНИТЬ НЕ ВЫШЛО: человек не ответил, с ним больше не соединяй. Узнай, что передать, и как обращаться. Потом: "
+                            "«Записала, передам, вам перезвонят. Всего доброго!» — end=true, transfer=false. Не хочет объяснять — не выспрашивай, сразу эта фраза.")
         if task:
             (TASKS / f"{self.id}.started").write_text(str(time.time()))
         self.end_silence = float(texts.get("pause") or END_SILENCE)
@@ -539,7 +544,10 @@ class Call:
                 history.append({"role": "user", "content": answer})
                 t = time.monotonic()
                 try:
-                    turn = await asyncio.to_thread(llm_turn, history, self.system)
+                    route = self.person_wanted(
+                        answer, next((x["text"] for x in reversed(self.log) if x.get("who") == "bot" and x.get("text")), ""))
+                    turn = {"say": "Сейчас соединю, минутку.", "end": True, "transfer": True, "to": route} if route else \
+                        await asyncio.to_thread(llm_turn, history, self.system)
                 except Exception as e:  # noqa: BLE001
                     print("ИИ не ответил:", e, flush=True)
                     turn = {"say": FALLBACK, "end": False}
@@ -589,6 +597,8 @@ class Call:
                 state = inbound_state(self.id)
                 state["log"] = (state.get("log") or []) + [x for x in self.log if x.get("who") in ("bot", "client") and x.get("text")]
                 state["seconds"] = float(state.get("seconds") or 0) + self.t()
+                if self.transfer:
+                    state["wanted"] = self.route  # кого просил — тому ОКК и передаст, если не поговорили
                 if self.transferring:
                     state["tried"] = (state.get("tried") or []) + [self.route]
                 save_inbound_state(self.id, state)
@@ -602,6 +612,19 @@ class Call:
         if not exts and self.task_info.get("extension"):
             exts = [str(self.task_info["extension"])]
         return [str(e) for e in exts if str(e).strip()]
+
+    def person_wanted(self, said: str, question: str, tried=None) -> str:
+        """Входящий: просит человека или злится — с кем соединить сразу (person.py)."""
+        if not self.task_info.get("inbound"):
+            return ""
+        from person import wanted
+        tried = inbound_state(self.id).get("tried") or [] if tried is None else tried
+        if len(tried) >= INBOUND_TRIES:
+            return ""
+        blocked = self.away_routes() | set(tried)
+        # логиста и рекламации набирали видом вопроса, а просят по имени — это один и тот же человек
+        blocked |= {str(e) for t in tried for e in (self.task_info.get("transfer") or {}).get(t) or [] if t != "sales"}
+        return wanted(said, question, self.task_info, blocked)
 
     def away_routes(self) -> set:
         """Специалисты не на линии: вид и добавочный (по имени Василиса соединяет добавочным)."""
@@ -887,6 +910,8 @@ class LiveCall(Call):
         self.task_info = task.get("task") or {}
         self.wanted = ""
         inbound = bool(self.task_info.get("inbound"))
+        from live import promise
+        from person import hint as person_hint, last_said
         state = inbound_state(self.id) if inbound else {}
         segment = int(state.get("segments") or 0)
         if inbound:
@@ -936,6 +961,7 @@ class LiveCall(Call):
         pump = asyncio.create_task(self.pump())
         t0, n, warned = time.monotonic(), 0, False
         hinted, hints_sent = 0, []
+        heard_to, pushed = 0, 0  # до какого места журнала просьба о человеке уже учтена; сколько раз подсказали соединить
         try:
             while not self.closed:
                 while not self.inbox.empty():
@@ -969,6 +995,14 @@ class LiveCall(Call):
                         await live.no_managers()
                         continue
                     break
+                if inbound and pushed < 3 and live.heard and live.t() - live.heard > 0.5:
+                    said, question = last_said(live.log, max(heard_to, live.cut))
+                    if said and not promise(live.log[live.cut:]):
+                        route = self.person_wanted(said, question, (state.get("tried") or []) + ([self.wanted] if self.wanted else []))
+                        if route:
+                            pushed, heard_to = pushed + 1, len(live.log)
+                            print("просит человека, соединяем:", route, flush=True)
+                            await live.say_hidden(person_hint(route, self.task_info))
                 if inbound and len(live.log) > hinted and live.log[-1]["who"] == "bot" and live.log[-2:-1] and live.log[-2]["who"] == "client" \
                         and len(hints_sent) < 3:
                     # клиент договорил, она отвечает — подтягиваем приёмы менеджеров к его словам (на ход разговора не влияет)
