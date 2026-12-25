@@ -21,6 +21,7 @@ import OrderNumberLink from '@/components/ui/OrderNumberLink';
 import { DuplicatesBar, useDuplicates } from '@/components/orders/DuplicatesBar';
 import type { NowCard, NowDay, NowTask } from '@/lib/sales-rop/now';
 import { publishNowDay } from '@/lib/sales-rop/now-day-store';
+import { reloadIfStale } from '@/lib/stale-tab';
 import { doneChecklist, MAIL_LATER_MINUTES } from '@/lib/sales-rop/now-rules';
 import { AGENT_NAMES, DELEGATE_AGENTS, DELEGATE_MAX, DELEGATE_NOTE_MAX, delegateProblem, type DelegateAgent } from '@/lib/sales-rop/delegate-rules';
 import { FormError } from '@/components/ui/FormError';
@@ -49,6 +50,8 @@ function NowScreen() {
      * активная»). Текущий заказ не отпускаем: вернуться — одной кнопкой.
      */
     const [overview, setOverview] = useState(false);
+    /** На плане дня отмечены заказы — страницу сами не обновляем. */
+    const pickedRef = useRef(false);
 
     const query = useCallback(() => {
         const q = new URLSearchParams();
@@ -64,6 +67,8 @@ function NowScreen() {
             const res = await fetch(`/api/sales-rop/now${query()}`, { cache: 'no-store' });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'День не загрузился');
+            // Вкладка открыта с прошлой сборки — берём свежую, пока план не прочитан.
+            if (reloadIfStale(data, pickedRef.current)) return;
             setView(data);
             // Полоса-счётчик над экраном берёт числа отсюда, без своего запроса.
             // День в режиме проверки — чужой, счётчик не трогаем.
@@ -194,7 +199,7 @@ function NowScreen() {
             {error && <FormError>{error}</FormError>}
 
             {!day.planRead ? (
-                <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} onChanged={load} />
+                <PlanFirst day={day} busy={busy} onRead={() => act({ kind: 'plan_read' })} onChanged={load} pickedRef={pickedRef} />
             ) : overview ? (
                 <DayOverview day={day} onResume={() => { setOverview(false); void load(); }} onSent={load} />
             ) : day.current ? (
@@ -416,8 +421,12 @@ function DelegationLine({ card }: { card: NowCard }) {
     );
 }
 
-function PlanFirst({ day, busy, onRead, onChanged }: { day: NowDay; busy: boolean; onRead: () => void; onChanged: () => Promise<void> }) {
+function PlanFirst({ day, busy, onRead, onChanged, pickedRef }: { day: NowDay; busy: boolean; onRead: () => void; onChanged: () => Promise<void>; pickedRef: { current: boolean } }) {
     const [picked, setPicked] = useState<Set<number>>(new Set());
+    useEffect(() => {
+        pickedRef.current = picked.size > 0;
+        return () => { pickedRef.current = false; };
+    }, [picked, pickedRef]);
     const [notes, setNotes] = useState<Record<number, string>>({});
     // Начали писать комментарий — заказ отмечаем сами, иначе текст никуда не уйдёт.
     const writeNote = (id: number, text: string) => {

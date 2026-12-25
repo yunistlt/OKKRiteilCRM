@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { getSession } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { addNowEvent, isEventKind, loadNow, moscowDate, resetPreview } from '@/lib/sales-rop/now';
+import { BUILD_SHA } from '@/lib/stale-tab';
 import { isPlanGated, PLAN_GATED } from '@/lib/training/talk';
 import { callLaterTimeError, MAIL_LATER_MINUTES, missingParts, moscowMinutes, parseClock } from '@/lib/sales-rop/now-rules';
 
@@ -89,7 +90,7 @@ export async function GET(request: Request) {
             return NextResponse.json({ trainingGate: true, managers: [] });
         }
         const day = await loadNow({ managerId: who.managerId, preview: who.preview, now: who.now, actor: who.actor });
-        return NextResponse.json({ ...day, managers: who.leader ? await salesManagers() : [] });
+        return NextResponse.json({ ...day, build: BUILD_SHA, managers: who.leader ? await salesManagers() : [] });
     } catch (e: any) {
         return NextResponse.json({ error: e.message }, { status: 500 });
     }
