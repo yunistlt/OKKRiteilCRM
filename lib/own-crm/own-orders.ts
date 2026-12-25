@@ -22,6 +22,7 @@
 import { supabase } from '@/utils/supabase';
 import { orderTotal, validateNewOrder, type NewOrder, type NewOrderItem, type CreatedOrder } from './create-order';
 import { loadClientRequisites, toOrderContragent } from './client-requisites';
+import { dropOrderPhones, payloadPhoneFields, phoneKey, removedOrderPhones } from './phones';
 import { itemDiscountPerUnit, itemPriceWithDiscount, orderTotals } from './discount';
 import { entityName } from './field-names';
 import { changedEntry, customFieldValueName, itemLabel, managerValue, moneyValue, statusName, statusValue, writeOwnHistory, type HistoryEntry } from './history-write';
@@ -211,7 +212,7 @@ export async function editOwnOrder(
 ): Promise<void> {
     const { data, error } = await supabase
         .from('orders')
-        .select('raw_payload')
+        .select('raw_payload, phone, customer_phones')
         .eq('id', rowId)
         .maybeSingle();
 
@@ -265,6 +266,18 @@ export async function editOwnOrder(
     for (const [key, value] of Object.entries(edit.contact || {})) {
         if (value !== undefined) payload[key] = value;
     }
+    /**
+     * Удалённый телефон убираем отовсюду в заказе. Тот же номер лежит ещё и в
+     * снимке контактного лица, и карточка возвращала его на экран, а «Мой
+     * день» требовал его набрать (Елена Парфёнова, заказ 54530, 25.12.2026).
+     */
+    const phonesEdited = edit.contact?.phone !== undefined
+        || edit.contact?.additionalPhone !== undefined
+        || edit.customFields?.dop_telefon3 !== undefined;
+    const shownPhones = payloadPhoneFields((data as any)?.raw_payload, (data as any) ?? {});
+    const removedPhones = phonesEdited ? removedOrderPhones(shownPhones, payload) : [];
+    dropOrderPhones(payload, removedPhones);
+
     let newCustomerName: string | null = null;
     if (edit.customerId) {
         // Клиента карточка заказа читает из `customer.id` — там же, где его
@@ -342,6 +355,9 @@ export async function editOwnOrder(
         ].filter(Boolean).map(String)));
         update.phone = payload.phone || null;
         update.customer_phones = phones.length ? phones : null;
+    } else if (removedPhones.length && Array.isArray((data as any)?.customer_phones)) {
+        const left = (data as any).customer_phones.filter((p: unknown) => !removedPhones.includes(phoneKey(p)));
+        update.customer_phones = left.length ? left : null;
     }
     if (edit.statusCode) {
         update.status = edit.statusCode;
@@ -374,7 +390,15 @@ export async function editOwnOrder(
 
     // История правки — теми же именами полей, что присылает RetailCRM, иначе
     // перевод на человеческий язык её не узнает.
-    const before: any = (((data as any)?.raw_payload) || {});
+    const stored: any = (((data as any)?.raw_payload) || {});
+    // Телефон мог стоять на экране подсказкой из контакта: в историю идёт то,
+    // что человек видел и стёр, а не «пусто → пусто».
+    const before: any = phonesEdited ? {
+        ...stored,
+        phone: stored.phone || shownPhones.main,
+        additionalPhone: stored.additionalPhone || shownPhones.second,
+        customFields: { ...(stored.customFields || {}), dop_telefon3: stored.customFields?.dop_telefon3 || shownPhones.third },
+    } : stored;
     const history: HistoryEntry[] = [];
 
     if (edit.statusCode && edit.statusCode !== before.status) {
