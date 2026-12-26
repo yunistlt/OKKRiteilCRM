@@ -1,7 +1,7 @@
 /** Итог звонка Василисы своему клиенту: заявка, сообщение менеджеру, «не звоните». */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const s = vi.hoisted(() => ({ events: [] as any[], leads: [] as any[], notes: [] as string[], updates: [] as any[], call: null as any, saved: [] as any[], notes2: [] as any[], relation: null as any }));
+const s = vi.hoisted(() => ({ events: [] as any[], leads: [] as any[], notes: [] as string[], updates: [] as any[], call: null as any, saved: [] as any[], notes2: [] as any[], relation: null as any, tables: {} as Record<string, any[]>, wrong: [] as string[], history: [] as any[] }));
 
 vi.mock('@/lib/client-contact', () => ({
     todayMsk: (now = new Date()) => new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10),
@@ -18,6 +18,11 @@ vi.mock('@/lib/own-crm/client-new-contact', async (orig) => {
     };
 });
 
+vi.mock('@/lib/own-crm/wrong-phone', () => ({
+    setWrongPhone: async (_id: number, phone: string) => { s.wrong.push(phone); },
+    loadWrongPhones: async () => s.wrong,
+}));
+vi.mock('@/lib/own-crm/client-history', () => ({ writeClientHistory: async (id: number, rows: any[]) => { s.history.push({ id, field: rows[0].field }); } }));
 vi.mock('@/lib/client-dev-managers', () => ({ getClientDevManagerIds: async () => new Set([139]) }));
 vi.mock('@/lib/notify/send', () => ({ sendNotification: async (_c: string, text: string) => { s.notes.push(text); } }));
 vi.mock('@/lib/retailcrm/leads', () => ({ createBotDevLead: async (p: any) => { s.leads.push(p); return { id: 5, number: '900777', managerId: p.managerId ?? 98 }; } }));
@@ -39,23 +44,28 @@ vi.mock('@/lib/sales-rop/voicebot', () => ({
 vi.mock('@/utils/supabase', () => ({
     supabase: {
         from: (table: string) => {
-            const q: any = { table, patch: null };
-            for (const m of ['select', 'eq', 'gte']) q[m] = () => q;
+            const q: any = { patch: null, once: false };
+            for (const m of ['select', 'eq', 'gte', 'in', 'not', 'order']) q[m] = () => q;
+            // limit(1) в журнале — «итог уже записан?»: в этих проверках всегда нет.
+            q.limit = (n: number) => { q.once = n === 1; return q; };
             q.update = (patch: any) => { q.patch = patch; s.updates.push({ table, patch }); return q; };
-            q.maybeSingle = async () => ({ data: table === 'managers' ? { id: 249 } : table === 'sales_client_relation' ? s.relation : s.call, error: null });
-            q.limit = async () => ({ data: [], error: null });
-            q.in = async () => ({ data: table === 'clients' ? [{ id: 7, inn: '7701234567' }] : [], error: null });
-            q.then = (ok: any) => ok({ data: null, error: null });
+            q.maybeSingle = async () => ({
+                data: table === 'managers' ? { id: 249 } : table === 'sales_client_relation' ? s.relation : table === 'sales_rop_now_event' ? s.call : null,
+                error: null,
+            });
+            q.then = (ok: any, no: any) => Promise.resolve({ data: q.patch || q.once ? [] : (s.tables[table] ?? []), error: null }).then(ok, no);
             return q;
         },
     },
 }));
 
 const { saveDevBotResult } = await import('@/lib/sales-rop/voicebot-dev');
-const input = (over: any) => ({ taskId: 10, outcome: 'done', seconds: 20, facts: {}, dialog: [], ...over }) as any;
+// Клиент ответил: иначе звонок считается неудачным и идёт поиск следующего номера.
+const input = (over: any) => ({ taskId: 10, outcome: 'done', seconds: 20, facts: {}, dialog: [{ who: 'client', text: 'Слушаю' }], ...over }) as any;
 
 beforeEach(() => {
-    s.events = []; s.leads = []; s.notes = []; s.updates = []; s.saved = []; s.notes2 = []; s.relation = null;
+    s.events = []; s.leads = []; s.notes = []; s.updates = []; s.saved = []; s.notes2 = []; s.relation = null; s.wrong = []; s.history = [];
+    s.tables = { clients: [{ id: 7, inn: '7701234567' }] };
     s.call = { id: 10, kind: 'dev_bot_call', manager_id: 249, payload: { client_key: 'k', client_name: 'ООО Вектор', card_ids: [7], phone: '84951112233', phone_key: '4951112233', claimed_at: '2026-12-16T08:00:00Z' } };
 });
 
@@ -75,11 +85,10 @@ describe('итог звонка своему клиенту', () => {
         await saveDevBotResult(input({ outcome: 'transferred', answeredBy: '118', facts: { kind: 'unknown' } }));
         expect(s.leads).toHaveLength(0);
     });
-    it('не дозвонилась или не нужно — только запись в журнал', async () => {
-        await saveDevBotResult(input({ outcome: 'no_answer' }));
+    it('поговорили, но не нужно — только запись в журнал', async () => {
         await saveDevBotResult(input({ facts: { kind: 'unknown' } }));
-        expect(s.events).toHaveLength(2);
-        expect(s.leads.length + s.notes.length + s.updates.length).toBe(0);
+        expect(s.events).toHaveLength(1);
+        expect(s.leads.length + s.notes.length + s.updates.length + s.history.length).toBe(0);
     });
     it('просил не звонить — клиент снят с ритма, заявки нет', async () => {
         await saveDevBotResult(input({ facts: { kind: 'unknown', stop: 'больше не звоните' } }));
@@ -111,6 +120,30 @@ describe('итог звонка своему клиенту', () => {
         await saveDevBotResult(input({ taskId: 11, facts: { kind: 'unknown', phone: 'сорок семь' } }));
         expect(s.events.filter((e) => e.kind === 'dev_bot_result').every((e) => !e.payload.saved_contacts)).toBe(true);
         expect(s.saved).toHaveLength(1);
+    });
+});
+
+describe('номер не сработал', () => {
+    // Номер из звонка уже в неудачных: итог записан раньше, чем ищем следующий.
+    const failed = { outcome: 'no_answer', dialog: [], facts: null, phone_key: '4951112233' };
+    it('есть другой номер — клиент снова в списке, заявки и сообщений нет', async () => {
+        s.tables = { sales_rop_now_event: [failed], orders: [{ phone: '84951112233' }], client_contacts: [{ contact_id: 3 }], customers: [{ id: 3, phones: [{ number: '89272222222' }] }] };
+        await saveDevBotResult(input({ outcome: 'no_answer', dialog: [] }));
+        expect(s.events).toHaveLength(1);
+        expect(s.updates).toEqual([{ table: 'sales_client_insight', patch: { dev_bot_called_at: null, dev_bot_rank: 1000 } }]);
+        expect(s.leads.length + s.notes.length + s.history.length).toBe(0);
+    });
+    it('номеров не осталось — «Нет рабочего телефона» в карточку, в список не возвращаем', async () => {
+        s.tables = { sales_rop_now_event: [failed], orders: [{ phone: '84951112233' }] };
+        await saveDevBotResult(input({ outcome: 'no_answer', dialog: [] }));
+        expect(s.history).toEqual([{ id: 7, field: 'Нет рабочего телефона' }]);
+        expect(s.updates).toHaveLength(0);
+    });
+    it('не туда попали — номер помечен «не тот»', async () => {
+        s.tables = { orders: [{ phone: '84951112233' }] };
+        await saveDevBotResult(input({ facts: { kind: 'wrong' } }));
+        expect(s.wrong).toEqual(['84951112233']);
+        expect(s.history).toHaveLength(1);
     });
 });
 
