@@ -7,6 +7,9 @@
  *
  * Отдаём МИНИМУМ: номер и заказчика, чтобы человек по названию убедился, что связывает тот заказ.
  * Ни сумм, ни состава — для этого есть страница просмотра по подписанной ссылке.
+ *
+ * Плюс срок изготовления (заявка №4123, Андрей 27.12.2026): у заказа, заведённого в ЦехУспехе руками,
+ * по нему ставится «Дата окончания производства» — у переданных из ОКК срок приезжает с самим заказом.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/utils/supabase';
@@ -24,7 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: { number: stri
     const number = decodeURIComponent(params.number);
     const { data } = await supabase
         .from('orders')
-        .select('number, raw_payload')
+        .select('number, srok_izgot, srok_izgot_edinica, raw_payload')
         .eq('number', number)
         .maybeSingle();
 
@@ -34,5 +37,8 @@ export async function GET(req: NextRequest, { params }: { params: { number: stri
     return NextResponse.json({
         number: (data as any).number,
         customer: payload.contragent?.legalName || payload.customer?.nickName || null,
+        productionDays: Number((data as any).srok_izgot) || null,
+        // Пусто — календарные, как в карточке и в очереди на производство (tseh-outbox).
+        productionDaysUnit: String((data as any).srok_izgot_edinica ?? '').trim() === 'rabochie' ? 'rabochie' : 'kalendarnye',
     });
 }
