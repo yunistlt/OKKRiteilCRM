@@ -5,7 +5,7 @@ import { uploadOrderFile } from '@/lib/orders/upload-order-file';
 import { useCallback, useEffect, useState } from 'react';
 import { openPickerOnClick } from '@/components/ui/openPickerOnClick';
 import OrderMailPanel from '@/components/orders/OrderMailPanel';
-import { orderFileHref } from '@/lib/orders/file-href';
+import { orderFileHref, orderUpdHref } from '@/lib/orders/file-href';
 import { fileKindLabel } from '@/lib/file-type';
 import FilePreviewModal, { type PreviewFile } from '@/components/ui/FilePreviewModal';
 
@@ -240,7 +240,7 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
     const [found, setFound] = useState<Array<{ id: number; orderNumber: string; name: string }> | null>(null);
     const [note, setNote] = useState<string | null>(null);
     /** Наши УПД в Диадоке: отправлен, подписан, отказ (владелец 24.12.2026). */
-    const [upd, setUpd] = useState<Array<{ name: string; status: string }>>([]);
+    const [upd, setUpd] = useState<Array<{ id: number | null; name: string; status: string }>>([]);
 
     useEffect(() => {
         let alive = true;
@@ -372,8 +372,20 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
     return (
         <>
             {upd.map((d) => (
-                <div key={d.name} className="mb-2 text-[12px] text-gray-700">
-                    {d.name} — <span className={`font-semibold ${/^(отказ|аннулирован)/.test(d.status) ? 'text-red-700' : 'text-gray-900'}`}>{d.status}</span> · Диадок
+                <div key={d.id ?? d.name} className="mb-2 text-[12px] text-gray-700">
+                    {d.id ? (
+                        <button data-view
+                            onClick={() => setPreview({
+                                href: orderUpdHref({ orderNumber, id: d.id!, name: d.name }),
+                                name: `${d.name}.pdf`,
+                                contentType: 'application/pdf',
+                                origin: 'Диадок',
+                            })}
+                            className="font-semibold text-blue-700 hover:underline"
+                        >
+                            {d.name}
+                        </button>
+                    ) : d.name} — <span className={`font-semibold ${/^(отказ|аннулирован)/.test(d.status) ? 'text-red-700' : 'text-gray-900'}`}>{d.status}</span> · Диадок
                 </div>
             ))}
             <div data-action className="mb-2 flex flex-wrap items-center gap-3">
@@ -468,7 +480,7 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
                 <p className="text-sm text-gray-500">Загружаем…</p>
             ) : !files.length ? (
                 <p className="text-sm text-gray-500">
-                    Файлов по этому заказу нет: вложения в письмах не приходили, руками ничего не прикладывали.
+                    {upd.length ? 'Других файлов' : 'Файлов'} по этому заказу нет: вложения в письмах не приходили, руками ничего не прикладывали.
                 </p>
             ) : (
                 /**
