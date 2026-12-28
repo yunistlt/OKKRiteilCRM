@@ -12,6 +12,7 @@ import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getAssignmentContext, resolveAssignment } from '@/lib/email/assign';
 import OpenAI from 'openai';
 import { getOpenAIClient } from '@/utils/openai';
+import { MODELS } from '@/lib/ai/models';
 
 const openai = getOpenAIClient();
 
@@ -199,7 +200,7 @@ export async function GET(req: Request) {
             let extractionResponse;
             try {
                 extractionResponse = await openai.chat.completions.create({
-                model: 'gpt-4o-mini',
+                model: MODELS.fast,
                 messages: [
                     { 
                         role: 'system', 

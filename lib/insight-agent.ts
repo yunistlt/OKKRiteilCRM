@@ -11,6 +11,7 @@ import { INSIGHT_RULES, INSIGHT_SOURCE } from './insight-source';
 import { insightSkippedByStatus } from './insight-skip';
 import { getOpenAIClient } from '@/utils/openai';
 import { leadSummary, type DealControl } from '@/lib/sales-rop/focus-rules';
+import { MODELS } from '@/lib/ai/models';
 
 let _openai: OpenAI | null = null;
 function getOpenAI() {
@@ -21,9 +22,9 @@ function getOpenAI() {
     return _openai;
 }
 
-// gpt-4.1, а не 4o-mini: на сравнении 13.12.2026 младшая путала срочность по
-// старым срокам и дописывала общие советы. ≈1,4 цента за сводку.
-const INSIGHT_MODEL = 'gpt-4.1';
+// Точная модель, а не быстрая: на сравнении 13.12.2026 младшая (4o-mini) путала
+// срочность по старым срокам и дописывала общие советы.
+const INSIGHT_MODEL = MODELS.accurate;
 
 export { INSIGHT_SOURCE } from './insight-source';
 

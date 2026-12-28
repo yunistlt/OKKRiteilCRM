@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getOpenAIClient } from '@/utils/openai';
+import { MODELS } from '@/lib/ai/models';
 
 let _openai: OpenAI | null = null;
 const EMBEDDING_DIMENSIONS = 1536;
@@ -81,7 +82,7 @@ export async function generateEmbedding(text: string): Promise<number[]> {
     try {
         const openai = getOpenAI();
         const response = await openai.embeddings.create({
-            model: "text-embedding-3-small",
+            model: MODELS.embedding,
             input: text.replace(/\n/g, ' '), // Good practice to replace newlines
         });
         await recordAiUsage({ agentId: AiAgent.EMBEDDINGS, model: response.model, usage: response.usage, purpose: 'embedding' });

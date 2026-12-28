@@ -30,7 +30,8 @@
  *   --state PATH    файл с уже разобранными event_id (повторный запуск их пропускает)
  */
 import postgres from 'postgres';
-import OpenAI from 'openai';
+import { getOpenAIClient } from '../utils/openai';
+import { MODELS } from '../lib/ai/models';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -118,11 +119,12 @@ type Unit = { domain: string; stage?: string; type?: string; customer_utterance:
 type Extraction = { call_quality?: string; client_kind?: string; primary_domain: string; role_confidence: string; units?: Unit[] };
 type Call = { event_id: number; transcript: string; started_at: Date; duration_sec: number | null; from_number_normalized: string | null; order_number?: string | null };
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+// Общий клиент: он сам приводит параметры под модель.
+const openai = getOpenAIClient();
 
 async function extract(transcript: string): Promise<Extraction> {
     const r = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0,
         response_format: { type: 'json_object' },
         messages: [

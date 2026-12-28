@@ -7,6 +7,7 @@ import { isRealtimePipelineEnabled } from '@/lib/realtime-pipeline';
 import { enqueueOrderRefreshJob } from '@/lib/system-jobs';
 import { supabase } from '@/utils/supabase';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
 
         // 1. Analyze intent with OpenAI
         const completion = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.fast,
             messages: [
                 {
                     role: 'system',

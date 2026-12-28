@@ -1,6 +1,7 @@
 import { supabase } from '@/utils/supabase';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 /**
  * Приветствие и прощание, которые бот сочиняет сам.
@@ -50,7 +51,7 @@ export async function generateGreeting(params: {
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: (prompt as any).model || 'gpt-4o-mini',
+            model: (prompt as any).model || MODELS.fast,
             // Температура высокая намеренно: одинаковые приветствия — ровно то,
             // от чего мы уходим.
             temperature: Number((prompt as any).temperature ?? 1),

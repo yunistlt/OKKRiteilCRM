@@ -1,6 +1,7 @@
 import { generateEmbedding } from '@/lib/embeddings';
 import type { ConsultantSectionKey } from '@/lib/okk-consultant';
 import { supabase } from '@/utils/supabase';
+import { MODELS } from '@/lib/ai/models';
 
 export type ConsultantPromptKey = 'okk_consultant_main_chat' | 'okk_consultant_style_guardrail' | 'okk_consultant_global_chat';
 
@@ -70,7 +71,7 @@ export const DEFAULT_CONSULTANT_PROMPTS: Record<ConsultantPromptKey, ConsultantP
             'Контекст заказа:',
             '{{order_context}}',
         ].join('\n'),
-        model: 'gpt-5.5',
+        model: MODELS.reasoning,
         temperature: 0.05,
         maxTokens: 2500,
         metadata: { owner: 'okk_consultant', stage: 'production' },
@@ -87,7 +88,7 @@ export const DEFAULT_CONSULTANT_PROMPTS: Record<ConsultantPromptKey, ConsultantP
             'Не отвечай в стиле подписи интерфейса или словаря терминов, если пользователь просит объяснить как это работает.',
         ].join(' '),
         userPromptTemplate: '',
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0.05,
         maxTokens: 280,
         metadata: { owner: 'okk_consultant', stage: 'production', style: 'concise' },
@@ -112,7 +113,7 @@ export const DEFAULT_CONSULTANT_PROMPTS: Record<ConsultantPromptKey, ConsultantP
             'История диалога:',
             '{{history_context}}',
         ].join('\n'),
-        model: 'gpt-5.5',
+        model: MODELS.reasoning,
         temperature: 0.05,
         maxTokens: 2500,
         metadata: { owner: 'okk_consultant', stage: 'production', scope: 'project-wide' },

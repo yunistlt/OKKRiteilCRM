@@ -11,6 +11,7 @@ import {
     type SalesBotResult,
     isDisputeDomain,
 } from './types';
+import { MODELS } from '@/lib/ai/models';
 
 const VALID_DOMAINS: DialogDomain[] = [
     'продажа', 'товар', 'логистика_сроки', 'рекламация', 'возврат', 'суд_претензия', 'прочее',
@@ -39,7 +40,7 @@ const DEFAULT_PROMPTS: Record<PromptKey, PromptConfig> = {
             'Отвечай строго JSON: {"domain":"...","reason":"кратко"}',
         ].join(' '),
         userPromptTemplate: 'История:\n{{history_context}}\n\nСообщение клиента: {{message}}',
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0,
         maxTokens: 80,
     },
@@ -64,7 +65,7 @@ const DEFAULT_PROMPTS: Record<PromptKey, PromptConfig> = {
             'История диалога:',
             '{{history_context}}',
         ].join('\n'),
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0.3,
         maxTokens: 320,
     },

@@ -4,6 +4,7 @@
 // 2. МАКСИМ (Аудитор) — Финальная маршрутизация и смена статусов в CRM.
 import OpenAI from 'openai';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 let _openai: OpenAI | null = null;
 
@@ -138,7 +139,7 @@ ${productKnowledge}
     try {
         const openai = getOpenAI();
         const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            model: MODELS.fast,
             messages: [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: `Текст комментария менеджера: "${comment || '(пусто)'}"` }

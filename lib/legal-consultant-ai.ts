@@ -3,6 +3,7 @@ import type { AppRole } from '@/lib/auth';
 import { supabase } from '@/utils/supabase';
 import { buildLegalKnowledgeSeedRows } from '@/lib/legal-consultant-kb';
 import { canSeeLegalAudience } from '@/lib/legal-consultant';
+import { MODELS } from '@/lib/ai/models';
 
 export type LegalPromptKey = 'legal_consultant_main_chat' | 'legal_consultant_style_guardrail';
 
@@ -48,7 +49,7 @@ export const DEFAULT_LEGAL_PROMPTS: Record<LegalPromptKey, LegalPromptConfig> = 
             'Санитизированный контекст:',
             '{{sanitized_context}}',
         ].join('\n'),
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0.05,
         maxTokens: 360,
         metadata: { owner: 'legal_consultant', stage: 'production' },
@@ -57,7 +58,7 @@ export const DEFAULT_LEGAL_PROMPTS: Record<LegalPromptKey, LegalPromptConfig> = 
         key: 'legal_consultant_style_guardrail',
         systemPrompt: 'Формат ответа: короткий вывод, затем до трех оснований из базы знаний. Если вопрос вне покрытия, скажи это одной фразой. Не рассуждай абстрактно и не имитируй внешнюю юридическую консультацию.',
         userPromptTemplate: '',
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0.05,
         maxTokens: 220,
         metadata: { owner: 'legal_consultant', stage: 'production', style: 'concise' },

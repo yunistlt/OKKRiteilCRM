@@ -3,6 +3,7 @@
 import { getOpenAIClient } from '@/utils/openai';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { cachedAiResult } from '@/lib/ai-cache';
+import { MODELS } from '@/lib/ai/models';
 
 // const openai = new OpenAI({
 //     apiKey: process.env.OPENAI_API_KEY,
@@ -55,7 +56,7 @@ Be strict. If the text is ambiguous, bias towards NO violation (innocent until p
             run: async () => {
                 const openai = getOpenAIClient();
                 const completion = await openai.chat.completions.create({
-                    model: "gpt-4o-mini", // Efficient model for analysis
+                    model: MODELS.fast, // Efficient model for analysis
                     messages: [
                         { role: "system", content: systemPrompt },
                         { role: "user", content: userPrompt }
@@ -133,7 +134,7 @@ Generate the HTML message now for manager "${managerName}" regarding order "${or
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            model: MODELS.fast,
             messages: [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: `Rule: ${ruleName}\nDetails: ${details}` }

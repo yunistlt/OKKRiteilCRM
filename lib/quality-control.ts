@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import { supabase } from '@/utils/supabase';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getOpenAIClient } from '@/utils/openai';
+import { MODELS } from '@/lib/ai/models';
 
 let _openai: OpenAI | null = null;
 function getOpenAI() {
@@ -72,12 +73,12 @@ export async function getSystemPrompt(key: string, defaultPrompt: string): Promi
             .single();
 
         if (data) {
-            return { prompt: data.system_prompt, model: data.model || 'gpt-4o-mini' };
+            return { prompt: data.system_prompt, model: data.model || MODELS.fast };
         }
     } catch (e) {
         console.warn(`[AI Settings] Failed to fetch prompt for ${key}, using default.`);
     }
-    return { prompt: defaultPrompt, model: 'gpt-4o-mini' };
+    return { prompt: defaultPrompt, model: MODELS.fast };
 }
 
 export async function evaluateChecklist(transcript: string, checklist: ChecklistSection[]): Promise<QualityControlResult> {

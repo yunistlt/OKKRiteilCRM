@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isReasoningModel } from '@/lib/shtab/tamara';
+import { isReasoningModel } from '@/lib/ai/model-compat';
 import { formatFiles, formatMemory, formatSummary, formatTail, titleFromQuestion } from '@/lib/shtab/tamara-chat';
 
 describe('выбор способа обращения к модели', () => {
     it('семейства gpt-5 и o опознаются как рассуждающие', () => {
         // Не опознали — уйдёт max_tokens, и запрос вернёт 400: разговор
         // перестанет работать целиком, а не деградирует.
-        for (const m of ['gpt-5.5', 'gpt-5.4-mini', 'o3', 'o4-mini', 'GPT-5.5']) {
+        for (const m of ['gpt-5.5', 'gpt-5.4-mini', 'o3', 'o4-mini', 'GPT-5.5', 'gpt-6-luna', 'gpt-6.1-terra']) {
             expect(isReasoningModel(m), m).toBe(true);
         }
     });

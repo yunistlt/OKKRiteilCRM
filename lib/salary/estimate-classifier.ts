@@ -25,6 +25,7 @@ import { getSystemPrompt } from '@/lib/quality-control';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getConfigForPeriod } from '@/lib/salary/config';
 import { hasEstimateMarker } from '@/lib/salary/estimates';
+import { MODELS } from '@/lib/ai/models';
 
 export const ESTIMATE_PROMPT_KEY = 'salary_estimate_classifier';
 
@@ -144,7 +145,7 @@ export async function classifyOrderEstimate(orderId: number): Promise<EstimateCl
 
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-        model: model || 'gpt-4o-mini',
+        model: model || MODELS.fast,
         messages: [
             { role: 'system', content: prompt },
             { role: 'user', content: userPrompt },

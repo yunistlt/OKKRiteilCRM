@@ -6,6 +6,7 @@ import { isClientDevManager } from '@/lib/client-dev-managers';
 import { dayAverage, scoreDay, type ScoredCall } from '@/lib/training/talk';
 import { dayErrors } from '@/lib/training/talk-rules';
 import { byStatusCode } from '@/lib/own-crm/status-code';
+import { MODELS } from '@/lib/ai/models';
 
 // ============================================================================
 // Разбор вчерашнего дня менеджера: документ, который он читает до начала работы.
@@ -357,7 +358,7 @@ async function fillMissingPhrases(data: any, client: any): Promise<{ data: any; 
 
     try {
         const res = await client.chat.completions.create({
-            model: 'gpt-4o',
+            model: MODELS.accurate,
             messages: [{
                 role: 'user',
                 content: `Для каждого замечания напиши готовую фразу, которую менеджер произнесёт клиенту слово в слово. Сначала решение от себя, потом ОДИН конкретный вопрос. Не перекладывай работу на клиента («уточните детали» запрещено). Верни JSON {"phrases":[{"key":"","say":""}]}.\n\n${JSON.stringify(holes)}`,
@@ -511,7 +512,7 @@ ${RULES}
 
     const client = getOpenAIClient();
     const res = await client!.chat.completions.create({
-        model: 'gpt-4o',
+        model: MODELS.accurate,
         messages: [{ role: 'user', content: prompt }],
         response_format: { type: 'json_object' },
         temperature: 0.2,
@@ -520,7 +521,7 @@ ${RULES}
     // Расход на модель виден в общем учёте, а не только в счёте OpenAI.
     await recordAiUsage({
         agentId: AiAgent.SALES_ANALYST,
-        model: 'gpt-4o',
+        model: MODELS.accurate,
         usage: res.usage,
         purpose: `разбор дня ${date}, менеджер ${managerId}`,
     }).catch(() => null);

@@ -11,6 +11,7 @@
  */
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import type { OrderTemplateContext } from './render';
+import { MODELS } from '@/lib/ai/models';
 
 export type AiLetter = { subject: string; text: string };
 
@@ -57,7 +58,7 @@ export async function writeLetter(prompt: string, context: OrderTemplateContext)
 
     const client = getOpenAIClient();
     const response = await client.chat.completions.create({
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0.3,
         response_format: { type: 'json_object' },
         messages: [

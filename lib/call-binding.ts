@@ -25,6 +25,7 @@ import { cachedAiResult } from '@/lib/ai-cache';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { cutForAi } from '@/lib/email/classify';
 import { isCallBoundToClient } from '@/lib/client-contact';
+import { MODELS } from '@/lib/ai/models';
 
 export type BindMethod = 'okk_card' | 'okk_auto' | 'manual' | 'ai_suggested';
 
@@ -336,7 +337,7 @@ async function orderNumberFromSpeech(text: string): Promise<string | null> {
             run: async () => {
                 const openai = getOpenAIClient();
                 const res = await openai.chat.completions.create({
-                    model: 'gpt-4o-mini',
+                    model: MODELS.fast,
                     temperature: 0,
                     response_format: { type: 'json_object' },
                     messages: [

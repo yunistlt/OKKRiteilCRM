@@ -6,6 +6,7 @@ import { generateProposalPDF, ProposalData } from '@/lib/pdf-generator';
 import { getOpenAIClient } from '@/utils/openai';
 import { logError } from '@/lib/error-monitor';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
                     const openai = getOpenAIClient();
                     const log = msgs.map((m: any) => `${m.role === 'user' ? 'Клиент' : 'Елена'}: ${m.content}`).join('\n');
                     const resp = await openai.chat.completions.create({
-                        model: 'gpt-4o-mini',
+                        model: MODELS.fast,
                         messages: [
                             {
                                 role: 'system',

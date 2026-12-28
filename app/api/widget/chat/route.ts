@@ -10,6 +10,7 @@ import { checkRateLimit } from '@/lib/rate-limit';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { calcGreeting, calcProductTitle, calcSpecMessage, cleanCalcPrice, cleanCalcSpecs } from '@/lib/leads/calc-lead';
 import { reopenSessionForLead, shouldReopenSessionForLead } from '@/lib/leads/reopen-session';
+import { MODELS } from '@/lib/ai/models';
 
 export const dynamic = 'force-dynamic';
 
@@ -500,7 +501,7 @@ export async function POST(req: Request) {
         // квалификации через LLM; ниже дадим ей подсказку коротко подтвердить контакт.
 
         const embeddingRes = await openai.embeddings.create({
-            model: 'text-embedding-3-small',
+            model: MODELS.embedding,
             input: message,
         });
         await recordAiUsage({ agentId: AiAgent.EMBEDDINGS, model: embeddingRes.model, usage: embeddingRes.usage, purpose: 'widget_embedding' });
@@ -608,7 +609,7 @@ export async function POST(req: Request) {
         }
 
         const response = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.fast,
             messages: [{ role: 'system', content: systemPrompt }, ...chatHistory, { role: 'user', content: message }],
             temperature: 0.7
         });

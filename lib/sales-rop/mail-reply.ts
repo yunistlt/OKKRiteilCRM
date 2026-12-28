@@ -20,6 +20,7 @@ import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { stripOrderThreadTag } from '@/lib/email-subject';
 import { isNoReplySender } from '@/lib/email/classify';
 import { senderSignature, withSignature } from '@/lib/templates/signature';
+import { MODELS } from '@/lib/ai/models';
 
 export type MailReply = {
     letter: {
@@ -141,7 +142,7 @@ async function decide(params: {
 
     try {
         const completion = await getOpenAIClient().chat.completions.create({
-            model: prompt.model || 'gpt-4o-mini',
+            model: prompt.model || MODELS.fast,
             temperature: Number(prompt.temperature ?? 0.2),
             max_tokens: Number(prompt.max_tokens ?? 500),
             response_format: { type: 'json_object' },

@@ -10,6 +10,7 @@
  */
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import type { MailMessage } from './thread';
+import { MODELS } from '@/lib/ai/models';
 
 const SYSTEM = [
     'Ты помощник менеджера по продажам завода металлоконструкций.',
@@ -54,7 +55,7 @@ export async function summarizeThread(messages: MailMessage[]): Promise<MailSumm
 
     const client = getOpenAIClient();
     const response = await client.chat.completions.create({
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0.2,
         response_format: { type: 'json_object' },
         messages: [

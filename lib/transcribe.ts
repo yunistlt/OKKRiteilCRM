@@ -7,6 +7,7 @@ import { syncRecordingToStorage } from './telphin-storage';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getOpenAIClient } from '@/utils/openai';
 import { channelByWords, channelHabit, channelPrior, recordedLeg, splitAnnouncement, splitByPauses, type Channel, type ChannelPrior, type OutgoingKind } from '@/lib/stereo-roles';
+import { MODELS } from '@/lib/ai/models';
 
 let _openai: OpenAI | null = null;
 function getOpenAI() {
@@ -78,7 +79,7 @@ export async function runSpeechToText(file: File): Promise<string> {
     const openai = getOpenAI();
     const result: any = await openai.audio.transcriptions.create({
         file: file,
-        model: 'whisper-1',
+        model: MODELS.transcription,
         language: 'ru',
         response_format: 'text',
     });
@@ -217,7 +218,7 @@ async function analyzeAnsweringMachine(transcript: string): Promise<{ isAnswerin
     try {
         const openai = getOpenAI();
         const response = await openai.chat.completions.create({
-            model: "gpt-4o-mini", // Cost efficient for classification
+            model: MODELS.fast, // Cost efficient for classification
             messages: [
                 {
                     role: "system",
@@ -261,7 +262,7 @@ export async function diarizeTranscript(transcript: string): Promise<string> {
     try {
         const openai = getOpenAI();
         const response = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            model: MODELS.fast,
             messages: [
                 {
                     role: "system",
@@ -489,7 +490,7 @@ async function determineOperatorChannel(text0: string, text1: string, fallback: 
     try {
         const openai = getOpenAI();
         const resp = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.fast,
             messages: [
                 {
                     role: 'system',

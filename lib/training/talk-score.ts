@@ -5,8 +5,9 @@
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { readVerdicts, type TalkScore } from '@/lib/training/talk-rules';
+import { MODELS } from '@/lib/ai/models';
 
-const MODEL = 'gpt-4o';
+const MODEL = MODELS.accurate;
 
 export type ScoreInput = {
     criteria: string[];

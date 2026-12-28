@@ -7,6 +7,7 @@
 // Грабля, на которой уже обжигались: в JS \w и \b НЕ работают с кириллицей,
 // поэтому границы слов пишем явными классами [а-яё], а не \b.
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
+import { MODELS } from '@/lib/ai/models';
 
 export type ExtractedMatterField = {
   field: string;
@@ -230,7 +231,7 @@ export async function extractMatterFieldsByAi(text: string): Promise<MatterExtra
   try {
     const client = getOpenAIClient();
     const completion = await client.chat.completions.create({
-      model: process.env.LEGAL_MATTERS_MODEL || 'gpt-4o-mini',
+      model: process.env.LEGAL_MATTERS_MODEL || MODELS.accurate,
       temperature: 0,
       response_format: { type: 'json_object' },
       messages: [

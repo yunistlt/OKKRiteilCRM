@@ -4,6 +4,7 @@ import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { companyByInn, renderCompany } from '@/lib/sales-rop/dadata';
 import type { CompanyInfo } from '@/lib/sales-rop/dadata';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 // Глубокое досье клиента: всё, что о нём известно, плюс кто он снаружи.
 //
@@ -187,7 +188,7 @@ export async function summarizeClient(clientKey: string): Promise<ClientSummary 
 
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-        model: prompt.model || 'gpt-4o',
+        model: prompt.model || MODELS.accurate,
         temperature: Number(prompt.temperature ?? 0.3),
         max_tokens: Number(prompt.max_tokens ?? 1200),
         messages: [

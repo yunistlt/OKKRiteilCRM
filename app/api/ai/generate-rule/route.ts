@@ -5,6 +5,7 @@ import { loadStatusDirectory } from '@/lib/own-crm/status-code';
 import { getOpenAIClient } from '@/utils/openai';
 import { supabase } from '@/utils/supabase';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 // Force dynamic to avid caching
 export const dynamic = 'force-dynamic';
@@ -77,7 +78,7 @@ NOTE: Use 'entity_type': 'order' for rules like "stale order" (checking how long
 `;
 
     const completion = await openai.chat.completions.create({
-      model: "gpt-4-turbo-preview",
+      model: MODELS.accurate,
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: prompt }

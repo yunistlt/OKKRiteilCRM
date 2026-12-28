@@ -5,6 +5,7 @@ import { formatRub } from '@/lib/format';
 import { longPlayTasks, ownTasks, taskBlock, taskKey, type DayCapacity, type Task } from '@/lib/sales-rop/rules';
 import { memoryLine, type TaskMemory } from '@/lib/sales-rop/memory';
 import { annaLine, type AnnaSummary } from '@/lib/sales-rop/anna';
+import { MODELS } from '@/lib/ai/models';
 
 /**
  * РОП решает день.
@@ -430,7 +431,7 @@ export async function decideDay(
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: prompt.model || 'gpt-4o',
+            model: prompt.model || MODELS.accurate,
             temperature: Number(prompt.temperature ?? 0.2),
             max_tokens: Number(prompt.max_tokens ?? 2000),
             response_format: { type: 'json_object' },

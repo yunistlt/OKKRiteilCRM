@@ -22,7 +22,10 @@ interface OpenAIStatus {
     key_preview?: string;
     models?: {
         total: number;
-        has_gpt4o_mini: boolean;
+        fast: string;
+        has_fast: boolean;
+        accurate: string;
+        has_accurate: boolean;
         has_whisper: boolean;
     };
     billing_url?: string;
@@ -1068,7 +1071,8 @@ export default function SystemStatusPage() {
                         {openai.status === 'ok' && openai.models && (
                             <div className="hidden md:flex flex-col items-end gap-1">
                                 <div className="flex gap-1">
-                                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${openai.models.has_gpt4o_mini ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-gray-100 text-gray-400 border-gray-200'}`}>GPT-4o-mini</span>
+                                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${openai.models.has_fast ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-gray-100 text-gray-400 border-gray-200'}`}>{openai.models.fast}</span>
+                                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${openai.models.has_accurate ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-gray-100 text-gray-400 border-gray-200'}`}>{openai.models.accurate}</span>
                                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${openai.models.has_whisper ? 'bg-purple-100 text-purple-700 border-purple-200' : 'bg-gray-100 text-gray-400 border-gray-200'}`}>Whisper</span>
                                 </div>
                                 <span className="text-[9px] text-gray-400 font-mono">Key: {openai.key_preview}</span>

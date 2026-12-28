@@ -1,4 +1,5 @@
 import { OpenAI } from 'openai';
+import { sendChatRequest } from '@/lib/ai/model-compat';
 
 let openaiClient: OpenAI | null = null;
 
@@ -35,6 +36,11 @@ export function getOpenAIClient(): OpenAI {
             baseURL: getOpenAIBaseUrl(),
             defaultHeaders: getOpenAIGateHeaders(),
         });
+        // Все вызовы чата идут через приведение параметров: старое имя модели из базы
+        // или max_tokens не должны ронять агента с 400/404.
+        const completions = openaiClient.chat.completions as any;
+        const send = completions.create.bind(completions);
+        completions.create = (body: any, options?: any) => sendChatRequest(send, body, options);
     }
     return openaiClient;
 }
