@@ -12,15 +12,15 @@ describe('УПД заказа из ЦехУспеха', () => {
     afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
     it('отдаёт документы и спрашивает по номеру заказа с ключом', async () => {
-        reply({ documents: [{ id: 7, name: 'УПД №15 от 24.12.2026', status: 'подписан' }, { name: '', status: 'x' }] });
-        expect(await loadOrderUpd('900949')).toEqual([{ id: 7, name: 'УПД №15 от 24.12.2026', status: 'подписан' }]);
+        reply({ documents: [{ id: 7, name: 'УПД №15 от 24.12.2026', ext: 'pdf', status: 'подписан' }, { id: 8, name: 'Договор №900949', ext: 'DOCX', status: 'ждёт подписи' }, { name: '', status: 'x' }] });
+        expect(await loadOrderUpd('900949')).toEqual([{ id: 7, name: 'УПД №15 от 24.12.2026', ext: 'pdf', status: 'подписан' }, { id: 8, name: 'Договор №900949', ext: 'docx', status: 'ждёт подписи' }]);
         const [url, init] = vi.mocked(fetch).mock.calls[0];
         expect(url).toBe('https://tseh.test/api/external/okk/orders/900949/upd');
         expect((init?.headers as Record<string, string>)['X-Api-Key']).toBe('k');
     });
     it('старая сборка ЦехУспеха без номера файла — статус виден, файл не открывается', async () => {
         reply({ documents: [{ name: 'УПД №15', status: 'подписан' }] });
-        expect(await loadOrderUpd('1')).toEqual([{ id: null, name: 'УПД №15', status: 'подписан' }]);
+        expect(await loadOrderUpd('1')).toEqual([{ id: null, name: 'УПД №15', ext: 'pdf', status: 'подписан' }]);
     });
     it('забирает сам PDF, а отказ не выдаёт за файл', async () => {
         vi.stubGlobal('fetch', vi.fn(async () => new Response('%PDF-1', { status: 200 })));

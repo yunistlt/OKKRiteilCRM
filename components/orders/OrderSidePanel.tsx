@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { openPickerOnClick } from '@/components/ui/openPickerOnClick';
 import OrderMailPanel from '@/components/orders/OrderMailPanel';
 import { orderFileHref, orderUpdHref } from '@/lib/orders/file-href';
-import { fileKindLabel } from '@/lib/file-type';
+import { fileContentType, fileKindLabel } from '@/lib/file-type';
 import FilePreviewModal, { type PreviewFile } from '@/components/ui/FilePreviewModal';
 
 export type PanelKind = 'history' | 'files' | 'tasks' | 'mail';
@@ -239,8 +239,8 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
     const [searching, setSearching] = useState(false);
     const [found, setFound] = useState<Array<{ id: number; orderNumber: string; name: string }> | null>(null);
     const [note, setNote] = useState<string | null>(null);
-    /** Наши УПД в Диадоке: отправлен, подписан, отказ (владелец 24.12.2026). */
-    const [upd, setUpd] = useState<Array<{ id: number | null; name: string; status: string }>>([]);
+    /** Документы Диадока: УПД, договоры, счета — с состоянием подписи (владелец 24 и 28.12.2026). */
+    const [upd, setUpd] = useState<Array<{ id: number | null; name: string; ext: string; status: string }>>([]);
 
     useEffect(() => {
         let alive = true;
@@ -376,16 +376,16 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
                     {d.id ? (
                         <button data-view
                             onClick={() => setPreview({
-                                href: orderUpdHref({ orderNumber, id: d.id!, name: d.name }),
-                                name: `${d.name}.pdf`,
-                                contentType: 'application/pdf',
+                                href: orderUpdHref({ orderNumber, id: d.id!, name: `${d.name}.${d.ext}` }),
+                                name: `${d.name}.${d.ext}`,
+                                contentType: fileContentType(`x.${d.ext}`),
                                 origin: 'Диадок',
                             })}
                             className="font-semibold text-blue-700 hover:underline"
                         >
                             {d.name}
                         </button>
-                    ) : d.name} — <span className={`font-semibold ${/^(отказ|аннулирован)/.test(d.status) ? 'text-red-700' : 'text-gray-900'}`}>{d.status}</span> · Диадок
+                    ) : d.name} — <span className={`font-semibold ${/^(отказ|аннулирован|подпись недействительна)/.test(d.status) ? 'text-red-700' : 'text-gray-900'}`}>{d.status}</span> · Диадок
                 </div>
             ))}
             <div data-action className="mb-2 flex flex-wrap items-center gap-3">
