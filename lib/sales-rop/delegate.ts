@@ -18,6 +18,8 @@ import { supabase } from '@/utils/supabase';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { modelTuning } from '@/lib/ai/model-compat';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
+import { runInsightAnalysisDetailed } from '@/lib/insight-agent';
+import { pickStaleSummaries } from '@/lib/sales-rop/anna-day';
 import { enqueueSystemJob } from '@/lib/system-jobs';
 import { appendOrderNote } from '@/lib/own-crm/edit-order';
 import { moscowShift, moscowShiftByAddress, moscowShiftByRegion } from '@/lib/own-crm/phone-timezone';
@@ -424,6 +426,11 @@ export async function processDelegate(delegateId: number, now = new Date()): Pro
     const order = await loadOrder(Number(given.order_id));
     const changed = await changedMeanwhile(given, order, now);
     if (changed || !order) return stop(changed ?? 'заказа больше нет');
+    // После сводки в заказе что-то было — пересчитываем её сейчас; событий нет — берём готовую, модель не зовём.
+    // Не вышла — разбираем по записям и разговорам, они в материалах всё равно есть.
+    const [stale] = await pickStaleSummaries([Number(order.order_id)], now, { sameDay: true });
+    const anna = stale ? await runInsightAnalysisDetailed(stale, { anyStatus: true }) : null;
+    if (anna?.status === 'failed') console.warn(`[delegate] сводка заказа ${order.number} не обновилась:`, anna.errorMessage);
     const { brief, safe } = await orderBrief(given, order);
     const managerNote = noteOf(given.payload?.manager_note);
 

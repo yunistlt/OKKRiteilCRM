@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
     events: [] as any[], seq: 100, answers: [] as any[], asked: 0, users: [] as string[], sent: [] as any[], notes: [] as string[], jobs: [] as any[],
-    noteFails: 0, log: new Set<string>(), queue: [] as any[], calls: [] as any[], letters: [] as any[], settings: {} as Record<string, string>, order: {} as any, deliver: true,
+    noteFails: 0, log: new Set<string>(), queue: [] as any[], calls: [] as any[], letters: [] as any[], settings: {} as Record<string, string>, order: {} as any, deliver: true, stale: true, fresh: [] as any[], insight: { status: 'updated' } as any,
 }));
 
 vi.mock('@/utils/supabase', () => {
@@ -42,6 +42,8 @@ vi.mock('@/utils/openai', () => ({
     isOpenAIConfigured: () => true,
     getOpenAIClient: () => ({ chat: { completions: { create: async (q: any) => { h.asked += 1; h.users.push(q.messages[1].content); return { model: 'm', usage: {}, choices: [{ message: { content: JSON.stringify(h.answers.shift()) } }] }; } } } }),
 }));
+vi.mock('@/lib/insight-agent', () => ({ runInsightAnalysisDetailed: async (id: number, o: any) => { h.fresh.push([id, o, h.asked]); return h.insight; } }));
+vi.mock('@/lib/sales-rop/anna-day', () => ({ pickStaleSummaries: async (ids: number[]) => (h.stale ? ids : []) }));
 vi.mock('@/lib/ai-usage', () => ({ AiAgent: { SEMEN: 'semen', VASILISA: 'vasilisa' }, recordAiUsage: async () => undefined }));
 vi.mock('@/lib/system-jobs', () => ({ enqueueSystemJob: async (j: any) => { h.jobs.push(j); } }));
 vi.mock('@/lib/own-crm/edit-order', () => ({ appendOrderNote: async (_id: number, note: string, who: string) => { if (h.noteFails-- > 0) throw new Error('база занята'); h.notes.push(`${who}: ${note}`); } }));
@@ -79,7 +81,7 @@ const good = { decision: 'go', reason: '', subject: 'По шкафам', text: '
 
 beforeEach(() => {
     Object.assign(h, {
-        events: [], answers: [], asked: 0, users: [], sent: [], notes: [], jobs: [], noteFails: 0, log: new Set(), calls: [], letters: [], deliver: true,
+        events: [], answers: [], asked: 0, users: [], sent: [], notes: [], jobs: [], noteFails: 0, log: new Set(), calls: [], letters: [], deliver: true, stale: true, fresh: [], insight: { status: 'updated' },
         settings: { now_delegate_semen: 'true', now_delegate_vasilisa: 'true', voicebot_enabled: 'true' },
         order: { order_id: 5, number: '900123', status: 'work', manager_id: 98, first_name: 'Иван', patronymic: 'Петрович', phone: '84951112233', email: 'ivan@client.ru', data_kontakta: '2026-12-23', items: [] },
         queue: [{ orderId: 5, orderNumber: '900123', kind: 'call', block: 'work', client: 'ООО Р', reason: 'Дата контакта сегодня', phone: '84951112233', email: 'ivan@client.ru' }],
@@ -163,6 +165,22 @@ describe('Василиса', () => {
         await processDelegate(id, now);
         expect(h.users[0]).toContain('<указание_менеджера>\nскажи, что готовы отгрузить в январе');
         expect(((await claimOrderCall(now)) as any).texts.live.prompt).toContain('Менеджер поручил сказать клиенту (обязательно передай, своими словами и точно по смыслу): Готовы отгрузить в январе');
+    });
+    it('перед подготовкой звонка сводка пересчитывается и по тендеру; сбой сводки звонок не срывает', async () => {
+        h.insight = { status: 'failed', errorMessage: 'модель молчит' };
+        const { id } = await give('vasilisa');
+        h.answers = [plan];
+        await processDelegate(id, now);
+        expect(h.fresh).toEqual([[5, { anyStatus: true }, 0]]);
+        expect((await claimOrderCall(now)).task).not.toBeNull();
+    });
+    it('событий после сводки не было — сводку не пересчитывает', async () => {
+        h.stale = false;
+        const { id } = await give('vasilisa');
+        h.answers = [plan];
+        await processDelegate(id, now);
+        expect(h.fresh).toHaveLength(0);
+        expect((await claimOrderCall(now)).task).not.toBeNull();
     });
     it('свежие записи менеджера и разговоры доходят до подготовки звонка', async () => {
         h.order.comments = '25.12.2026 Елена: перенос на 27 год';
