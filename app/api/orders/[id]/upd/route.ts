@@ -4,7 +4,7 @@ import { loadOrderUpd } from '@/lib/own-crm/tseh-upd';
 
 export const dynamic = 'force-dynamic';
 
-/** УПД заказа в Диадоке: какие отправлены и подписал ли их клиент. */
+/** Документы заказа в Диадоке: что отправлено, что пришло и подписано ли. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: 'Неавторизован' }, { status: 401 });
