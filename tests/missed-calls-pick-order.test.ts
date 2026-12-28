@@ -5,6 +5,7 @@ const sets = {
     working: new Set(['v-proscete', 'novyi-1']),
     complaint: new Set(['reklamac']),
     shipping: new Set(['send-assembling', 'otgruzen']),
+    shipped: new Set(['otgruzen']),
 };
 const o = (id: number, status: string, created_at: string) => ({ id, number: String(id), status, created_at });
 
@@ -29,6 +30,28 @@ describe('пропущенный звонок известного клиент�
         const p = pickMissedOrder([o(3, 'otmena', '2026-12-01'), o(1, 'v-proscete', '2026-11-01')], sets)!;
         expect(p.order.id).toBe(1);
         expect(p.service).toBeNull();
+    });
+
+    it('901067, 24.12.2026: старый заказ отгружен, сделка новее — менеджеру', () => {
+        const p = pickMissedOrder([o(901067, 'v-proscete', '2026-12-21'), o(53453, 'otgruzen', '2026-06-03')], sets)!;
+        expect(p.order.id).toBe(901067);
+        expect(p.service).toBeNull();
+        expect(p.afterShipped).toBe(true);
+    });
+
+    it('сделка старше отгруженного заказа (забытый тендер) — логисту', () => {
+        const p = pickMissedOrder([o(2, 'otgruzen', '2026-12-01'), o(1, 'v-proscete', '2026-11-01')], sets)!;
+        expect(p.order.id).toBe(2);
+        expect(p.service).toBe('shipping');
+    });
+
+    it('кроме отгруженного есть заказ в производстве — логисту, даже если сделка новее', () => {
+        const p = pickMissedOrder([o(3, 'v-proscete', '2026-12-20'), o(2, 'otgruzen', '2026-12-01'), o(1, 'send-assembling', '2026-11-01')], sets)!;
+        expect(p.service).toBe('shipping');
+    });
+
+    it('отгружен, новой сделки нет — логисту', () => {
+        expect(pickMissedOrder([o(3, 'otmena', '2026-12-20'), o(2, 'otgruzen', '2026-12-01')], sets)!.service).toBe('shipping');
     });
 
     it('рекламация важнее производства', () => {

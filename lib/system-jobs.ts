@@ -28,7 +28,8 @@ export type SystemJobType =
   | 'email_sent_append'
   | 'email_scheduled_send'
   | 'vasilisa_letter'
-  | 'dev_letter';
+  | 'dev_letter'
+  | 'order_delegate';
 
 /**
  * Классификация заказа по диалогу: смета ли это (запрос цены под бюджет далёкого

@@ -5,8 +5,8 @@ import { uploadOrderFile } from '@/lib/orders/upload-order-file';
 import { useCallback, useEffect, useState } from 'react';
 import { openPickerOnClick } from '@/components/ui/openPickerOnClick';
 import OrderMailPanel from '@/components/orders/OrderMailPanel';
-import { orderFileHref } from '@/lib/orders/file-href';
-import { fileKindLabel } from '@/lib/file-type';
+import { orderFileHref, orderUpdHref } from '@/lib/orders/file-href';
+import { fileContentType, fileKindLabel } from '@/lib/file-type';
 import FilePreviewModal, { type PreviewFile } from '@/components/ui/FilePreviewModal';
 
 export type PanelKind = 'history' | 'files' | 'tasks' | 'mail';
@@ -239,6 +239,18 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
     const [searching, setSearching] = useState(false);
     const [found, setFound] = useState<Array<{ id: number; orderNumber: string; name: string }> | null>(null);
     const [note, setNote] = useState<string | null>(null);
+    /** Документы Диадока: УПД, договоры, счета — с состоянием подписи (владелец 24 и 28.12.2026). */
+    const [upd, setUpd] = useState<Array<{ id: number | null; name: string; ext: string; status: string }>>([]);
+
+    useEffect(() => {
+        let alive = true;
+        setUpd([]);
+        fetch(`/api/orders/${encodeURIComponent(orderNumber)}/upd`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => { if (alive) setUpd(d?.documents ?? []); })
+            .catch(() => undefined);
+        return () => { alive = false; };
+    }, [orderNumber]);
 
     const load = useCallback(() => {
         fetch(`/api/orders/${encodeURIComponent(orderNumber)}/files`)
@@ -359,6 +371,23 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
 
     return (
         <>
+            {upd.map((d) => (
+                <div key={d.id ?? d.name} className="mb-2 text-[12px] text-gray-700">
+                    {d.id ? (
+                        <button data-view
+                            onClick={() => setPreview({
+                                href: orderUpdHref({ orderNumber, id: d.id!, name: `${d.name}.${d.ext}` }),
+                                name: `${d.name}.${d.ext}`,
+                                contentType: fileContentType(`x.${d.ext}`),
+                                origin: 'Диадок',
+                            })}
+                            className="font-semibold text-blue-700 hover:underline"
+                        >
+                            {d.name}
+                        </button>
+                    ) : d.name} — <span className={`font-semibold ${/^(отказ|аннулирован|подпись недействительна)/.test(d.status) ? 'text-red-700' : 'text-gray-900'}`}>{d.status}</span> · Диадок
+                </div>
+            ))}
             <div data-action className="mb-2 flex flex-wrap items-center gap-3">
                 <label className={`cursor-pointer border border-gray-300 px-3 py-1.5 text-xs font-semibold ${busy ? 'text-gray-400' : 'text-gray-700 hover:bg-gray-100'}`}>
                     {busy ? 'Загружаю…' : 'Приложить файл'}
@@ -451,7 +480,7 @@ function FilesList({ orderNumber, onOpenMail }: { orderNumber: string; onOpenMai
                 <p className="text-sm text-gray-500">Загружаем…</p>
             ) : !files.length ? (
                 <p className="text-sm text-gray-500">
-                    Файлов по этому заказу нет: вложения в письмах не приходили, руками ничего не прикладывали.
+                    {upd.length ? 'Других файлов' : 'Файлов'} по этому заказу нет: вложения в письмах не приходили, руками ничего не прикладывали.
                 </p>
             ) : (
                 /**

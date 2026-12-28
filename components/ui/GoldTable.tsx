@@ -21,7 +21,7 @@
  * Сделано для юротдела 03.12.2026 — Андрей: «таблица не по голду», «в других
  * разделах юр отдела тоже должны быть таблицы по голду».
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import ViewSettingsModal from '@/components/orders/ViewSettingsModal';
 import { formatIntRu } from '@/lib/format';
 import type { ViewItem } from '@/lib/orders-view';
@@ -40,9 +40,26 @@ export type GoldColumn<T> = {
   render: (row: T) => ReactNode;
   /** Значение для порядка строк. Нет функции — по колонке не сортируем. */
   sortValue?: (row: T) => string | number | null | undefined;
+  /** Страницы считает сервер, и по этой колонке он умеет сортировать. */
+  serverSort?: boolean;
 };
 
-type SortState = { key: string; dir: 'asc' | 'desc' };
+export type SortState = { key: string; dir: 'asc' | 'desc' };
+
+/**
+ * Страницы считает сервер (данных больше, чем стоит везти на экран). Общего числа
+ * строк не требуем: на большой таблице его подсчёт дороже самой страницы.
+ */
+export type GoldServer = {
+  page: number;
+  onPage: (page: number) => void;
+  hasMore: boolean;
+  /** Порядок и размер страницы: первый раз — когда прочитана личная раскладка. */
+  onView: (view: { pageSize: number; sort: SortState | null }) => void;
+};
+
+/** Свой вид таблицы у экрана, где он уже сложился: поведение голда, а классы его. */
+export type GoldLook = { frame?: string; table?: string; head?: string; th?: string; td?: string };
 
 type Props<T> = {
   /** Ключ личной раскладки на сервере, например `legal.matters.table`. */
@@ -59,6 +76,10 @@ type Props<T> = {
   emptyText?: string;
   /** Слева над таблицей: вкладки-отборы, поиск, кнопки раздела. */
   toolbar?: ReactNode;
+  server?: GoldServer;
+  look?: GoldLook;
+  /** Подробности под строкой (проигрыватель, расшифровка). Пусто — ничего не раскрыто. */
+  expanded?: (row: T) => ReactNode;
 };
 
 const PAGE_SIZES = [20, 50, 100];
@@ -81,6 +102,9 @@ export default function GoldTable<T>({
   loading,
   emptyText = 'Ничего не нашлось',
   toolbar,
+  server,
+  look,
+  expanded,
 }: Props<T>) {
   const byKey = useMemo(() => new Map(allColumns.map((column) => [column.key, column])), [allColumns]);
   const defaultColumns = useMemo(
@@ -102,6 +126,8 @@ export default function GoldTable<T>({
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [overKey, setOverKey] = useState<string | null>(null);
+  const [layoutReady, setLayoutReady] = useState(false);
+  const sortable = (column?: GoldColumn<T>) => Boolean(server ? column?.serverSort : column?.sortValue);
 
   // Раскладка — за человеком на сервере, закон §7.
   useEffect(() => {
@@ -111,7 +137,7 @@ export default function GoldTable<T>({
         const saved = payload?.settings;
         if (!saved) return;
         if (saved.widths && typeof saved.widths === 'object') setWidths(saved.widths);
-        if (saved.sort?.key && byKey.get(saved.sort.key)?.sortValue) {
+        if (saved.sort?.key && sortable(byKey.get(saved.sort.key))) {
           setSort({ key: saved.sort.key, dir: saved.sort.dir === 'asc' ? 'asc' : 'desc' });
         }
         if (PAGE_SIZES.includes(Number(saved.pageSize))) setPageSize(Number(saved.pageSize));
@@ -123,9 +149,17 @@ export default function GoldTable<T>({
         }
         if (Number.isFinite(Number(saved.zoom))) setZoom(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(saved.zoom))));
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setLayoutReady(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewKey]);
+
+  const onView = server?.onView;
+  useEffect(() => {
+    if (layoutReady) onView?.({ pageSize, sort });
+  }, [layoutReady, pageSize, sort, onView]);
+
+  const goTo = (next: number) => (server ? server.onPage(next) : setPage(next));
 
   type Layout = { widths?: Record<string, number>; sort?: SortState | null; pageSize?: number; columns?: string[]; zoom?: number };
 
@@ -147,10 +181,10 @@ export default function GoldTable<T>({
   }, [viewKey, widths, sort, pageSize, columns, zoom]);
 
   const toggleSort = (key: string) => {
-    if (!byKey.get(key)?.sortValue) return;
+    if (!sortable(byKey.get(key))) return;
     const next: SortState = sort?.key === key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' };
     setSort(next);
-    setPage(1);
+    goTo(1);
     saveLayout({ sort: next });
   };
 
@@ -215,7 +249,7 @@ export default function GoldTable<T>({
   useEffect(() => { setPage(1); }, [rows.length]);
 
   const sorted = useMemo(() => {
-    const getter = sort ? byKey.get(sort.key)?.sortValue : undefined;
+    const getter = sort && !server ? byKey.get(sort.key)?.sortValue : undefined;
     if (!sort || !getter) return rows;
     // Пустые значения — всегда в конце, в какую сторону ни сортируй.
     return [...rows].sort((a, b) => {
@@ -231,11 +265,13 @@ export default function GoldTable<T>({
         : String(va).localeCompare(String(vb), 'ru', { numeric: true });
       return sort.dir === 'asc' ? diff : -diff;
     });
-  }, [rows, sort, byKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, sort, byKey, Boolean(server)]);
 
   const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const current = Math.min(page, pages);
-  const pageRows = sorted.slice((current - 1) * pageSize, current * pageSize);
+  const current = server ? server.page : Math.min(page, pages);
+  const pageRows = server ? rows : sorted.slice((current - 1) * pageSize, current * pageSize);
+  const isLast = server ? !server.hasMore : current >= pages;
   const visible = columns.map((key) => byKey.get(key)).filter(Boolean) as GoldColumn<T>[];
   const alignClass = (column: GoldColumn<T>) =>
     column.align === 'right' ? 'text-right' : column.align === 'center' ? 'text-center' : '';
@@ -253,10 +289,10 @@ export default function GoldTable<T>({
       </div>
 
       {/* Единственный прокручиваемый блок экрана — тело таблицы (§1). */}
-      <div className="min-h-0 flex-1 overflow-auto bg-white">
+      <div className={`min-h-0 flex-1 overflow-auto bg-white ${look?.frame ?? ''}`}>
         {/* Масштаб — на самой таблице: иначе ломается прилипшая шапка. */}
-        <table className="min-w-full text-xs" style={{ zoom: `${zoom}%` }}>
-          <thead className="sticky top-0 z-20 bg-gray-100 text-left text-gray-600">
+        <table className={look?.table ?? 'min-w-full text-xs'} style={{ zoom: `${zoom}%` }}>
+          <thead className={`sticky top-0 z-20 ${look?.head ?? 'bg-gray-100 text-left text-gray-600'}`}>
             <tr>
               {visible.map((column, index) => (
                 <th
@@ -266,15 +302,15 @@ export default function GoldTable<T>({
                   onDragOver={(e) => { e.preventDefault(); setOverKey(column.key); }}
                   onDrop={() => dropColumn(column.key)}
                   onDragEnd={() => { setDragKey(null); setOverKey(null); }}
-                  className={`relative cursor-move bg-gray-100 px-4 py-2 align-top font-normal ${index === 0 ? 'sticky left-0 z-30' : ''} ${overKey === column.key && dragKey && dragKey !== column.key ? 'border-l-2 border-blue-500' : ''}`}
+                  className={`relative cursor-move ${look?.th ?? 'bg-gray-100 px-4 py-2 align-top font-normal'} ${index === 0 ? 'sticky left-0 z-30' : ''} ${overKey === column.key && dragKey && dragKey !== column.key ? 'border-l-2 border-blue-500' : ''}`}
                   style={widths[column.key] ? { width: widths[column.key], minWidth: widths[column.key] } : undefined}
                 >
                   <span className="flex items-start justify-between gap-2">
-                    {column.sortValue ? (
+                    {sortable(column) ? (
                       <button
                         type="button"
                         onClick={() => toggleSort(column.key)}
-                        className={`flex min-w-0 items-center gap-1 text-left hover:text-gray-900 ${column.align === 'right' ? 'ml-auto' : ''}`}
+                        className={`flex min-w-0 items-center gap-1 text-left hover:text-gray-900 ${look ? 'uppercase tracking-widest' : ''} ${column.align === 'right' ? 'ml-auto' : ''}`}
                         title="Упорядочить по этой колонке"
                       >
                         <span className="min-w-0">{column.title}</span>
@@ -315,9 +351,10 @@ export default function GoldTable<T>({
               const key = rowKey(row);
               const active = activeKey !== undefined && activeKey !== null && key === activeKey;
               const background = active ? 'bg-amber-100' : rowIndex % 2 ? 'bg-gray-50' : 'bg-white';
+              const details = expanded?.(row);
               return (
+                <Fragment key={key}>
                 <tr
-                  key={key}
                   onClick={(e) => {
                     if (!onRowClick) return;
                     // Щелчок по ссылке, кнопке или полю — это их действие, а не открытие строки.
@@ -329,13 +366,19 @@ export default function GoldTable<T>({
                   {visible.map((column, index) => (
                     <td
                       key={column.key}
-                      className={`px-4 py-3 align-top ${alignClass(column)} ${index === 0 ? `sticky left-0 z-10 ${background} group-hover:bg-amber-50` : ''}`}
+                      className={`${look?.td ?? 'px-4 py-3 align-top'} ${alignClass(column)} ${index === 0 ? `sticky left-0 z-10 ${background} group-hover:bg-amber-50` : ''}`}
                       style={widths[column.key] ? { width: widths[column.key], minWidth: widths[column.key], maxWidth: widths[column.key] } : undefined}
                     >
                       {column.render(row)}
                     </td>
                   ))}
                 </tr>
+                {details && (
+                  <tr>
+                    <td colSpan={visible.length} className="bg-gray-50 px-3 py-3">{details}</td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
           </tbody>
@@ -344,13 +387,13 @@ export default function GoldTable<T>({
 
       <div className="mt-2 flex shrink-0 items-center justify-between border-t border-gray-200 pt-2 text-xs text-gray-600">
         <div className="flex items-center gap-2">
-          <span>строк {formatIntRu(sorted.length)}</span>
-          <span className="ml-3">Строк на странице</span>
+          {!server && <span>строк {formatIntRu(sorted.length)}</span>}
+          <span className={server ? '' : 'ml-3'}>Строк на странице</span>
           {PAGE_SIZES.map((size) => (
             <button
               key={size}
               type="button"
-              onClick={() => { setPageSize(size); setPage(1); saveLayout({ pageSize: size }); }}
+              onClick={() => { setPageSize(size); goTo(1); saveLayout({ pageSize: size }); }}
               className={`px-2 py-1 font-semibold ${pageSize === size ? 'bg-gray-900 text-white' : 'hover:bg-gray-200'}`}
             >
               {size}
@@ -358,11 +401,11 @@ export default function GoldTable<T>({
           ))}
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" disabled={current <= 1} onClick={() => setPage(current - 1)} className="px-2 py-1 font-semibold hover:bg-gray-200 disabled:text-gray-300">
+          <button type="button" disabled={current <= 1} onClick={() => goTo(current - 1)} className="px-2 py-1 font-semibold hover:bg-gray-200 disabled:text-gray-300">
             ← Назад
           </button>
-          <span>страница {formatIntRu(current)} из {formatIntRu(pages)}</span>
-          <button type="button" disabled={current >= pages} onClick={() => setPage(current + 1)} className="px-2 py-1 font-semibold hover:bg-gray-200 disabled:text-gray-300">
+          <span>страница {formatIntRu(current)}{server ? '' : ` из ${formatIntRu(pages)}`}</span>
+          <button type="button" disabled={isLast} onClick={() => goTo(current + 1)} className="px-2 py-1 font-semibold hover:bg-gray-200 disabled:text-gray-300">
             Вперёд →
           </button>
         </div>

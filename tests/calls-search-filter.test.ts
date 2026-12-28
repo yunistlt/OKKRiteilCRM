@@ -48,6 +48,19 @@ describe('фильтр звонков', () => {
         expect(parts).toContain('manager_extension.in.(119)');
     });
 
+    it('фамилию с номерами телефонов не сверяет — это перебор всех звонков', async () => {
+        const parts = await buildCallSearchFilter('Матвеева');
+        expect(parts.some((p) => p.startsWith('from_number.ilike'))).toBe(false);
+    });
+
+    it('по Василисе находит и её звонки (108), и принятые входящие (121)', async () => {
+        const was = db.managers;
+        db.managers = [{ telphin_extension: '108' }];
+        const parts = await buildCallSearchFilter('Василиса');
+        db.managers = was;
+        expect(parts).toContain('manager_extension.in.(108,121)');
+    });
+
     it('ищет по клиенту — телефоном в том же виде, что у звонка (последние 10 цифр)', async () => {
         const parts = await buildCallSearchFilter('Мордовская');
         expect(parts).toContain('from_number_normalized.in.(9137136987)');
@@ -64,8 +77,8 @@ describe('фильтр звонков', () => {
     });
 
     it('запятая и скобки в названии не рвут фильтр', async () => {
-        const parts = await buildCallSearchFilter('ООО «СКС», Иркутск');
-        expect(parts[0]).toBe('from_number.ilike."%ООО «СКС», Иркутск%"');
+        const parts = await buildCallSearchFilter('ООО «СКС», Иркутск 2');
+        expect(parts[0]).toBe('from_number.ilike."%ООО «СКС», Иркутск 2%"');
     });
 
     it('пустой запрос фильтра не даёт', async () => {

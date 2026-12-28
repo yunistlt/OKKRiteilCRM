@@ -264,6 +264,8 @@ export type QueueItem = {
      * сделано всё (владелец 14.12.2026).
      */
     rework?: boolean;
+    /** Передан Семёну или Василисе и ещё не готов: менеджеру не выдаём. Строка — что сейчас происходит. */
+    delegatedWait?: string | null;
     /**
      * Клиент прислал письмо по заказу — ответить сразу (Гордеева, 15.12.2026).
      * Закрывает только письмо клиенту; «Отвечу позже» ставит `callBackAt`.
@@ -543,12 +545,14 @@ export function callBackDue(item: Pick<QueueItem, 'callBackAt'>, now: Date): boo
  *   2 — вторая часть (после обеда звонки, до обеда документы);
  *   3 — звонки, которым сейчас нельзя: у клиента нерабочее время;
  *   4 — «не могу сейчас»;
- *   5 — ждут возврата после недозвона или назначенного перезвона.
+ *   5 — ждут возврата после недозвона или назначенного перезвона;
+ *   6 — переданы Семёну или Василисе и ещё не готовы.
  * Внутри яруса — блок, потом «у клиента скоро конец дня», потом сумма.
  */
 export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSettings): T[] {
     const afterLunch = moscowMinutes(now) >= parseClock(s.callsUntil);
     const tier = (x: T): number => {
+        if (x.delegatedWait) return 6;
         if (x.missed) return waitingCallBack(x, now) ? 5 : -2;
         if (waitingAfterNoAnswer(x, now, s) || waitingCallBack(x, now)) return 5;
         if (x.mail) return -0.5;
@@ -598,7 +602,9 @@ export function orderQueue<T extends QueueItem>(items: T[], now: Date, s: NowSet
  * каждом обновлении, и человек бросал бы разговор на середине. Исключения —
  * недозвон, «не могу сейчас» и «перезвонить позже»: их менеджер нажал сам.
  */
-export function pickCurrent<T extends QueueItem>(ordered: T[], takenKey: string | null, now: Date, s: NowSettings): T | null {
+export function pickCurrent<T extends QueueItem>(all: T[], takenKey: string | null, now: Date, s: NowSettings): T | null {
+    // Переданный Семёну или Василисе не выдаём: двое сразу клиента не беспокоят.
+    const ordered = all.filter((x) => !x.delegatedWait);
     if (takenKey) {
         const taken = ordered.find((x) => x.key === takenKey);
         if (taken && !taken.deferred && !waitingAfterNoAnswer(taken, now, s) && !waitingCallBack(taken, now)) return taken;
@@ -629,6 +635,7 @@ export function returnAt(item: Pick<QueueItem, 'lastNoAnswerAt' | 'callBackAt'>,
 
 /** Причина, почему заказ стоит именно здесь, — человеческими словами. */
 export function whyHere(item: QueueItem, now: Date, s: NowSettings): string | null {
+    if (item.delegatedWait) return item.delegatedWait;
     if (item.missed) {
         if (waitingCallBack(item, now)) {
             const at = new Date(item.callBackAt as string);

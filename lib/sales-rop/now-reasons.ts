@@ -9,6 +9,7 @@
  * ничего не придумывается: нет данных — нет строки.
  */
 import { supabase } from '@/utils/supabase';
+import { annaLine, loadAnnaSummaries, type AnnaSummary } from '@/lib/sales-rop/anna';
 
 const dmy = (day: string) => day.slice(0, 10).split('-').reverse().join('.');
 const dm = (day: string) => dmy(day).slice(0, 5);
@@ -86,6 +87,31 @@ export function originLines(p: {
     if (note) out.push(note);
     if (p.advice?.action) out.push(p.advice.why ? `ИИ-РОП: ${p.advice.action.trim().replace(/[.]?$/, '.')} Почему: ${p.advice.why}` : p.advice.action);
     return out;
+}
+
+export type PlanBrief = { from: string; what: string | null; why: string | null };
+
+/**
+ * Резюме заказа в утреннем списке: что сделать и почему (владелец 23.12.2026:
+ * «чтобы девочки понимали, передавать, не передавать»). Сначала совет
+ * ИИ-РОПа на сегодня, нет его — готовая сводка Анны с датой. Нет ничего — нет строки.
+ */
+export function planBrief(advice: { action: string; why: string | null } | null, anna: AnnaSummary | undefined): PlanBrief | null {
+    if (advice?.action) return { from: 'ИИ-РОП', what: advice.action.trim(), why: advice.why?.trim() || null };
+    const why = annaLine(anna);
+    if (!anna || !why) return null;
+    return {
+        from: anna.computedAt ? `Анна, ${dm(mskDay(anna.computedAt))}` : 'Анна',
+        what: anna.insights.recommendations?.[0]?.trim() || null,
+        why,
+    };
+}
+
+/** Резюме всем заказам списка: один запрос за сводками, только пока план читают. */
+export async function attachBriefs(cards: Array<Target & { brief?: PlanBrief | null }>): Promise<void> {
+    const need = cards.filter((c) => !c.advice?.action && c.orderId && c.block !== 'development').map((c) => c.orderId);
+    const anna = need.length ? await loadAnnaSummaries(need) : new Map<number, AnnaSummary>();
+    for (const c of cards) c.brief = planBrief(c.advice, c.block === 'development' ? undefined : anna.get(c.orderId));
 }
 
 type Target = {

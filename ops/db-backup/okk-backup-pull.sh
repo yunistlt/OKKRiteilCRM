@@ -8,14 +8,10 @@ SRC="${OKK_PULL_SRC:-root@5.42.111.117:/}"
 DIR="${OKK_HOME_DIR:-$HOME/okk-backups}"
 KEY="${OKK_PULL_KEY:-$HOME/.ssh/okk_backup_pull}"
 KEEP_DAYS="${OKK_HOME_KEEP_DAYS:-90}"
-BOT="${TELEGRAM_BOT_TOKEN:-}"
-CHAT="${OWNER_CHAT_ID:-}"
 
 alarm() {
+  # в Telegram отсюда не пишем: одно сообщение в день обо всех бэкапах шлёт backup-status.py (Андрей, 24.12.2026)
   echo "$(date -Is) АВАРИЯ: $1"
-  [ -n "$BOT" ] && [ -n "$CHAT" ] && curl -s -m 20 \
-    "https://api.telegram.org/bot$BOT/sendMessage" \
-    -d chat_id="$CHAT" -d text="Домашняя копия базы ОКК: $1" >/dev/null
 }
 
 mkdir -p "$DIR"

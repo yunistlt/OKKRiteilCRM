@@ -89,9 +89,9 @@ async function handle(req: NextRequest): Promise<NextResponse> {
         } else if (mode === 'by_caller') {
             // Заказ клиента в рекламации или в производстве / доставке — сразу
             // специалисту по рекламациям или логисту (владелец 14.12.2026).
-            const service = await findServiceRoute(caller);
+            const { service, dealManagerId } = await findServiceRoute(caller);
             // Иначе узнали звонящего по АОН — переводим сразу его менеджеру, без вопросов.
-            const owner = service ? null : await findOwnerByCallerPhone(caller);
+            const owner = service ? null : await findOwnerByCallerPhone(caller, dealManagerId);
             if (service) {
                 decision = service.service === 'complaint' ? 'routed_complaint' : 'routed_shipping';
                 orderId = service.orderId;

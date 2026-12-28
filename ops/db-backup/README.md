@@ -84,12 +84,12 @@ allowed`), shell отбивается (`SSH_ORIGINAL_COMMAND does not run rsync`
 
 ```bash
 cp okk-backup-pull.sh ~/ && chmod +x ~/okk-backup-pull.sh
-# ~/.okk-backup.env (права 600): TELEGRAM_BOT_TOKEN и OWNER_CHAT_ID
+# ~/.okk-backup.env (права 600): TELEGRAM_BOT_TOKEN и OWNER_CHAT_ID — их читает backup-status.py
 crontab -e
 0 21 * * * set -a; . $HOME/.okk-backup.env; set +a; $HOME/okk-backup-pull.sh >> $HOME/okk-backup-pull.log 2>&1
 ```
 
-Тревога в Telegram: не забралось с VPS, дома пусто, или самый свежий дамп старше 36 часов
+Тревога (через ту же общую сводку, с 24.12.2026): не забралось с VPS, дома пусто, или самый свежий дамп старше 36 часов
 (то есть бэкап на VPS встал, а rsync об этом молчит — отрабатывает-то он успешно).
 
 Машина должна быть включена. Пропущенная ночь не страшна — на следующий раз догонит всё,
@@ -109,4 +109,5 @@ crontab -e
 бакеты хранилища в `~/okk-backups/files/<бакет>/…`: только новые и изменённые файлы, дома ничего
 не удаляет. На 05.12.2026: 6 бакетов, 80 812 файлов, 35,2 ГБ (okk-assets 34,8 ГБ, call-recordings 1,2 ГБ).
 Ключ — отдельный S3-ключ Supabase (Storage → S3 access keys) в `~/.okk-files.env`, не пароль базы.
-Журнал: `~/okk-backups/files/ЖУРНАЛ.log`; ошибки — в Telegram владельцу.
+Журнал: `~/okk-backups/files/ЖУРНАЛ.log`; ошибки попадают в общую сводку о бэкапах
+(`backup-status.py` в репозитории ЦехУспеха): плашка в админке, в Telegram — одно сообщение в день при сбое.

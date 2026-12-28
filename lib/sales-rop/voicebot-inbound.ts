@@ -154,9 +154,10 @@ export async function claimInbound(p: { caller: string; callId?: string }, now =
             return fallback;
         }
     };
-    const service = await safe(() => findServiceRoute(phone), null);
+    const { service, dealManagerId } = await safe(() => findServiceRoute(phone), { service: null, dealManagerId: null });
     const [owner, orders] = await Promise.all([
-        service ? Promise.resolve(null) : safe(() => findOwnerByCallerPhone(phone), null),
+        // И у заказа в производстве: Василиса сначала узнаёт вопрос и может соединить с менеджером (Андрей 24.12.2026).
+        safe(() => findOwnerByCallerPhone(phone, dealManagerId), null),
         safe(() => findOrdersByPhone(phone, { columns: 'id, number, created_at', limit: 1 }), [] as any[]),
     ]);
     const [routes, staff, orderInfo, productionTerm] = await Promise.all([
@@ -210,6 +211,8 @@ export function inboundDecision(p: {
     answeredIsSales: boolean;
     known: boolean;
     service: string | null;
+    /** Клиент просил менеджера продаж по имени, и с ним не соединили. */
+    askedSales?: boolean;
 }): 'lead' | 'lead_to_answered' | 'spam' | 'notify' | 'notify_specialist' | 'nothing' {
     if (p.kind === 'spam') return p.known ? 'nothing' : 'spam';
     if (p.kind === 'wrong') return 'nothing';
@@ -219,7 +222,8 @@ export function inboundDecision(p: {
     }
     if (p.kind === 'client') return 'lead';
     // Звонил по заказу, а специалист не ответил: ему — вопрос или хотя бы «перезвоните», если клиент отключился молча.
-    if (p.service) return 'notify_specialist';
+    // Но если он просил своего менеджера — вопрос к менеджеру (Андрей 24.12.2026: Юлиан просил Евгению, а сообщение ушло логисту).
+    if (p.service) return p.askedSales ? 'notify' : 'notify_specialist';
     return p.kind === 'question' ? 'notify' : 'nothing';
 }
 
@@ -252,6 +256,7 @@ export async function saveInboundResult(input: BotResultInput, now = new Date())
     const answeredIsSales = input.answeredBy ? Boolean(await leadOwner(input.answeredBy)) : false;
     // Заказ клиента в производстве / рекламации — или Василиса сама соединяла с этим специалистом.
     const service: ServiceKind | null = p.service ?? input.service ?? null;
+    const asked = input.asked && input.outcome !== 'transferred' ? await leadOwner(input.asked) : null;
     const decision = inboundDecision({
         kind: facts.kind,
         outcome: input.outcome,
@@ -259,9 +264,10 @@ export async function saveInboundResult(input: BotResultInput, now = new Date())
         answeredIsSales,
         known: Boolean(p.known),
         service,
+        askedSales: Boolean(asked),
     });
 
-    let managerId: number | null = ownerId;
+    let managerId: number | null = decision === 'notify' && asked ? asked.managerId : ownerId;
     let orderNumber: string | null = null;
     let reason = '';
     const summary = [facts.product && `Нужно: ${facts.product}`, facts.details, facts.company && `Компания: ${facts.company}`,

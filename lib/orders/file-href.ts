@@ -25,6 +25,11 @@ export function orderFileHref(ref: OrderFileRef): string {
         + `&name=${encodeURIComponent(ref.name)}`;
 }
 
+/** Документ заказа из Диадока: файл отдаёт ЦехУспех. */
+export function orderUpdHref(ref: { orderNumber: string | number; id: number; name: string }): string {
+    return `/api/orders/${encodeURIComponent(String(ref.orderNumber))}/upd/${ref.id}?name=${encodeURIComponent(ref.name)}`;
+}
+
 /**
  * Вложение входящего письма без заказа — по самому письму.
  * Письмо с заказом открывает файл через `orderFileHref`: там вложение заодно
