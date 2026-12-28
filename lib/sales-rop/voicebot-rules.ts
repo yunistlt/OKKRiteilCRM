@@ -34,6 +34,8 @@ export type BotFacts = {
     contact?: string;
     /** Телефон, который продиктовали для связи. */
     phone?: string;
+    /** «yes» — разговор оборвался на полуслове (звонки по заказам). */
+    unfinished?: string;
     /** Когда договорились созвониться, ГГГГ-ММ-ДД. */
     callback_date?: string;
 };

@@ -7,7 +7,7 @@
  *        Василиса — готовит план звонка.
  *   3. Сервер бота спрашивает «кому звонить» (`claimOrderCall`) — после
  *      пропущенных, раньше своих клиентов. Итог (`saveOrderCallResult`) —
- *      комментарий в заказ.
+ *      комментарий в заказ. Разговор оборвался — перезванивает сама (`redialIn`).
  *
  * Дату следующего контакта и статус никто из них не меняет — это шаг менеджера.
  * Нагрузка: крон — один запрос к очереди раз в 2 минуты; выдача звонков — два
@@ -54,18 +54,24 @@ import {
     EV_DELEGATE,
     EV_DELEGATE_CALL,
     EV_DELEGATE_READY,
+    EV_DELEGATE_REDIAL,
     EV_DELEGATE_RESULT,
     ORDER_CALL_FACTS,
-    ORDER_CALL_GREETING,
     ORDER_CALL_ROUTING,
+    REDIAL_LATE,
+    callCut,
+    callName,
     callNote,
     callReached,
     delegateProblem,
     openForCall,
+    orderCallGreeting,
     orderCallOpening,
     orderCallPrompt,
     orderLetterProblem,
+    pendingRedials,
     personName,
+    redialIn,
     validEmailLite,
     type CallPlan,
     type DelegateAgent,
@@ -73,7 +79,7 @@ import {
 } from '@/lib/sales-rop/delegate-rules';
 
 const MODEL = 'gpt-5.5';
-const KINDS = [EV_DELEGATE, EV_DELEGATE_READY, EV_DELEGATE_CALL, EV_DELEGATE_RESULT];
+const KINDS = [EV_DELEGATE, EV_DELEGATE_READY, EV_DELEGATE_CALL, EV_DELEGATE_REDIAL, EV_DELEGATE_RESULT];
 
 export type DelegateEnabled = Record<DelegateAgent, boolean>;
 
@@ -194,23 +200,32 @@ async function loadOrder(orderId: number): Promise<OrderRow | null> {
     return (data as any) ?? null;
 }
 
-/** Менеджер мог сам взяться за заказ, пока он ждал: тогда клиента не беспокоим. */
-async function changedMeanwhile(given: Row, order: OrderRow | null, now: Date): Promise<string | null> {
+/**
+ * Менеджер мог сам взяться за заказ, пока он ждал: тогда клиента не беспокоим.
+ * `cutAt` — перезвон: смотрим, что было после обрыва (сам оборванный звонок не в счёт).
+ */
+async function changedMeanwhile(given: Row, order: OrderRow | null, now: Date, cutAt: string | null = null): Promise<string | null> {
     if (!order) return 'заказа больше нет';
     if (Number(order.manager_id) !== Number(given.manager_id)) return 'заказ передан другому менеджеру';
     const block = (await loadStatusBlocks())[order.status] ?? 'off';
     if (block === 'off') return 'заказ уже не в рабочем статусе';
     if (String(order.data_kontakta ?? '').slice(0, 10) > moscowDate(now)) return 'вы уже назначили следующий контакт';
-    const since = String(given.created_at);
+    const since = cutAt ?? String(given.created_at);
     const key = String(order.phone ?? '').replace(/\D/g, '').slice(-10);
-    const [calls, letters] = await Promise.all([
+    const [calls, letters, back] = await Promise.all([
         key.length === 10
             ? supabase.from('raw_telphin_calls').select('telphin_call_id').in('to_number_normalized', [key, `7${key}`, `8${key}`])
                 .eq('direction', 'outgoing').gte('started_at', since).limit(1)
             : Promise.resolve({ data: [] as any[], error: null }),
         supabase.from('order_email_sends').select('order_id').eq('order_id', Number(given.order_id)).gte('created_at', since).limit(1),
+        cutAt && key.length === 10
+            ? supabase.from('raw_telphin_calls').select('telphin_call_id').in('from_number_normalized', [key, `7${key}`, `8${key}`])
+                .eq('direction', 'incoming').gte('started_at', since).limit(1)
+            : Promise.resolve({ data: [] as any[], error: null }),
     ]);
-    if (calls.error || letters.error) throw new Error((calls.error ?? letters.error)!.message);
+    const failed = calls.error ?? letters.error ?? back.error;
+    if (failed) throw new Error(failed.message);
+    if (back.data?.length) return 'клиент перезвонил сам';
     if (calls.data?.length) return 'клиенту сегодня уже звонили';
     if (letters.data?.length) return 'клиенту уже ушло письмо';
     return null;
@@ -456,20 +471,25 @@ export async function claimOrderCall(now = new Date()): Promise<BotClaim> {
     if (!(await loadDelegateEnabled()).vasilisa) return { task: null, reason: 'передача заказов Василисе выключена' };
     const planDate = moscowDate(now);
     const events = await dayEvents(planDate);
+    // Обещанный перезвон не состоялся за час (все заняты, кончился день) — заказ менеджеру, с записью.
+    for (const r of pendingRedials(events, now)) {
+        if (r.expired) await finish(r.delegate as Row, { ok: false, text: REDIAL_LATE, note: REDIAL_LATE });
+    }
     const open = openForCall(events, now);
     if (!open.length) return { task: null, reason: 'переданных заказов нет' };
     if (!isWorkTime(now, (await loadMissedSettings()).hours)) return { task: null, reason: 'нерабочее время' };
     if (!isWorkingDay(planDate, await loadWorkCalendar())) return { task: null, reason: 'нерабочий день' };
     const hours = await loadClientHours();
 
-    for (const { delegate, plan } of open) {
+    for (const { delegate, plan, redial } of open) {
         const given = delegate as Row;
         const order = await loadOrder(Number(given.order_id));
         const dial = order ? dialNumber(String(order.phone ?? '')) : null;
-        const changed = await changedMeanwhile(given, order, now)
+        const changed = await changedMeanwhile(given, order, now, redial ? String(redial.payload?.ended_at ?? redial.created_at) : null)
             ?? (!dial ? 'в заказе нет телефона' : (await spamMarkOf(dial.slice(-10))) ? 'номер отмечен как спам' : null);
         if (changed || !order || !dial) {
-            await finish(given, { ok: false, text: `Не звонила: ${changed}.`, note: null });
+            const text = redial ? `Звонила клиенту: разговор оборвался. Перезванивать не стала: ${changed}.` : `Не звонила: ${changed}.`;
+            await finish(given, { ok: false, text, note: redial ? text : null });
             continue;
         }
         const shift = moscowShift(String(order.phone)) ?? moscowShiftByRegion(order.region) ?? moscowShiftByAddress(order.legal_address);
@@ -481,20 +501,20 @@ export async function claimOrderCall(now = new Date()): Promise<BotClaim> {
         const { data: manager } = await supabase.from('managers').select('first_name, last_name').eq('id', given.manager_id).maybeSingle();
         const colleague = [(manager as any)?.first_name, (manager as any)?.last_name].filter(Boolean).join(' ').trim() || null;
         const client = order.legal_name || order.nick_name || order.first_name || 'название не указано';
-        const person = personName(order.first_name, order.patronymic, order.last_name);
+        const person = callName(personName(order.first_name, order.patronymic, order.last_name));
         const call = await addDelegateEvent({
             managerId: Number(given.manager_id), planDate, orderId: Number(given.order_id), kind: EV_DELEGATE_CALL, actor: AGENT_NAMES.vasilisa,
             payload: { delegate_id: Number(given.id), phone: order.phone, phone_key: dial.slice(-10), client, claimed_at: now.toISOString() },
         });
         const { data: calls, error } = await supabase.from('sales_rop_now_event').select('id').eq('kind', EV_DELEGATE_CALL).eq('plan_date', planDate)
-            .eq('order_id', given.order_id as number).eq('payload->>delegate_id', String(given.id)).order('id', { ascending: true }).limit(1);
+            .eq('order_id', given.order_id as number).eq('payload->>delegate_id', String(given.id)).gt('id', Number(redial?.id ?? 0)).order('id', { ascending: true }).limit(1);
         if (error) throw new Error(error.message);
         // Второй запрос взял тот же заказ раньше — свою отметку убираем.
         if (Number((calls ?? [])[0]?.id) !== Number(call.id)) {
             await supabase.from('sales_rop_now_event').delete().eq('id', call.id);
             return { task: null, reason: 'заказ уже взяли' };
         }
-        const prompt = orderCallPrompt({ company: client, person, orderNumber: String(order.number), colleague, plan });
+        const prompt = orderCallPrompt({ company: client, person, orderNumber: String(order.number), colleague, plan, before: redial?.payload?.cut_dialog ?? null });
         return {
             task: {
                 id: Number(call.id),
@@ -508,13 +528,13 @@ export async function claimOrderCall(now = new Date()): Promise<BotClaim> {
                 staff,
             },
             texts: {
-                greeting: ORDER_CALL_GREETING,
+                greeting: orderCallGreeting(person, Boolean(redial)),
                 prompt,
                 routing: ORDER_CALL_ROUTING,
                 facts: ORDER_CALL_FACTS,
                 silent: 'Совсем не слышно вас. Всего доброго!',
                 lead: 'Клиент по вашему заказу',
-                live: { prompt, opening: orderCallOpening(person), eagerness: 'low' },
+                live: { prompt, opening: orderCallOpening(person, Boolean(redial)), eagerness: 'low' },
             },
         };
     }
@@ -539,25 +559,40 @@ export async function saveOrderCallResult(input: BotResultInput): Promise<{ ok: 
     if (givenErr) throw new Error(givenErr.message);
     if (!given) return { ok: false, reason: 'поручения нет' };
     const facts = input.facts ?? {};
+    const row = given as any as Row;
+    const mine = (await dayEvents(row.plan_date, Number(row.order_id))).filter((e) => Number(e.payload?.delegate_id) === Number(row.id));
+    const redials = mine.filter((e) => e.kind === EV_DELEGATE_REDIAL);
+    // Сервер бота прислал тот же итог ещё раз — перезвон уже назначен.
+    if (redials.some((e) => Number(e.payload?.task_id) === input.taskId)) return { ok: true };
+
+    const cut = callCut(input.outcome, input.dialog, facts);
+    const cuts = redials.filter((e) => e.payload?.cut);
     const reached = callReached(input.outcome, input.dialog, facts);
-    const note = callNote(input.outcome, facts, reached);
-    await finish(given as any as Row, {
-        ok: reached,
-        text: note,
-        note,
-        extra: {
-            task_id: input.taskId,
-            outcome: input.outcome,
-            seconds: input.seconds,
-            ...(await gptCost(input.gpt, 'order_delegate_voice')),
-            facts,
-            dialog: input.dialog
-                .filter((d) => (d.who === 'bot' || d.who === 'client') && d.text)
-                .slice(0, 60)
-                .map((d) => ({ who: d.who, text: String(d.text).slice(0, 500), t: d.t ?? null })),
-            ended_at: input.endedAt ?? new Date().toISOString(),
-        },
-    });
+    const dialog = input.dialog
+        .filter((d) => (d.who === 'bot' || d.who === 'client') && d.text)
+        .slice(0, 60)
+        .map((d) => ({ who: d.who, text: String(d.text).slice(0, 500), t: d.t ?? null }));
+    const wait = mine.some((e) => e.kind === EV_DELEGATE_RESULT) ? null
+        : redialIn({ cut, outcome: input.outcome, calls: mine.filter((e) => e.kind === EV_DELEGATE_CALL).length, cutsBefore: cuts.length });
+    const extra = {
+        task_id: input.taskId,
+        outcome: input.outcome,
+        seconds: input.seconds,
+        ...(await gptCost(input.gpt, 'order_delegate_voice')),
+        facts,
+        dialog,
+        ended_at: input.endedAt ?? new Date().toISOString(),
+    };
+    if (wait !== null) {
+        await addDelegateEvent({
+            managerId: Number(row.manager_id), planDate: row.plan_date, orderId: Number(row.order_id), kind: EV_DELEGATE_REDIAL, actor: AGENT_NAMES.vasilisa,
+            // Разговор, который надо продолжить: недозвон на перезвоне его не затирает.
+            payload: { ...extra, delegate_id: Number(row.id), cut, wait_minutes: wait, cut_dialog: cut ? dialog : cuts[cuts.length - 1]?.payload?.cut_dialog ?? [] },
+        });
+        return { ok: true };
+    }
+    const note = callNote(input.outcome, facts, reached, { now: cut, before: cuts.length > 0 });
+    await finish(row, { ok: reached, text: note, note, extra });
     return { ok: true };
 }
 
