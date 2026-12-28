@@ -180,7 +180,7 @@ export async function delegateOrders(p: { managerId: number; agent: DelegateAgen
 type OrderRow = {
     order_id: number; number: string; status: string; manager_id: number | null; phone: string | null; email: string | null;
     totalsumm: number | null; data_kontakta: string | null; region: string | null; legal_address: string | null;
-    legal_name: string | null; nick_name: string | null; first_name: string | null; last_name: string | null; patronymic: string | null; items: any;
+    legal_name: string | null; nick_name: string | null; first_name: string | null; last_name: string | null; patronymic: string | null; items: any; comments: string | null;
 };
 
 async function loadOrder(orderId: number): Promise<OrderRow | null> {
@@ -191,7 +191,7 @@ async function loadOrder(orderId: number): Promise<OrderRow | null> {
             'region:raw_payload->delivery->address->>region', 'legal_address:raw_payload->contragent->>legalAddress',
             'legal_name:raw_payload->contragent->>legalName', 'nick_name:raw_payload->customer->>nickName',
             'first_name:raw_payload->>firstName', 'last_name:raw_payload->>lastName', 'patronymic:raw_payload->>patronymic',
-            'items:raw_payload->items',
+            'items:raw_payload->items', 'comments:raw_payload->>managerComment',
         ].join(', '))
         .eq('order_id', orderId)
         .is('crm_deleted_at', null)
@@ -275,15 +275,26 @@ async function orderBrief(given: Row, order: OrderRow): Promise<{ brief: string;
         statusCode: order.status, statusName: String((st as any)?.[0]?.name ?? ''), amount: Number(order.totalsumm ?? 0),
         managerId: order.manager_id, reasonCode: 'contact_today', reasonText: String(given.payload?.reason ?? 'Заказ в плане дня'), weight: 0,
     };
-    const [ctx, letters, sent] = await Promise.all([
+    const [ctx, letters, sent, links] = await Promise.all([
         loadOrderContext(task),
         supabase.from('incoming_emails').select('received_at, subject, body_text, body_html').eq('created_crm_order_number', String(order.number))
             .order('received_at', { ascending: false }).limit(3),
         supabase.from('order_email_sends').select('created_at, subject, body_text').eq('order_number', String(order.number))
             .order('created_at', { ascending: false }).limit(3),
+        supabase.from('call_order_link').select('telphin_call_id').eq('order_id', Number(order.order_id)).order('started_at', { ascending: false }).limit(10),
     ]);
-    const err = letters.error ?? sent.error;
+    const err = letters.error ?? sent.error ?? links.error;
     if (err) throw new Error(err.message);
+    // Сводка Анны бывает недельной давности (заказ 901036, 28.12.2026): свежие записи
+    // менеджера и разговоры даём всегда, а не только когда сводки нет.
+    const callIds = ((links.data ?? []) as any[]).map((l) => l.telphin_call_id).filter(Boolean);
+    const { data: talks, error: talksErr } = callIds.length
+        ? await supabase.from('raw_telphin_calls').select('started_at, transcript').in('telphin_call_id', callIds)
+            .not('transcript', 'is', null).order('started_at', { ascending: false }).limit(3)
+        : { data: [] as any[], error: null };
+    if (talksErr) throw new Error(talksErr.message);
+    const calls = ((talks ?? []) as any[]).map((c) => `${String(c.started_at).slice(0, 10)}: ${String(c.transcript).slice(0, 2000)}`);
+    const comments = String(order.comments ?? '').trim().slice(0, 3000);
     const theirs = ((letters.data ?? []) as any[]).map((l) =>
         `${String(l.received_at).slice(0, 10)}: ${clientPart(String(l.body_text ?? '').trim() || htmlToPlainText(l.body_html)).slice(0, 1500)}`);
     const ours = ((sent.data ?? []) as any[]).map((l) => `${String(l.created_at).slice(0, 10)} «${l.subject}»: ${String(l.body_text ?? '').slice(0, 1000)}`);
@@ -291,6 +302,9 @@ async function orderBrief(given: Row, order: OrderRow): Promise<{ brief: string;
     return {
         brief: [
             renderTaskBrief(task, ctx, null),
+            (comments || calls.length) && 'Ниже — записи и разговоры с датами. Расходятся со сводкой — верь тому, что свежее.',
+            comments && `Комментарии менеджера (свежие сверху):\n${comments}`,
+            calls.length && `Последние разговоры по заказу (кто говорит — размечено ненадёжно):\n${calls.join('\n---\n')}`,
             goods && `Состав заказа:\n${goods}`,
             theirs.length && `Письма клиента (свежие сверху):\n${theirs.join('\n---\n')}`,
             ours.length && `Наши письма клиенту (свежие сверху):\n${ours.join('\n---\n')}`,
@@ -359,7 +373,7 @@ const PLAN_PROMPT = `Менеджер завода ЗМК (металличес�
 
 goal — зачем звоним, одной фразой: что сейчас сдвинет дело (решение по просчёту, оплата счёта, недостающие данные, причина молчания).
 question — главный вопрос клиенту, коротко и по-разговорному, без чисел.
-facts — до 6 коротких фактов, которые помогут ей понять клиента: что заказывали, на чём остановились, о чём говорили раньше. Всё, что попадёт сюда, она может сказать вслух, поэтому не пиши цен, скидок, сроков, себестоимости, наших внутренних оценок и сомнений, почт и телефонов.
+facts — до 6 коротких фактов, которые помогут ей понять клиента: что заказывали, на чём остановились, о чём говорили раньше. Всё, что попадёт сюда, она может сказать вслух, поэтому не пиши цен, скидок, сроков, себестоимости, наших внутренних оценок и сомнений, почт и телефонов. Исключение — перенос или отмена закупки, о которых уже известно от клиента: напиши об этом первым фактом и построй на этом главный вопрос, чтобы не спрашивать заново то, что клиент уже сказал.
 tell — что менеджер в указании поручил сказать клиенту, готовыми для разговора словами; указания нет — пустая строка. Если указание — о чём спросить, поставь это в goal и question.
 
 ${NOTE_RULES}

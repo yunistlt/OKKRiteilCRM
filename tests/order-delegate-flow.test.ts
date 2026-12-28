@@ -10,6 +10,7 @@ vi.mock('@/utils/supabase', () => {
     const rowsOf = (t: string): any[] =>
         t === 'sales_rop_now_event' ? h.events
             : t === 'orders' ? [h.order]
+                : t === 'call_order_link' ? h.calls
                 : t === 'sales_rop_settings' ? Object.entries(h.settings).map(([key, value]) => ({ key, value }))
                     : t === 'raw_telphin_calls' ? h.calls
                         : t === 'order_email_sends' ? h.letters
@@ -21,7 +22,7 @@ vi.mock('@/utils/supabase', () => {
         const f: Array<(r: any) => boolean> = [];
         const run = () => (made ? [made] : act(rowsOf(t).filter((r) => f.every((x) => x(r)))));
         const q: any = {
-            select: () => q, order: () => q, limit: () => q, or: () => q, is: () => q,
+            select: () => q, not: () => q, order: () => q, limit: () => q, or: () => q, is: () => q,
             gt: (c: string, v: any) => { f.push((r) => Number(val(r, c)) > Number(v)); return q; },
             eq: (c: string, v: any) => { f.push((r) => String(val(r, c)) === String(v)); return q; },
             in: (c: string, v: any[]) => { if (c === 'kind' || c === 'key') f.push((r) => v.includes(val(r, c))); return q; },
@@ -162,6 +163,14 @@ describe('Василиса', () => {
         await processDelegate(id, now);
         expect(h.users[0]).toContain('<указание_менеджера>\nскажи, что готовы отгрузить в январе');
         expect(((await claimOrderCall(now)) as any).texts.live.prompt).toContain('Менеджер поручил сказать клиенту (обязательно передай, своими словами и точно по смыслу): Готовы отгрузить в январе');
+    });
+    it('свежие записи менеджера и разговоры доходят до подготовки звонка', async () => {
+        h.order.comments = '25.12.2026 Елена: перенос на 27 год';
+        const { id } = await give('vasilisa');
+        h.answers = [plan];
+        h.calls = [];
+        await processDelegate(id, now);
+        expect(h.users[0]).toContain('25.12.2026 Елена: перенос на 27 год');
     });
     it('готовится, звонит один раз, пишет итог в заказ', async () => {
         const { id } = await give('vasilisa');
