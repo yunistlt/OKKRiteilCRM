@@ -77,9 +77,10 @@ export interface InsightAnalysisResult {
 /**
  * Runs deep analysis on an order to extract structured business insights.
  */
-export async function runInsightAnalysisDetailed(orderId: number): Promise<InsightAnalysisResult> {
+/** `anyStatus` — менеджер передал заказ Василисе или Семёну: перед звонком и письмом сводка нужна и по тендеру (владелец 28.12.2026). */
+export async function runInsightAnalysisDetailed(orderId: number, opts: { anyStatus?: boolean } = {}): Promise<InsightAnalysisResult> {
     // Тендеры Анна не читает — проверка здесь, в единственной двери к платной модели.
-    if (await insightSkippedByStatus(orderId)) return { status: 'skipped_status', insights: null };
+    if (!opts.anyStatus && await insightSkippedByStatus(orderId)) return { status: 'skipped_status', insights: null };
 
     await logAgentActivity('anna', 'working', `Изучаю детали заказа #${orderId}...`);
 

@@ -20,7 +20,7 @@ import { catchUpFreshCalls } from '@/lib/calls/fresh-calls';
 import { loadMissedForManager, type MissedTask } from '@/lib/sales-rop/missed-calls';
 import { formatPhone, isTalk, missedReason, moscowClock, phoneKey } from '@/lib/sales-rop/missed-calls-rules';
 import { botSummary, botWindow } from '@/lib/sales-rop/voicebot-rules';
-import { AGENT_NAMES, DELEGATE_SETTINGS, EV_DELEGATE_CALL, EV_DELEGATE_RESULT, delegationOf, type DelegateAgent, type Delegation } from '@/lib/sales-rop/delegate-rules';
+import { AGENT_NAMES, DELEGATE_SETTINGS, EV_DELEGATE_CALL, EV_DELEGATE_REDIAL, EV_DELEGATE_RESULT, delegationOf, type DelegateAgent, type Delegation } from '@/lib/sales-rop/delegate-rules';
 import { loadMailTasks } from '@/lib/sales-rop/now-mail';
 import { attachBriefs, attachOrigins, datedReason, type PlanBrief } from '@/lib/sales-rop/now-reasons';
 import { isWorkingDay, loadWorkCalendar } from '@/lib/sales-rop/workdays';
@@ -611,7 +611,7 @@ export async function loadNow(params: {
     }
     // Звонок Василисы по переданному заказу — не разговор и не недозвон менеджера: его итог берём из поручения.
     const botCalls = ev.filter((e) => e.kind === EV_DELEGATE_CALL).map((e) => {
-        const res = ev.find((r) => r.kind === EV_DELEGATE_RESULT && Number(r.payload?.task_id) === Number(e.id));
+        const res = ev.find((r) => (r.kind === EV_DELEGATE_RESULT || r.kind === EV_DELEGATE_REDIAL) && Number(r.payload?.task_id) === Number(e.id));
         return {
             orderId: Number(e.order_id),
             ...botWindow({ claimedAt: String(e.payload?.claimed_at ?? e.created_at), endedAt: res ? String(res.payload?.ended_at ?? res.created_at) : null, outcome: res?.payload?.outcome ?? null }),

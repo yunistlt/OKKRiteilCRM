@@ -36,7 +36,7 @@ import { assignManagerForNewOrder } from '@/lib/own-crm/assign-manager';
 import { editOrder } from '@/lib/own-crm/edit-order';
 import { createCallLead } from '@/lib/retailcrm/leads';
 import { EV_DEV_CALL, EV_DEV_RESULT, type DevCardData } from '@/lib/sales-rop/voicebot-dev-rules';
-import { EV_DELEGATE_CALL, EV_DELEGATE_RESULT } from '@/lib/sales-rop/delegate-rules';
+import { EV_DELEGATE_CALL, EV_DELEGATE_REDIAL, EV_DELEGATE_RESULT } from '@/lib/sales-rop/delegate-rules';
 import {
     isBotTask,
     staffText,
@@ -503,13 +503,13 @@ export async function loadVoicebotDay(now = new Date()): Promise<VoicebotDay> {
         supabase
             .from('sales_rop_now_event')
             .select('id, kind, manager_id, order_id, payload, created_at')
-            .in('kind', [EV_BOT_CALL, EV_BOT_RESULT, EV_DEV_CALL, EV_DEV_RESULT, EV_DELEGATE_CALL, EV_DELEGATE_RESULT])
+            .in('kind', [EV_BOT_CALL, EV_BOT_RESULT, EV_DEV_CALL, EV_DEV_RESULT, EV_DELEGATE_CALL, EV_DELEGATE_REDIAL, EV_DELEGATE_RESULT])
             .eq('plan_date', date)
             .order('created_at', { ascending: true }),
     ]);
     const rows = (data ?? []) as any[];
     const results = new Map<string, any>();
-    for (const r of rows) if (r.kind === EV_BOT_RESULT || r.kind === EV_DEV_RESULT || (r.kind === EV_DELEGATE_RESULT && r.payload?.task_id)) results.set(String(r.payload?.task_id), r.payload ?? {});
+    for (const r of rows) if (r.kind === EV_BOT_RESULT || r.kind === EV_DEV_RESULT || r.kind === EV_DELEGATE_REDIAL || (r.kind === EV_DELEGATE_RESULT && r.payload?.task_id)) results.set(String(r.payload?.task_id), r.payload ?? {});
     const calls = rows.filter((r) => r.kind === EV_BOT_CALL || r.kind === EV_DEV_CALL || r.kind === EV_DELEGATE_CALL);
 
     const orderIds = Array.from(new Set(calls.map((c) => Number(c.order_id)).filter((x) => x > 0)));

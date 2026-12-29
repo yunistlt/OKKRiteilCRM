@@ -2,7 +2,7 @@
 import { planBrief } from '@/lib/sales-rop/now-reasons';
 import { describe, expect, it } from 'vitest';
 import {
-    callNote, callReached, delegateProblem, delegationOf, openForCall, orderCallPrompt, orderLetterProblem, personName, type DelegateEvent,
+    callCut, callName, callNote, callReached, delegateProblem, delegationOf, openForCall, orderCallGreeting, orderCallOpening, orderCallPrompt, orderLetterProblem, personName, type DelegateEvent,
 } from '@/lib/sales-rop/delegate-rules';
 import { DEFAULT_NOW_SETTINGS, isDone, orderQueue, pickCurrent, whyHere, clientClock, type QueueItem } from '@/lib/sales-rop/now-rules';
 
@@ -79,6 +79,18 @@ describe('запись в заказ после звонка', () => {
     });
 });
 
+it('обрыв — это не дошли до дела; отказ, просьба перезвонить и ответ — нет', () => {
+    const talk = [{ who: 'client', text: 'Алло' }];
+    expect(callCut('hung_up', talk, { kind: 'client' })).toBe(true);
+    expect(callReached('hung_up', talk, { kind: 'client' })).toBe(false);
+    expect(callCut('hung_up', talk, { kind: 'client', summary: 'Связь прервалась', unfinished: 'yes' })).toBe(true);
+    expect(callCut('hung_up', talk, { kind: 'client', summary: 'Отказались' })).toBe(false);
+    expect(callCut('hung_up', talk, { kind: 'client', callback: 'завтра', unfinished: 'yes' })).toBe(false);
+    expect(callCut('hung_up', talk, { stop: 'не звоните' })).toBe(false);
+    expect(callCut('hung_up', [], {})).toBe(false);
+    expect(callCut('done', talk, { kind: 'client' })).toBe(false);
+});
+
 describe('письмо Семёна без просмотра', () => {
     const source = '900123\nШкаф 1 800×600 — 5 шт.';
     const letter = (text: string, subject = 'По вашему заказу') => ({ subject, text: `${text} ${'Подскажите, пожалуйста, какое решение приняли. '.repeat(2)}` });
@@ -124,9 +136,27 @@ it('заметка в поле имени — не имя', () => {
     expect(personName('Иван', null, 'Петров')).toBe('Иван Петров');
 });
 
+it('по телефону — имя и отчество или имя и фамилия, не всё ФИО', () => {
+    expect(callName('Косаткин Антон Алексеевич')).toBe('Антон Алексеевич');
+    expect(callName('Ксения Анатольевна Гуменюк')).toBe('Ксения Анатольевна');
+    expect(callName('Савин Пётр Ильич')).toBe('Пётр Ильич');
+    expect(callName('Лариса Хоменко')).toBe('Лариса Хоменко');
+    expect(callName('Валерий ИИ-Лид')).toBe('Валерий');
+    expect(callName('Лид')).toBeNull();
+    expect(callName(null)).toBeNull();
+});
+
+it('снявшему трубку завод и себя не называет', () => {
+    expect(orderCallGreeting('Антон Алексеевич')).toBe('Алло, добрый день! Антон Алексеевич?');
+    expect(orderCallOpening('Антон Алексеевич')).not.toContain('ЗМК');
+    expect(orderCallGreeting(null, true)).not.toContain('ЗМК');
+});
+
 it('сценарий звонка: цель и факты есть, пустот шаблона нет', () => {
     const p = orderCallPrompt({ company: 'ООО Ромашка', person: null, orderNumber: '900123', colleague: 'Елена', plan: { goal: 'узнать решение', question: 'Что решили?', facts: ['Считали шкафы'] } });
     expect(p).toContain('ООО Ромашка');
     expect(p).toContain('- Считали шкафы');
     expect(p).not.toMatch(/undefined|null/);
+    expect(p).toContain('сама не произноси');
+    expect(p).not.toContain('ЭТО ПЕРЕЗВОН');
 });

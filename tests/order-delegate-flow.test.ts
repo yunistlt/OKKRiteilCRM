@@ -3,13 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
     events: [] as any[], seq: 100, answers: [] as any[], asked: 0, users: [] as string[], sent: [] as any[], notes: [] as string[], jobs: [] as any[],
-    noteFails: 0, log: new Set<string>(), queue: [] as any[], calls: [] as any[], letters: [] as any[], settings: {} as Record<string, string>, order: {} as any, deliver: true,
+    noteFails: 0, log: new Set<string>(), queue: [] as any[], calls: [] as any[], letters: [] as any[], settings: {} as Record<string, string>, order: {} as any, deliver: true, stale: true, fresh: [] as any[], insight: { status: 'updated' } as any,
 }));
 
 vi.mock('@/utils/supabase', () => {
     const rowsOf = (t: string): any[] =>
         t === 'sales_rop_now_event' ? h.events
             : t === 'orders' ? [h.order]
+                : t === 'call_order_link' ? h.calls
                 : t === 'sales_rop_settings' ? Object.entries(h.settings).map(([key, value]) => ({ key, value }))
                     : t === 'raw_telphin_calls' ? h.calls
                         : t === 'order_email_sends' ? h.letters
@@ -21,7 +22,8 @@ vi.mock('@/utils/supabase', () => {
         const f: Array<(r: any) => boolean> = [];
         const run = () => (made ? [made] : act(rowsOf(t).filter((r) => f.every((x) => x(r)))));
         const q: any = {
-            select: () => q, order: () => q, limit: () => q, or: () => q, is: () => q,
+            select: () => q, not: () => q, order: () => q, limit: () => q, or: () => q, is: () => q,
+            gt: (c: string, v: any) => { f.push((r) => Number(val(r, c)) > Number(v)); return q; },
             eq: (c: string, v: any) => { f.push((r) => String(val(r, c)) === String(v)); return q; },
             in: (c: string, v: any[]) => { if (c === 'kind' || c === 'key') f.push((r) => v.includes(val(r, c))); return q; },
             gte: () => q,
@@ -40,6 +42,8 @@ vi.mock('@/utils/openai', () => ({
     isOpenAIConfigured: () => true,
     getOpenAIClient: () => ({ chat: { completions: { create: async (q: any) => { h.asked += 1; h.users.push(q.messages[1].content); return { model: 'm', usage: {}, choices: [{ message: { content: JSON.stringify(h.answers.shift()) } }] }; } } } }),
 }));
+vi.mock('@/lib/insight-agent', () => ({ runInsightAnalysisDetailed: async (id: number, o: any) => { h.fresh.push([id, o, h.asked]); return h.insight; } }));
+vi.mock('@/lib/sales-rop/anna-day', () => ({ pickStaleSummaries: async (ids: number[]) => (h.stale ? ids : []) }));
 vi.mock('@/lib/ai-usage', () => ({ AiAgent: { SEMEN: 'semen', VASILISA: 'vasilisa' }, recordAiUsage: async () => undefined }));
 vi.mock('@/lib/system-jobs', () => ({ enqueueSystemJob: async (j: any) => { h.jobs.push(j); } }));
 vi.mock('@/lib/own-crm/edit-order', () => ({ appendOrderNote: async (_id: number, note: string, who: string) => { if (h.noteFails-- > 0) throw new Error('база занята'); h.notes.push(`${who}: ${note}`); } }));
@@ -77,7 +81,7 @@ const good = { decision: 'go', reason: '', subject: 'По шкафам', text: '
 
 beforeEach(() => {
     Object.assign(h, {
-        events: [], answers: [], asked: 0, users: [], sent: [], notes: [], jobs: [], noteFails: 0, log: new Set(), calls: [], letters: [], deliver: true,
+        events: [], answers: [], asked: 0, users: [], sent: [], notes: [], jobs: [], noteFails: 0, log: new Set(), calls: [], letters: [], deliver: true, stale: true, fresh: [], insight: { status: 'updated' },
         settings: { now_delegate_semen: 'true', now_delegate_vasilisa: 'true', voicebot_enabled: 'true' },
         order: { order_id: 5, number: '900123', status: 'work', manager_id: 98, first_name: 'Иван', patronymic: 'Петрович', phone: '84951112233', email: 'ivan@client.ru', data_kontakta: '2026-12-23', items: [] },
         queue: [{ orderId: 5, orderNumber: '900123', kind: 'call', block: 'work', client: 'ООО Р', reason: 'Дата контакта сегодня', phone: '84951112233', email: 'ivan@client.ru' }],
@@ -162,6 +166,30 @@ describe('Василиса', () => {
         expect(h.users[0]).toContain('<указание_менеджера>\nскажи, что готовы отгрузить в январе');
         expect(((await claimOrderCall(now)) as any).texts.live.prompt).toContain('Менеджер поручил сказать клиенту (обязательно передай, своими словами и точно по смыслу): Готовы отгрузить в январе');
     });
+    it('перед подготовкой звонка сводка пересчитывается и по тендеру; сбой сводки звонок не срывает', async () => {
+        h.insight = { status: 'failed', errorMessage: 'модель молчит' };
+        const { id } = await give('vasilisa');
+        h.answers = [plan];
+        await processDelegate(id, now);
+        expect(h.fresh).toEqual([[5, { anyStatus: true }, 0]]);
+        expect((await claimOrderCall(now)).task).not.toBeNull();
+    });
+    it('событий после сводки не было — сводку не пересчитывает', async () => {
+        h.stale = false;
+        const { id } = await give('vasilisa');
+        h.answers = [plan];
+        await processDelegate(id, now);
+        expect(h.fresh).toHaveLength(0);
+        expect((await claimOrderCall(now)).task).not.toBeNull();
+    });
+    it('свежие записи менеджера и разговоры доходят до подготовки звонка', async () => {
+        h.order.comments = '25.12.2026 Елена: перенос на 27 год';
+        const { id } = await give('vasilisa');
+        h.answers = [plan];
+        h.calls = [];
+        await processDelegate(id, now);
+        expect(h.users[0]).toContain('25.12.2026 Елена: перенос на 27 год');
+    });
     it('готовится, звонит один раз, пишет итог в заказ', async () => {
         const { id } = await give('vasilisa');
         expect((await claimOrderCall(now)).task).toBeNull();
@@ -177,6 +205,65 @@ describe('Василиса', () => {
         expect(h.notes).toEqual(['Василиса: Звонила клиенту. Оплатят в пятницу.']);
         expect(results()).toHaveLength(1);
         expect(results()[0].payload.ok).toBe(true);
+    });
+    const cutTalk = [{ who: 'client', text: 'Алло, слушаю' }, { who: 'bot', text: 'Звоню по поводу шкафа' }];
+    const min = (m: number) => new Date(now.getTime() + m * 60e3);
+    const cutCall = async () => {
+        const { id } = await give('vasilisa');
+        h.answers = [plan];
+        await processDelegate(id, now);
+        const c = await claimOrderCall(now);
+        const input = { taskId: c.task!.id, outcome: 'hung_up', seconds: 29, facts: { kind: 'client' }, dialog: cutTalk, endedAt: now.toISOString() } as any;
+        expect(await saveOrderCallResult(input)).toEqual({ ok: true });
+        return input;
+    };
+    it('разговор оборвался — перезванивает через две минуты и продолжает, итог один', async () => {
+        const input = await cutCall();
+        await saveOrderCallResult(input);
+        expect(h.events.filter((e) => e.kind === 'delegate_redial')).toHaveLength(1);
+        expect(h.notes).toHaveLength(0);
+        expect((await claimOrderCall(min(0.5))).task).toBeNull();
+        const again = (await claimOrderCall(min(3))) as any;
+        expect(again.task.id).not.toBe(input.taskId);
+        expect(again.texts.live.prompt).toContain('Клиент: Алло, слушаю\nТы: Звоню по поводу шкафа');
+        expect(again.texts.live.opening).toContain('разъединило');
+        expect((await claimOrderCall(min(3))).task).toBeNull();
+        await saveOrderCallResult({ taskId: again.task.id, outcome: 'done', seconds: 60, facts: { kind: 'client', summary: 'Берут' }, dialog: cutTalk } as any);
+        expect(h.notes).toEqual(['Василиса: Звонила клиенту. Берут.']);
+        expect(results()[0].payload.ok).toBe(true);
+    });
+    it('оборвалось дважды — дальше менеджер, разговором не считается', async () => {
+        const input = await cutCall();
+        const again = await claimOrderCall(min(3));
+        await saveOrderCallResult({ ...input, taskId: again.task!.id });
+        expect(results()[0].payload.ok).toBe(false);
+        expect(h.notes[0]).toMatch('дважды оборвался');
+        expect((await claimOrderCall(min(30))).task).toBeNull();
+    });
+    it('на перезвоне не взяли трубку — ещё одна попытка, потом менеджер', async () => {
+        const input = await cutCall();
+        const second = await claimOrderCall(min(3));
+        h.events.forEach((e) => { if (e.kind === 'delegate_redial') e.created_at = min(-10).toISOString(); });
+        await saveOrderCallResult({ ...input, taskId: second.task!.id, outcome: 'no_answer', facts: {}, dialog: [] });
+        expect(results()).toHaveLength(0);
+        expect((await claimOrderCall(min(5))).task).toBeNull();
+        const third = (await claimOrderCall(min(12))) as any;
+        expect(third.texts.live.prompt).toContain('Алло, слушаю');
+        await saveOrderCallResult({ ...input, taskId: third.task.id, outcome: 'no_answer', facts: {}, dialog: [] });
+        expect(results()[0].payload.ok).toBe(false);
+        expect(h.notes).toEqual(['Василиса: Звонила клиенту: разговор оборвался, перезвонила — не дозвонилась. Позвоните сами.']);
+    });
+    it('после обрыва клиенту уже позвонили — не перезванивает, в заказе запись', async () => {
+        await cutCall();
+        h.calls = [{ telphin_call_id: 'x', direction: 'outgoing' }];
+        expect((await claimOrderCall(min(3))).task).toBeNull();
+        expect(h.notes[0]).toMatch('Перезванивать не стала');
+    });
+    it('перезвонить не успела за час — заказ менеджеру', async () => {
+        await cutCall();
+        expect((await claimOrderCall(min(70))).task).toBeNull();
+        expect(results()[0].payload.ok).toBe(false);
+        expect(h.notes[0]).toMatch('перезвонить не успела');
     });
     it('чужой звонок не трогает', async () => {
         expect(await saveOrderCallResult({ taskId: 1, outcome: 'done', seconds: 1, facts: {}, dialog: [] })).toBeNull();
