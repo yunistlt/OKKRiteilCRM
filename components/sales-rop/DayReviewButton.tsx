@@ -4,8 +4,14 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import HelpArticle from '@/components/help/HelpArticle';
+import ReviewDayCalls from '@/components/calls/ReviewDayCalls';
 
 type State = { date?: string; body?: string; note?: string };
+
+/** Чей разбор открыт: руководитель смотрит день менеджера через ?as=. */
+const reviewOf = () => (window.location.pathname.startsWith('/analytics')
+    ? new URLSearchParams(window.location.search).get('as')
+    : null);
 
 export default function DayReviewButton() {
     const [busy, setBusy] = useState(false);
@@ -22,9 +28,7 @@ export default function DayReviewButton() {
         setBusy(true);
         try {
             // Руководитель проверяет день менеджера — разбор того же менеджера, что и план.
-            const as = window.location.pathname.startsWith('/analytics')
-                ? new URLSearchParams(window.location.search).get('as')
-                : null;
+            const as = reviewOf();
             const res = await fetch(`/api/sales-rop/my-review${as ? `?as=${encodeURIComponent(as)}` : ''}`);
             const data = await res.json().catch(() => null);
             if (!res.ok) throw new Error(data?.error || 'Разбор не загрузился');
@@ -70,7 +74,7 @@ export default function DayReviewButton() {
                             </button>
                         </header>
                         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-                            {shown.body ? <HelpArticle content={shown.body} /> : <p className="text-sm text-gray-600">{shown.note}</p>}
+                            {shown.body ? <><HelpArticle content={shown.body} /><ReviewDayCalls as={reviewOf()} /></> : <p className="text-sm text-gray-600">{shown.note}</p>}
                         </div>
                     </div>
                 </div>,

@@ -352,15 +352,33 @@ async function loadFunnel(managerId: number, today: Date): Promise<FunnelStage[]
  * телефонии. Мёртвая таблица отвечает пустотой, а пустота выглядит как
  * «звонков не было», поэтому поломка месяц никого не разбудила.
  */
+export async function loadDayCalls(managerId: number, date: string) {
+    const { data } = await supabase.rpc('sales_rop_day_calls', { p_date: date, p_manager: String(managerId) });
+    // Расшифровку в интерфейс не отдаём: она тут не нужна, а весит.
+    return ((data ?? []) as any[]).map((row) => ({
+        at: String(row.call_at),
+        direction: String(row.direction ?? ''),
+        durationSec: Number(row.duration_sec ?? 0),
+        phone: row.phone ? String(row.phone) : null,
+        orderNumber: row.order_number ? String(row.order_number) : null,
+        /** Привязка установлена или номер заказа угадан по телефону клиента. */
+        orderGuessed: String(row.order_source ?? '') === 'telefon',
+        // Разговором считаем тот звонок, где дозвонились: гудки работой не
+        // являются. Правило одно на систему — `public.call_answered`.
+        answered: Boolean(row.answered),
+        recordingUrl: row.recording_url ? String(row.recording_url) : null,
+    }));
+}
+
 export async function loadMetrics(managerId: number, today: Date) {
     const date = today.toISOString().slice(0, 10);
     const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10);
 
-    const [{ data: dayCalls }, { count: ordersMonth }] = await Promise.all([
+    const [calls, { count: ordersMonth }] = await Promise.all([
         // Тот же список, который вечером разбирает бот-РОП. Счётчик считается по
         // нему, а не отдельным запросом: число и список, из которого оно
         // сложилось, тогда не могут разойтись.
-        supabase.rpc('sales_rop_day_calls', { p_date: date, p_manager: String(managerId) }),
+        loadDayCalls(managerId, date),
         supabase
             .from('orders')
             .select('order_id', { count: 'exact', head: true })
@@ -369,27 +387,12 @@ export async function loadMetrics(managerId: number, today: Date) {
             .gte('created_at', monthStart),
     ]);
 
-    const rows = (dayCalls ?? []) as any[];
-
     return {
-        callsToday: rows.length,
-        // Разговором считаем тот звонок, где дозвонились: гудки работой не
-        // являются. Правило одно на систему — `public.call_answered`.
-        talksToday: rows.filter((row) => row.answered).length,
+        callsToday: calls.length,
+        talksToday: calls.filter((call) => call.answered).length,
         ordersMonth: Number(ordersMonth ?? 0),
         revenueMonth: 0,
-        // Расшифровку в интерфейс не отдаём: она тут не нужна, а весит.
-        calls: rows.map((row) => ({
-            at: String(row.call_at),
-            direction: String(row.direction ?? ''),
-            durationSec: Number(row.duration_sec ?? 0),
-            phone: row.phone ? String(row.phone) : null,
-            orderNumber: row.order_number ? String(row.order_number) : null,
-            /** Привязка установлена или номер заказа угадан по телефону клиента. */
-            orderGuessed: String(row.order_source ?? '') === 'telefon',
-            answered: Boolean(row.answered),
-            recordingUrl: row.recording_url ? String(row.recording_url) : null,
-        })),
+        calls,
     };
 }
 

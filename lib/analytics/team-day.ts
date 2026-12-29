@@ -182,7 +182,7 @@ function planFact(
 }
 
 /** Состав отдела — реестр участников ЗП, как у разбора дня и отчёта по звонкам. */
-async function loadRoster(): Promise<Array<{ id: number; name: string }>> {
+export async function loadRoster(): Promise<Array<{ id: number; name: string }>> {
     const { data: parts } = await supabase.from('salary_participant').select('manager_id');
     const ids = ((parts ?? []) as any[]).map((p) => Number(p.manager_id)).filter((x) => Number.isFinite(x) && x > 0);
     if (!ids.length) return [];
@@ -206,7 +206,7 @@ async function loadRoster(): Promise<Array<{ id: number; name: string }>> {
  * `order_id` — привязывать его к менеджеру заказа нельзя: письмо логиста по
  * чужому заказу записалось бы менеджеру. Считаем тому, кто отправил.
  */
-async function loadSenderManagers(): Promise<Map<string, number>> {
+export async function loadSenderManagers(): Promise<Map<string, number>> {
     const { data } = await supabase
         .from('profiles')
         .select('email, retail_crm_manager_id')
@@ -218,23 +218,33 @@ async function loadSenderManagers(): Promise<Map<string, number>> {
     );
 }
 
+const LETTERS_PAGE = 1000;
+
 /** Письма клиентам по отправителю за период. Автописьма системы не в счёт. */
-async function listLetters(
+export async function listLetters(
     from: string,
     to: string,
     senders: Map<string, number>,
     weekdaysOnly = false,
 ): Promise<Map<number, DayLetter[]>> {
-    const { data } = await supabase
-        .from('order_email_sends')
-        .select('sent_by, created_at, to_email, subject, order_number')
-        .gte('created_at', from)
-        .lt('created_at', to)
-        .order('created_at', { ascending: true })
-        .limit(10000);
+    // Постранично: база отдаёт не больше 1000 строк за раз, а за две недели писем больше.
+    const rows: any[] = [];
+    for (let i = 0; ; i += LETTERS_PAGE) {
+        const { data, error } = await supabase
+            .from('order_email_sends')
+            .select('sent_by, created_at, to_email, subject, order_number')
+            .gte('created_at', from)
+            .lt('created_at', to)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(i, i + LETTERS_PAGE - 1);
+        if (error) throw new Error(error.message);
+        rows.push(...((data ?? []) as any[]));
+        if ((data ?? []).length < LETTERS_PAGE) break;
+    }
 
     const out = new Map<number, DayLetter[]>();
-    for (const r of (data ?? []) as any[]) {
+    for (const r of rows) {
         if (weekdaysOnly) {
             const wd = new Date(r.created_at).getUTCDay();
             if (wd === 0 || wd === 6) continue;

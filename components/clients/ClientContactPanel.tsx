@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Mail, Phone, Loader, Check, ChevronDown, ChevronUp, Pencil } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { FormError } from '@/components/ui/FormError';
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 import LetterMarksLine from '@/components/LetterMarksLine';
 import type { LetterMarks } from '@/lib/email/letter-marks';
 
@@ -34,6 +35,7 @@ export type ContactLogEvent = {
     nextContactAt?: string | null;
     answered?: boolean;
     phone?: string | null;
+    recordingUrl?: string | null;
     marks?: LetterMarks | null;
 };
 
@@ -729,6 +731,7 @@ export default function ClientContactPanel({
                                     )}
                                     {event.marks && <LetterMarksLine marks={event.marks} />}
                                 </span>
+                                {event.recordingUrl && <span className="shrink-0"><CallRecordingButton url={event.recordingUrl} /></span>}
                                 {event.by && <span className="shrink-0 text-gray-500">{event.by}</span>}
                             </div>
                         ))}

@@ -12,6 +12,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSession } from '@/lib/auth';
+import { callKey, recordingsByCallId } from '@/lib/calls/recordings';
 import { getClientDevManagerIds } from '@/lib/client-dev-managers';
 import { mainErrors, checkPrep } from '@/lib/training/talk-rules';
 import { lessonCalls, loadAdmissions, prepTask, startTraining, talkState } from '@/lib/training/talk';
@@ -53,11 +54,13 @@ export async function POST(request: Request) {
     try {
         if (b.action === 'calls') {
             const { calls, failed } = await lessonCalls(who.managerId);
+            const recordings = await recordingsByCallId(calls.map((c) => c.callId));
             return NextResponse.json({
                 failed,
                 calls: calls.map((c) => ({
                     callId: c.callId, startedAt: c.startedAt, seconds: c.seconds, client: c.client,
                     done: c.score.done, total: c.score.total, errors: mainErrors(c.score.items),
+                    recordingUrl: recordings.get(callKey(c.callId)) ?? null,
                 })),
             });
         }

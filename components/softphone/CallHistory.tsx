@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { PhoneIncoming, PhoneOutgoing } from 'lucide-react';
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 
 interface CallHistoryItem {
   id: number;
@@ -10,6 +11,7 @@ interface CallHistoryItem {
   duration?: number | null;
   createdAt: string;
   status: string;
+  recordingUrl?: string | null;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -46,7 +48,8 @@ export function CallHistory() {
     };
 
     fetchCalls();
-    const interval = setInterval(fetchCalls, 30000);
+    // Скрытую вкладку не опрашиваем.
+    const interval = setInterval(() => { if (!document.hidden) void fetchCalls(); }, 30000);
 
     return () => {
       cancelled = true;
@@ -82,7 +85,7 @@ export function CallHistory() {
       ) : (
         <ul className="divide-y divide-gray-100">
           {calls.map((call) => (
-            <li key={`${call.direction}-${call.id}`} className="flex items-center gap-2 px-3 py-2">
+            <li key={`${call.direction}-${call.id}`} className="flex flex-wrap items-center gap-2 px-3 py-2">
               <span className={call.direction === 'incoming' ? 'text-green-600' : 'text-blue-600'}>
                 {call.direction === 'incoming' ? (
                   <PhoneIncoming size={14} />
@@ -103,6 +106,9 @@ export function CallHistory() {
               <span className="font-mono text-xs text-gray-600">
                 {formatDuration(call.duration)}
               </span>
+              {call.recordingUrl && (
+                <span className="text-xs"><CallRecordingButton url={call.recordingUrl} /></span>
+              )}
             </li>
           ))}
         </ul>

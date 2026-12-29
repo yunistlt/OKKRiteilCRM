@@ -1,10 +1,11 @@
 /**
  * Последний разбор дня менеджера — перечитать в любое время (Ярослав,
  * 16.12.2026: утром прочитал и больше не найти). Тот же документ, что
- * показывает шлюз чтения. Руководитель смотрит день менеджера через ?as=.
+ * показывает шлюз чтения. `?calls=1` — вместо текста разговоры того дня с записями. Руководитель смотрит день менеджера через ?as=.
  */
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+import { loadDayCalls } from '@/lib/analytics/my-day';
 import { supabase } from '@/utils/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -33,5 +34,8 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'Разбор не загрузился — попробуйте ещё раз' }, { status: 500 });
     }
     const row = data as { review_date: string; body: string | null } | null;
+    if (new URL(request.url).searchParams.get('calls')) {
+        return NextResponse.json({ calls: row ? await loadDayCalls(managerId, String(row.review_date).slice(0, 10)) : [] });
+    }
     return NextResponse.json({ review: row?.body ? { date: row.review_date, body: row.body } : null });
 }

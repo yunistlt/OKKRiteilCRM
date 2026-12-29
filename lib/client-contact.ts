@@ -233,6 +233,8 @@ export type ClientContactEvent = {
     answered?: boolean;
     /** Для звонка — куда звонили: по нему отмечают «не тот номер». */
     phone?: string | null;
+    /** Для звонка — запись разговора. */
+    recordingUrl?: string | null;
     /** Для письма — открыл ли клиент; null — письмо ушло без отметки. */
     marks?: LetterMarks | null;
 };
@@ -276,7 +278,7 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
     const calls = (callsRes.data ?? []) as any[];
     // Состоялся ли разговор — правило одно на систему: длительность в CDR или
     // запись. Ног у звонка несколько, берём лучшую.
-    const talk = new Map<string, { answered: boolean; durationSec: number | null; ownPhone?: boolean }>();
+    const talk = new Map<string, { answered: boolean; durationSec: number | null; ownPhone?: boolean; recordingUrl: string | null }>();
     if (calls.length) {
         const keys = calls.map((c) => String(c.call_key));
         const { data: raw } = await supabase
@@ -289,11 +291,15 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
             const answered = Boolean(row.recording_url) || cdr.some((c: any) => Number(c?.duration ?? 0) > 0);
             const prev = talk.get(key);
             const sec = row.duration_sec ?? null;
+            // Запись может лежать не на той ноге, что длиннее, — не теряем её.
+            const recordingUrl = row.recording_url ?? prev?.recordingUrl ?? null;
+            if (prev) prev.recordingUrl = recordingUrl;
             if (!prev || (answered && !prev.answered) || (sec ?? 0) > (prev.durationSec ?? 0)) {
                 talk.set(key, {
                     answered: answered || Boolean(prev?.answered),
                     durationSec: sec ?? prev?.durationSec ?? null,
                     ownPhone: ownPhoneFailure(row.raw_payload) !== null,
+                    recordingUrl,
                 });
             }
         }
@@ -312,6 +318,7 @@ export async function loadClientContactLog(clientId: number, limit = 30): Promis
                 by: c.bound_by ?? null,
                 answered,
                 phone: c.phone ?? null,
+                recordingUrl: t?.recordingUrl ?? null,
             };
         }),
         ...((lettersRes.data ?? []) as any[]).map((l) => ({

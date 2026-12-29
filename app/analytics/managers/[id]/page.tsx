@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import CallRecordingButton from '@/components/calls/CallRecordingButton';
 
 const VIOLATION_LABELS: Record<string, string> = {
     'short_call': 'Короткий звонок',
@@ -174,12 +175,25 @@ export default function ManagerProfilePage() {
                     <div className="text-gray-400 text-[10px] md:text-xs font-black uppercase tracking-widest mb-2">Нарушения</div>
                     <div className="text-2xl md:text-4xl font-black text-red-600 tabular-nums">{stats.total_violations}</div>
                 </div>
-                <div className="bg-white p-4 md:p-8 rounded-2xl md:rounded-3xl shadow-xl shadow-gray-200/50 border border-gray-100 col-span-2 relative overflow-hidden">
-                    <div className="relative z-10">
-                        <div className="text-gray-400 text-[10px] md:text-xs font-black uppercase tracking-widest mb-2">Эффективность</div>
-                        <div className="text-2xl md:text-4xl font-black text-blue-600 tabular-nums">{stats.efficiency_percent}%</div>
-                        <div className="mt-1 text-[8px] md:text-xs text-gray-400 font-bold uppercase tracking-wider">~{stats.work_time_minutes} мин активности</div>
+                <div className="bg-white p-4 md:p-8 rounded-2xl md:rounded-3xl shadow-xl shadow-gray-200/50 border border-gray-100 col-span-2">
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        {([
+                            ['Разговоры', stats.contacts?.talks],
+                            ['Минуты', stats.contacts?.minutes],
+                            ['Письма', stats.contacts?.letters],
+                            ['Заказы', stats.contacts?.orders],
+                        ] as Array<[string, number | undefined]>).map(([label, value]) => (
+                            <div key={label}>
+                                <div className="text-gray-400 text-[10px] md:text-xs font-black uppercase mb-2">{label}</div>
+                                <div className="text-2xl font-black text-blue-600 tabular-nums">{value?.toLocaleString('ru-RU') ?? '—'}</div>
+                            </div>
+                        ))}
                     </div>
+                    {stats.contacts && (
+                        <div className="mt-2 text-xs text-gray-400">
+                            {[stats.contacts.from, stats.contacts.to].map((d: string) => d.split('-').reverse().join('.')).join(' – ')}, как в «Детальном отчёте»
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -557,9 +571,7 @@ export default function ManagerProfilePage() {
                                                                             )}
                                                                         </div>
                                                                         {c.record_url && (
-                                                                            <audio controls className="h-8 w-full md:w-[200px] opacity-70 hover:opacity-100 transition-opacity">
-                                                                                <source src={`/api/proxy/audio?url=${encodeURIComponent(c.record_url)}`} type="audio/mpeg" />
-                                                                            </audio>
+                                                                            <CallRecordingButton url={c.record_url} />
                                                                         )}
                                                                     </div>
 
@@ -598,7 +610,7 @@ export default function ManagerProfilePage() {
                                                             {new Date(c.timestamp).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                                                         </div>
                                                         <div className="text-[10px] text-gray-400 font-bold uppercase mt-0.5">
-                                                            {c.duration} сек • {c.is_answering_machine === true ? 'Автоответчик' : c.is_answering_machine === false ? 'Живой' : 'Ожидание'}
+                                                            {c.duration} сек • {!c.answered ? 'Не дозвонились' : c.is_answering_machine === true ? 'Автоответчик' : c.is_answering_machine === false ? 'Живой' : 'Ожидание'}
                                                         </div>
                                                     </div>
 
@@ -627,9 +639,7 @@ export default function ManagerProfilePage() {
                                                 {/* Audio */}
                                                 {c.record_url && (
                                                     <div className="mt-3">
-                                                        <audio controls className="h-8 w-full opacity-80">
-                                                            <source src={`/api/proxy/audio?url=${encodeURIComponent(c.record_url)}`} type="audio/mpeg" />
-                                                        </audio>
+                                                        <CallRecordingButton url={c.record_url} />
                                                     </div>
                                                 )}
                                             </div>
@@ -665,14 +675,12 @@ export default function ManagerProfilePage() {
                                                                 ) : c.is_answering_machine === false ? (
                                                                     <span className="bg-green-100 text-green-700 px-3 md:px-4 py-1.5 rounded-xl md:rounded-2xl text-[9px] md:text-[10px] font-black uppercase tracking-widest ring-1 ring-green-600/20">Живой голос</span>
                                                                 ) : (
-                                                                    <span className="text-gray-300 text-[9px] md:text-[10px] font-bold uppercase tracking-widest italic">Ожидает</span>
+                                                                    <span className="text-gray-300 text-[9px] md:text-[10px] font-bold uppercase tracking-widest italic">{c.answered ? 'Ожидает' : 'Не дозвонились'}</span>
                                                                 )}
                                                             </div>
                                                             {c.record_url && (
                                                                 <div className="pt-2">
-                                                                    <audio controls className="h-8 md:h-10 w-full max-w-[200px] md:max-w-[240px] opacity-80 hover:opacity-100 transition-opacity">
-                                                                        <source src={`/api/proxy/audio?url=${encodeURIComponent(c.record_url)}`} type="audio/mpeg" />
-                                                                    </audio>
+                                                                    <CallRecordingButton url={c.record_url} />
                                                                 </div>
                                                             )}
                                                         </td>
@@ -683,7 +691,7 @@ export default function ManagerProfilePage() {
                                                                 </div>
                                                             ) : (
                                                                 <div className="h-20 md:h-24 flex items-center justify-center border-2 border-dashed border-gray-100 rounded-2xl md:rounded-3xl text-gray-300 font-bold uppercase text-[9px] md:text-[10px] tracking-widest text-center px-4">
-                                                                    В обработке
+                                                                    {c.answered ? 'В обработке' : 'Разговора не было'}
                                                                 </div>
                                                             )}
                                                         </td>

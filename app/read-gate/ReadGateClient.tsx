@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import HelpArticle from '@/components/help/HelpArticle';
+import ReviewDayCalls from '@/components/calls/ReviewDayCalls';
 import { Button } from '@/components/ui/button';
 import { DEFER_REASONS } from '@/lib/read-gate/constants';
 import { FormError } from '@/components/ui/FormError';
@@ -22,6 +23,8 @@ type Props = {
     title: string;
     dateLabel: string | null;
     body: string;
+    /** Документ — разбор дня: под ним можно послушать сами разговоры. */
+    isDayReview: boolean;
 };
 
 /** Раз в сколько секунд страница отчитывается о прочитанном времени. */
@@ -170,6 +173,7 @@ export default function ReadGateClient(props: Props) {
 
             <div className="mt-4">
                 <HelpArticle content={props.body} />
+                {props.isDayReview && <ReviewDayCalls />}
             </div>
 
             {/* Маркер конца: пока он не показан на экране, документ не дочитан. */}

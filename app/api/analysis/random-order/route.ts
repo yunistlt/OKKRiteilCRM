@@ -192,8 +192,9 @@ export async function GET() {
         updatedAt: order.updated_at,
         daysSinceUpdate: Math.round(daysSinceUpdate),
         lastCall: lastCall ? {
-            timestamp: lastCall.timestamp,
-            duration: lastCall.duration,
+            timestamp: lastCall.started_at ?? lastCall.timestamp,
+            duration: lastCall.duration_sec ?? lastCall.duration,
+            recordingUrl: lastCall.recording_url ?? null,
             transcript: lastCall.transcript || 'Нет транскрипта',
             transcriptPreview: (lastCall.transcript || 'Нет транскрипта').substring(0, 500)
         } : null,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/utils/supabase';
+import { callKey, recordingsByCallId } from '@/lib/calls/recordings';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,14 +12,14 @@ export async function GET(req: NextRequest) {
     // Получаем входящие звонки
     const incomingPromise = supabase
       .from('incoming_calls')
-      .select('id, from_number, duration_seconds, status, created_at')
+      .select('id, call_sid, from_number, duration_seconds, status, created_at')
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
 
     // Получаем исходящие звонки
     const outgoingPromise = supabase
       .from('outgoing_calls')
-      .select('id, phone_number, duration_seconds, status, created_at')
+      .select('id, call_sid, phone_number, duration_seconds, status, created_at')
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
 
@@ -35,6 +36,7 @@ export async function GET(req: NextRequest) {
       ...(incomingResult.data || []).map((call: any) => ({
         id: call.id,
         direction: 'incoming' as const,
+        callSid: call.call_sid,
         contactPhone: call.from_number,
         duration: call.duration_seconds,
         status: call.status,
@@ -43,6 +45,7 @@ export async function GET(req: NextRequest) {
       ...(outgoingResult.data || []).map((call: any) => ({
         id: call.id,
         direction: 'outgoing' as const,
+        callSid: call.call_sid,
         contactPhone: call.phone_number,
         duration: call.duration_seconds,
         status: call.status,
@@ -53,9 +56,12 @@ export async function GET(req: NextRequest) {
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
 
+    const page = allCalls.slice(0, limit);
+    const recordings = await recordingsByCallId(page.map((call) => call.callSid));
+
     return NextResponse.json({
       success: true,
-      calls: allCalls.slice(0, limit),
+      calls: page.map(({ callSid, ...call }) => ({ ...call, recordingUrl: recordings.get(callKey(callSid)) ?? null })),
       total: allCalls.length,
     });
   } catch (error) {

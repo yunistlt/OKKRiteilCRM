@@ -34,6 +34,7 @@ export default async function ReadGatePage() {
             title={state.document.title}
             dateLabel={state.document.dateLabel ?? null}
             body={state.document.body}
+            isDayReview={state.document.kind === 'call_review'}
         />
     );
 }

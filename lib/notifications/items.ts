@@ -18,6 +18,8 @@ export type NotificationItem = {
     read: boolean;
     /** Только у задач: чья она. */
     taskSource?: TaskSource | null;
+    /** Только у звонков: запись разговора. */
+    recordingUrl?: string | null;
 };
 
 const KIND_LABEL: Record<NotificationItem['kind'], string> = {
