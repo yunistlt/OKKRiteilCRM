@@ -1,6 +1,6 @@
 import { supabase } from '@/utils/supabase';
 import type { BusinessInsights } from '@/lib/insight-agent';
-import { isCurrentInsight } from '@/lib/insight-source';
+import { isCurrentInsight, lprLabel } from '@/lib/insight-source';
 import { agreedContact } from '@/lib/sales-rop/focus-rules';
 
 /**
@@ -59,7 +59,7 @@ export function renderAnnaForAdvisor(a: AnnaSummary): string {
     const lines = [`СВОДКА АННЫ (аналитик, разобрала заказ, комментарии и звонки${a.computedAt ? `, ${ru(a.computedAt)}` : ''}):`];
     lines.push(i.summary.trim());
     if (i.last_contact_date) lines.push(`Последний живой контакт: ${ru(i.last_contact_date) || i.last_contact_date}`);
-    if (i.lpr?.name) lines.push(`ЛПР: ${i.lpr.name}${i.lpr.role ? `, ${i.lpr.role}` : ''}`);
+    if (i.lpr?.name) lines.push(`${lprLabel(i.lpr)}: ${i.lpr.name}${i.lpr.role ? `, ${i.lpr.role}` : ''}`);
     if (i.timeline) {
         const t = [
             i.timeline.expected_delivery ? `нужно: ${i.timeline.expected_delivery}` : '',

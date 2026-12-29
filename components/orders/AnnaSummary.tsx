@@ -10,10 +10,11 @@
  */
 import type { ReactNode } from 'react';
 import TextWithOrderLinks from '@/components/ui/TextWithOrderLinks';
+import { lprLabel } from '@/lib/insight-source';
 
 type Insights = {
     summary?: string;
-    lpr?: { name?: string | null; role?: string | null } | null;
+    lpr?: { name?: string | null; role?: string | null; influence?: string | null } | null;
     budget?: { amount?: string | null; constraints?: string | null } | null;
     timeline?: { expected_delivery?: string | null; deadlines?: string | null; urgency?: string | null } | null;
     competitors?: string[] | null;
@@ -77,7 +78,7 @@ export default function AnnaSummary({ insights }: { insights: Insights | null | 
             <div className="space-y-1.5">
                 {insights.last_contact_date && <Row label="Последний контакт">{ruDate(insights.last_contact_date)}</Row>}
                 {insights.lpr?.name && (
-                    <Row label="Кто решает">
+                    <Row label={lprLabel(insights.lpr)}>
                         {insights.lpr.name}
                         {insights.lpr.role ? <span className="text-gray-500">, {insights.lpr.role}</span> : null}
                     </Row>
