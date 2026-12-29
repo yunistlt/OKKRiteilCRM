@@ -11,6 +11,7 @@
  */
 import { supabase } from '@/utils/supabase';
 import { getOpenAIBaseUrl, getOpenAIGateHeaders } from '@/utils/openai';
+import { MODELS } from '@/lib/ai/models';
 
 export interface AiBalanceSettings {
     usdToEur: number;
@@ -101,9 +102,10 @@ export async function pingOpenAi(): Promise<{ ok: boolean; quotaExhausted: boole
                 ...(getOpenAIGateHeaders() || {}),
             },
             body: JSON.stringify({
-                model: 'gpt-4o-mini',
+                model: MODELS.fast,
                 messages: [{ role: 'user', content: 'ping' }],
-                max_tokens: 1,
+                max_completion_tokens: 16,
+                reasoning_effort: 'none',
             }),
         });
         if (res.ok) return { ok: true, quotaExhausted: false, status: res.status };

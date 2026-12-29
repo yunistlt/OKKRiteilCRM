@@ -3,6 +3,7 @@ import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { parseRefusals, type Refusal } from '@/lib/sales-rop/refusal';
 import { parseNoContact, renderNoContactBlock, type NoContact, type NoContactDecision } from '@/lib/sales-rop/no-contact';
+import { MODELS } from '@/lib/ai/models';
 
 // Разбор дня по расшифровкам звонков.
 //
@@ -196,7 +197,7 @@ export async function reviewCallDay(
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: prompt.model || 'gpt-4o',
+            model: prompt.model || MODELS.accurate,
             temperature: Number(prompt.temperature ?? 0.3),
             max_tokens: Number(prompt.max_tokens ?? 600),
             messages: [

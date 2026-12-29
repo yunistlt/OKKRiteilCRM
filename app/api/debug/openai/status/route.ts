@@ -2,6 +2,7 @@
 // @ts-nocheck
 import { NextResponse } from 'next/server';
 import { getOpenAIClient, getOpenAIBaseUrl, getOpenAIGateHeaders } from '@/utils/openai';
+import { MODELS } from '@/lib/ai/models';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +24,8 @@ export async function GET() {
         const models = list.data.map(m => m.id);
 
         // Check for required models
-        const hasGpt4oMini = models.some(m => m.includes('gpt-4o-mini'));
+        const hasFast = models.includes(MODELS.fast);
+        const hasAccurate = models.includes(MODELS.accurate);
         const hasWhisper = models.some(m => m.includes('whisper'));
 
         return NextResponse.json({
@@ -34,7 +36,10 @@ export async function GET() {
             gateway_secret_sent: Boolean(getOpenAIGateHeaders()),
             models: {
                 total: models.length,
-                has_gpt4o_mini: hasGpt4oMini,
+                fast: MODELS.fast,
+                has_fast: hasFast,
+                accurate: MODELS.accurate,
+                has_accurate: hasAccurate,
                 has_whisper: hasWhisper
             },
             billing_url: 'https://platform.openai.com/settings/organization/billing/overview'

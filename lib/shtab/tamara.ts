@@ -4,6 +4,8 @@ import { generateEmbedding } from '@/lib/embeddings';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { SHTAB_TOOLS, SHTAB_TOOL_NAMES, executeShtabTool } from '@/lib/shtab/tamara-tools';
 import { formatToolResult } from '@/lib/shtab/tool-format';
+import { resolveModel } from '@/lib/ai/models';
+import { isReasoningModel } from '@/lib/ai/model-compat';
 
 // Разговорный слой Тамары.
 //
@@ -76,22 +78,11 @@ export async function getTamaraPrompt(key: string): Promise<TamaraPrompt> {
         key: data.key,
         systemPrompt: data.system_prompt,
         userPromptTemplate: data.user_prompt_template || '{{question}}',
-        model: data.model || 'gpt-4o-mini',
+        // Имя переводим здесь, а не только при отправке: по нему выбирается путь запроса.
+        model: resolveModel(data.model),
         temperature: Number(data.temperature ?? 0.3),
         maxTokens: Number(data.max_tokens ?? 900),
     };
-}
-
-/**
- * Рассуждающая модель или обычная.
- *
- * Проверяется по имени, а не по списку: список пришлось бы дописывать к каждому
- * релизу, а забытая модель ломается не мягко — запрос с max_tokens отвергается
- * с 400, и разговор молча перестаёт работать. Семейства gpt-5* и o* требуют
- * max_completion_tokens и не принимают температуру, отличную от своей.
- */
-export function isReasoningModel(model: string): boolean {
-    return /^(gpt-5|o[134])/i.test(model.trim());
 }
 
 export type KnowledgeHit = { slug: string; title: string; content: string; source_ref: string; similarity: number };
@@ -319,7 +310,8 @@ async function runViaResponses(opts: {
             input,
             tools,
             reasoning: { effort: opts.effort },
-            max_output_tokens: opts.prompt.maxTokens,
+            // Размышление тратится из того же лимита: прежних 1600 на ответ не хватило бы.
+            max_output_tokens: Math.max(opts.prompt.maxTokens, 6000),
             // Ключ кэша префикса. Без него подряд идущие реплики одного
             // разговора попадают на разные машины и общий кусок контекста —
             // свод, файлы, история — каждый раз считается свежим входом, а он

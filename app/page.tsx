@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { lprLabel } from '@/lib/insight-source';
 
 function PriorityWidget() {
     const [orders, setOrders] = useState<any[]>([]);
@@ -349,7 +350,7 @@ function PriorityWidget() {
                                                     {/* LPR & Core */}
                                                     <div className="space-y-4">
                                                         <div>
-                                                            <p className="text-[10px] font-bold uppercase tracking-widest text-indigo-500 mb-2">ЛПР / Роль</p>
+                                                            <p className="text-[10px] font-bold uppercase tracking-widest text-indigo-500 mb-2">{lprLabel(analysisResults[order.orderId].lpr)}</p>
                                                             <div className="flex items-center gap-2">
                                                                 <span className="text-sm font-bold text-gray-900">
                                                                     {analysisResults[order.orderId].lpr?.name || 'Не выявлен'}

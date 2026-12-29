@@ -17,7 +17,8 @@
  */
 import postgres from 'postgres';
 import dotenv from 'dotenv';
-import OpenAI from 'openai';
+import { getOpenAIClient } from '../utils/openai';
+import { MODELS } from '../lib/ai/models';
 import { generateEmbedding } from '../lib/embeddings';
 
 dotenv.config({ path: '.env.local' });
@@ -75,11 +76,12 @@ const EXTRACTOR_PROMPT = `Ты — методист отдела продаж з
 type Unit = { domain: string; type?: string; customer_utterance: string; manager_response: string; comment?: string };
 type Extraction = { primary_domain: string; roles_swapped?: boolean; role_confidence: string; units?: Unit[] };
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+// Общий клиент: он сам приводит параметры под модель.
+const openai = getOpenAIClient();
 
 async function extract(transcript: string, eventId: number): Promise<Extraction> {
     const r = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+        model: MODELS.fast,
         temperature: 0,
         response_format: { type: 'json_object' },
         messages: [

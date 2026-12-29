@@ -2,11 +2,13 @@
 import { NextResponse } from 'next/server';
 import { getOpenAIClient } from '@/utils/openai';
 import { runInsightAnalysis } from '@/lib/insight-agent';
+import { lprLabel } from '@/lib/insight-source';
 import { getStoredPriorities } from '@/lib/prioritization';
 import { isRealtimePipelineEnabled } from '@/lib/realtime-pipeline';
 import { enqueueOrderRefreshJob } from '@/lib/system-jobs';
 import { supabase } from '@/utils/supabase';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -24,7 +26,7 @@ export async function POST(req: Request) {
 
         // 1. Analyze intent with OpenAI
         const completion = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.fast,
             messages: [
                 {
                     role: 'system',
@@ -423,7 +425,7 @@ export async function POST(req: Request) {
                     }
 
                     const replyText = `**Заказ #${orderId}** проанализирован.\n` +
-                        `ЛПР: ${insights.lpr?.name || 'Неизвестен'} (${insights.lpr?.role || ''})\n` +
+                        `${lprLabel(insights.lpr)}: ${insights.lpr?.name || 'Неизвестен'} (${insights.lpr?.role || ''})\n` +
                         `Резюме: ${insights.summary}\n` +
                         (insights.recommendations ? `\nРекомендации:\n- ${insights.recommendations.join('\n- ')}` : '');
 

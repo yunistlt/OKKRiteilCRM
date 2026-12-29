@@ -79,8 +79,9 @@ import {
     type DelegateAgent,
     type DelegateEvent,
 } from '@/lib/sales-rop/delegate-rules';
+import { MODELS } from '@/lib/ai/models';
 
-const MODEL = 'gpt-5.5';
+const MODEL = MODELS.reasoning;
 const KINDS = [EV_DELEGATE, EV_DELEGATE_READY, EV_DELEGATE_CALL, EV_DELEGATE_REDIAL, EV_DELEGATE_RESULT];
 
 export type DelegateEnabled = Record<DelegateAgent, boolean>;

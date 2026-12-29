@@ -27,8 +27,9 @@ import {
     type LetterDraft,
     type LetterKind,
 } from '@/lib/sales-rop/vasilisa-letter-rules';
+import { MODELS } from '@/lib/ai/models';
 
-const MODEL = 'gpt-5.5';
+const MODEL = MODELS.reasoning;
 
 export type VasilisaLetterJob = {
     taskId: number;

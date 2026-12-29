@@ -5,6 +5,7 @@ import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
 import { catalogCategories, loadDossier, loadSolutionRules, renderDossier, segmentOf } from '@/lib/sales-rop/analyst';
 import type { Task } from '@/lib/sales-rop/rules';
 import { loadAnnaSummary, renderAnnaForAdvisor, type AnnaSummary } from '@/lib/sales-rop/anna';
+import { MODELS } from '@/lib/ai/models';
 
 /**
  * Что сделать по этому заказу сегодня, почему именно это и что предложить.
@@ -290,7 +291,7 @@ export async function adviseTask(task: Task, opts: { force?: boolean; clientKey?
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: prompt.model || 'gpt-4o-mini',
+            model: prompt.model || MODELS.fast,
             temperature: Number(prompt.temperature ?? 0.3),
             max_tokens: Number(prompt.max_tokens ?? 400),
             response_format: { type: 'json_object' },

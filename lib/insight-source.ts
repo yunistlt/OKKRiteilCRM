@@ -15,6 +15,11 @@ export const INSIGHT_SOURCE = 'own_db_2026_12';
  */
 export const INSIGHT_RULES = '2026-12-15';
 
+/** Подпись к человеку из сводки: снабженца не выдаём за того, кто решает. */
+export function lprLabel(lpr: { influence?: string | null } | null | undefined): string {
+    return lpr?.influence === 'influencer' || lpr?.influence === 'technical' ? 'Контактное лицо' : 'Кто решает';
+}
+
 /** Сводка есть и сделана по нынешним правилам. */
 export function isFreshInsight(insights: unknown): boolean {
     return isCurrentInsight(insights) && (insights as { rules?: unknown }).rules === INSIGHT_RULES;

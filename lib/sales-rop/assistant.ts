@@ -15,6 +15,7 @@ import {
     ASSISTANT_ACTION_TOOL_NAMES,
     executeAssistantActionTool,
 } from '@/lib/assistant/action-tools';
+import { MODELS } from '@/lib/ai/models';
 
 // Семён в личке у менеджера.
 //
@@ -68,7 +69,7 @@ async function loadManagerPrompt(key: string): Promise<{ systemPrompt: string; m
     if (data) {
         return {
             systemPrompt: data.system_prompt,
-            model: data.model || 'gpt-4o',
+            model: data.model || MODELS.tools,
             temperature: Number(data.temperature ?? 0.3),
             maxTokens: Number(data.max_tokens ?? DEFAULT_MAX_TOKENS),
         };
@@ -143,11 +144,11 @@ export async function askSemen(params: {
 
     for (let i = 0; i < MAX_TOOL_ITERATIONS; i += 1) {
         const completion = await openai.chat.completions.create({
-            model: prompt.model || 'gpt-4o',
+            model: prompt.model || MODELS.tools,
             // Новые модели требуют другой набор параметров, иначе запрос падает с 400
             // и разговор молча перестаёт работать — см. lib/ai/model-compat.
             ...modelTuning({
-                model: prompt.model || 'gpt-4o',
+                model: prompt.model || MODELS.tools,
                 maxTokens: prompt.maxTokens,
                 temperature: Number(prompt.temperature ?? 0.3),
             }),

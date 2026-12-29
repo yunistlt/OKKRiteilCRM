@@ -17,6 +17,7 @@ import { supabase } from '@/utils/supabase';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { recordOpenAiOk, recordOpenAiQuotaError } from '@/lib/openai-health';
 import { decodeHtmlEntities } from '@/lib/email/html-text';
+import { MODELS } from '@/lib/ai/models';
 
 export const SECRETARY_PROMPT_KEY = 'email_secretary_classifier';
 
@@ -554,7 +555,7 @@ ${body || '(пусто — суть письма может быть во вло
 
     try {
         const completion = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.fast,
             messages: [
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userContent },

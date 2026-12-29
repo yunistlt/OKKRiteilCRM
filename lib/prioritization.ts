@@ -4,6 +4,7 @@ import { supabase } from '@/utils/supabase';
 import { getOpenAIClient } from '../utils/openai';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { productNames } from '@/lib/own-crm/orders';
+import { MODELS } from '@/lib/ai/models';
 
 /**
  * Звонки по заказам — через общую связь call_order_link.
@@ -795,7 +796,7 @@ export async function analyzeOrderWithAI(
     }
 
     const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: MODELS.accurate,
         messages: [{ role: "user", content: prompt }],
         response_format: { type: "json_object" },
         temperature: 0.3

@@ -24,6 +24,7 @@ import { cutForAi } from '@/lib/email/classify';
 import { findOrdersByPhone, phoneTail7 } from '@/lib/orders-by-phone';
 import { bindCallToOrder, existingBinding, pendingOrderChoice } from '@/lib/call-binding';
 import { createCallLead } from '@/lib/retailcrm/leads';
+import { MODELS } from '@/lib/ai/models';
 
 export const CALL_LEAD_PROMPT_KEY = 'sales_call_lead';
 
@@ -195,7 +196,7 @@ export async function classifyCall(transcript: string): Promise<CallVerdict> {
 
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-        model: prompt.model || 'gpt-4o-mini',
+        model: prompt.model || MODELS.fast,
         temperature: Number(prompt.temperature ?? 0),
         max_tokens: Number(prompt.max_tokens ?? 500),
         response_format: { type: 'json_object' },
@@ -306,7 +307,7 @@ export async function matchExistingOrder(
 
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-        model: prompt.model || 'gpt-4o-mini',
+        model: prompt.model || MODELS.fast,
         temperature: Number(prompt.temperature ?? 0),
         max_tokens: Number(prompt.max_tokens ?? 200),
         response_format: { type: 'json_object' },

@@ -14,6 +14,7 @@ import { reviewContract, type ContractReview } from '@/lib/legal/contract-review
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { orderDocumentData } from '@/lib/own-crm/documents';
 import { buildContractText, DEFAULT_PAYMENT_TERMS, type ContractFill } from './contract-template';
+import { MODELS } from '@/lib/ai/models';
 
 export const CONTRACT_STATUS_LABELS: Record<string, string> = {
     draft: 'Черновик',
@@ -66,7 +67,7 @@ export async function renderPaymentTerms(
     try {
         const client = getOpenAIClient();
         const completion = await client!.chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.accurate,
             temperature: 0,
             messages: [
                 {

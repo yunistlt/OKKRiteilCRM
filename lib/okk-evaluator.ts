@@ -21,6 +21,7 @@ import { cachedAiResult } from '@/lib/ai-cache';
 import { cutForAi } from '@/lib/email/classify';
 import { resolveRetailCRMLabel } from '@/lib/retailcrm/mapping';
 import { getOpenAIClient } from '@/utils/openai';
+import { MODELS } from '@/lib/ai/models';
 
 let _openai: OpenAI | null = null;
 const GUIDE_MAP = new Map(OKK_CONSULTANT_GUIDES.map((guide) => [guide.key, guide]));
@@ -565,7 +566,7 @@ async function checkTZWithAI(
             run: async () => {
                 const openai = getOpenAI();
                 const res = await openai.chat.completions.create({
-                    model: 'gpt-4o-mini',
+                    model: MODELS.fast,
                     temperature: 0,
                     response_format: { type: 'json_object' },
                     messages: [
@@ -616,7 +617,7 @@ async function detectRealConversation(
             run: async () => {
                 const openai = getOpenAI();
                 const res = await openai.chat.completions.create({
-                    model: 'gpt-4o-mini',
+                    model: MODELS.fast,
                     temperature: 0,
                     response_format: { type: 'json_object' },
                     messages: [
@@ -1288,7 +1289,7 @@ ${transcript.substring(0, 15000)}`;
             run: async () => {
                 const openai = getOpenAI();
                 const res = await openai.chat.completions.create({
-                    model: 'gpt-4o-mini',
+                    model: MODELS.fast,
                     temperature: 0,
                     response_format: { type: 'json_object' },
                     messages: [
@@ -1348,7 +1349,7 @@ ${transcript.substring(0, 15000)}`;
             script_score_pct,
             evaluator_comment: parsed.evaluator_comment ?? null,
             _meta: {
-                model: 'gpt-4o-mini',
+                model: MODELS.fast,
                 transcript_length: transcript.length,
                 transcript_excerpt: transcript.substring(0, 280),
                 anna_insights_available: Boolean(annaInsights),

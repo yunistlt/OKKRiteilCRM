@@ -41,12 +41,13 @@ import { clientContacts } from './client-activity';
 import { ClientLetterProblem, sendClientLetter } from '@/lib/client-contact';
 import { writeClientHistory } from '@/lib/own-crm/client-history';
 import { enqueueSystemJob } from '@/lib/system-jobs';
+import { MODELS } from '@/lib/ai/models';
 
 /** За сколько дней ищем разговор: письмо обещают в разговоре, шлют в тот же день. */
 const TALK_DAYS = 3;
 /** Столько после набора ждём сам звонок из Телфина: он приходит подкачкой, раз в две минуты. */
 const CALL_WAIT_MINUTES = 15;
-const MODEL = 'gpt-4o-mini';
+const MODEL = MODELS.fast;
 const SITE_URL = 'https://zmktlt.ru/';
 export const DEV_LETTER_REQUEST_MAX = 500;
 

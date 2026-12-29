@@ -4,6 +4,7 @@ import OpenAI from 'openai';
 import { generateEmbedding, formatProductForEmbedding } from './embeddings';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
 import { getOpenAIClient } from '@/utils/openai';
+import { MODELS } from '@/lib/ai/models';
 
 let _openai: OpenAI | null = null;
 function getOpenAI(): OpenAI {
@@ -70,7 +71,7 @@ export class Productologist {
             const html = await res.text();
 
             const completion = await getOpenAI().chat.completions.create({
-                model: 'gpt-4o-mini',
+                model: MODELS.fast,
                 messages: [
                     { 
                         role: 'system', 

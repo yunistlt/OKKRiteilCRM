@@ -3,6 +3,7 @@ import { getOpenAIClient } from '@/utils/openai';
 // ОТВЕТСТВЕННЫЙ: СЕМЁН (Архивариус) — Управление очередью и статусами транскрибации звонков.
 import { supabase } from '@/utils/supabase';
 import { recordAiUsage, AiAgent } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 // const openai = new OpenAI({
 //     apiKey: process.env.OPENAI_API_KEY,
@@ -31,7 +32,7 @@ async function transcribe(audioBuffer: Buffer): Promise<string> {
 
     const transcription = await openai.audio.transcriptions.create({
         file: file,
-        model: "whisper-1",
+        model: MODELS.transcription,
     });
 
     return transcription.text;
@@ -43,7 +44,7 @@ async function transcribe(audioBuffer: Buffer): Promise<string> {
 async function analyzeAnsweringMachine(transcript: string): Promise<{ isAnsweringMachine: boolean; reason: string }> {
     const openai = getOpenAIClient();
     const response = await openai.chat.completions.create({
-        model: "gpt-4o-mini", // Cost efficient for classification
+        model: MODELS.fast, // Cost efficient for classification
         messages: [
             {
                 role: "system",

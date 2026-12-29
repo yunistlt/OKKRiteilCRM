@@ -13,6 +13,7 @@ import {
   parseRuDate,
   type EnforcementDocKind,
 } from './types';
+import { MODELS } from '@/lib/ai/models';
 
 export type ExtractedField = {
   field: string;
@@ -206,7 +207,7 @@ export async function extractByAi(text: string): Promise<ExtractionOutcome> {
   try {
     const client = getOpenAIClient();
     const completion = await client.chat.completions.create({
-      model: process.env.LEGAL_ENFORCEMENT_MODEL || 'gpt-4o-mini',
+      model: process.env.LEGAL_ENFORCEMENT_MODEL || MODELS.accurate,
       temperature: 0,
       response_format: { type: 'json_object' },
       messages: [

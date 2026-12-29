@@ -25,6 +25,7 @@ import { supabase } from '@/utils/supabase';
 import { searchConsultantKnowledge, formatConsultantKnowledgeContext } from '@/lib/okk-consultant-ai';
 import { loadFunnelForecast, loadManagersReport } from '@/lib/sales-rop/planerka';
 import { loadChiefShared, loadSettings } from '@/lib/sales-rop/service';
+import { MODELS } from '@/lib/ai/models';
 
 const MANAGERS_TOOL = {
     type: 'function' as const,
@@ -114,7 +115,7 @@ async function funnelForecast(today: string) {
     return f ? { plan, ...f, forecastPct: plan > 0 ? Math.round((f.forecast / plan) * 100) : null } : { available: false, reason: 'Нет этапа оплаты в справочнике' };
 }
 
-const MODEL = 'gpt-4o';
+const MODEL = MODELS.tools;
 const MAX_STEPS = 8;          // вопрос на планёрке — не расследование: ответ нужен за секунды
 const DEADLINE_MS = 25_000;   // дальше пауза в созвоне становится неловкой — отвечаем, что есть
 const MAX_CHARS = 600;        // ответ произносят вслух

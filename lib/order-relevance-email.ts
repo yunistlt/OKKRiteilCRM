@@ -16,6 +16,7 @@ import { loadOrderItems, type OwnOrderItem } from '@/lib/own-crm/orders';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { recordAiUsage } from '@/lib/ai-usage';
 import { formatRub } from '@/lib/format';
+import { MODELS } from '@/lib/ai/models';
 
 export interface OrderItemLine {
     name: string;
@@ -300,7 +301,7 @@ export async function generateRelevanceEmail(c: PostponedCandidate): Promise<Rel
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.fast,
             messages: [
                 { role: 'system', content: SYSTEM_PROMPT },
                 { role: 'user', content: userPrompt },

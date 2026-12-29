@@ -12,6 +12,7 @@
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { cutForAi } from '@/lib/email/classify';
 import { supabase } from '@/utils/supabase';
+import { MODELS } from '@/lib/ai/models';
 
 /**
  * Правила юротдела: что для нас норма, что повод насторожиться, что
@@ -117,7 +118,7 @@ export async function reviewContract(
         const rules = await legalRules().catch(() => '');
         const client = getOpenAIClient();
         const res = await client.chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.accurate,
             temperature: 0.2,
             response_format: { type: 'json_object' },
             messages: [

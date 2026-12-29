@@ -34,6 +34,7 @@ import { relatedClients } from './clients';
 import { clientCalls } from './client-activity';
 import { resolveOrderRef } from './order-ref';
 import { itemsIntersect, orderItemKeys } from '@/lib/salary/tender-duplicates';
+import { MODELS } from '@/lib/ai/models';
 
 /** Кто переводит заказ сам, без Семёна (решение владельца 11.12.2026). */
 export const DIRECT_TRANSFER_ROLES = ['admin', 'rop'] as const;
@@ -99,7 +100,7 @@ async function claimsByAi(text: string): Promise<TransferClaim[] | null> {
     if (!isOpenAIConfigured()) return null;
     try {
         const completion = await getOpenAIClient().chat.completions.create({
-            model: 'gpt-4o-mini',
+            model: MODELS.fast,
             temperature: 0,
             response_format: { type: 'json_object' },
             messages: [

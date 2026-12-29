@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { supabase } from '@/utils/supabase';
 import { getOpenAIClient, isOpenAIConfigured } from '@/utils/openai';
 import { AiAgent, recordAiUsage } from '@/lib/ai-usage';
+import { MODELS } from '@/lib/ai/models';
 
 // Второй слой бота-РОПа: модель читает досье клиента и говорит, о чём с ним
 // разговаривать.
@@ -240,7 +241,7 @@ export async function analyzeClient(clientKey: string, opts: { force?: boolean }
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: prompt.model || 'gpt-4o-mini',
+            model: prompt.model || MODELS.fast,
             temperature: Number(prompt.temperature ?? 0.4),
             max_tokens: Number(prompt.max_tokens ?? 600),
             response_format: { type: 'json_object' },

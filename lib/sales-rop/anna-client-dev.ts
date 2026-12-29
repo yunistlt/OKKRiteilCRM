@@ -31,6 +31,7 @@ import { buildInsightInput } from '@/lib/insight-input';
 import { loadStatusNames } from '@/lib/own-crm/status-code';
 import { formatIntRu } from '@/lib/format';
 import type { ClientDevCandidate } from '@/lib/sales-rop/client-dev-plan';
+import { MODELS } from '@/lib/ai/models';
 
 /** Через сколько дней Анна заново смотрит уже разобранного клиента. */
 const RECHECK_DAYS = 90;
@@ -259,7 +260,7 @@ async function decide(
 
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-        model: prompt.model || 'gpt-4o-mini',
+        model: prompt.model || MODELS.fast,
         temperature: Number(prompt.temperature ?? 0.2),
         max_tokens: Number(prompt.max_tokens ?? 300),
         response_format: { type: 'json_object' },
