@@ -24,14 +24,33 @@ export function validEmail(v: unknown): string | null {
 }
 
 /**
- * Почта из заказов клиента, когда в карточке её нет. Заказы — от свежих к старым.
- * Сначала заказ с номером, на который звонили: это тот же человек; потом самый свежий с почтой.
+ * Куда писать. Заказы — от свежих к старым.
+ *   1. адрес, который клиент продиктовал;
+ *   2. почта из заказа с номером, на который звонили: это тот же человек;
+ *   3. карточка клиента; 4. самый свежий заказ с почтой.
+ * Карточка — после заказа: 30.12.2026 у «Офис ПРО» в ней стоял мёртвый чужой адрес, письмо вернулось.
  */
-export function emailFromOrders(orders: Array<{ phone?: string | null; email?: string | null }>, calledPhone?: string | null): string | null {
-    const key = phoneKey(calledPhone);
-    const withEmail = orders.filter((o) => validEmail(o.email));
+export function letterAddress(p: {
+    dictated?: string | null;
+    card?: string | null;
+    orders: Array<{ phone?: string | null; email?: string | null }>;
+    calledPhone?: string | null;
+}): string | null {
+    const key = phoneKey(p.calledPhone);
+    const withEmail = p.orders.filter((o) => validEmail(o.email));
     const same = key ? withEmail.find((o) => phoneKey(o.phone) === key) : undefined;
-    return validEmail((same ?? withEmail[0])?.email);
+    return validEmail(p.dictated) ?? validEmail(same?.email) ?? validEmail(p.card) ?? validEmail(withEmail[0]?.email);
+}
+
+/** Адреса из письма почтового сервера «не доставлено». Задержка доставки — ещё не отказ. */
+export function bouncedAddresses(fromEmail: unknown, body: unknown): string[] {
+    if (!/^(mailer-daemon|postmaster)@/i.test(String(fromEmail ?? '').trim())) return [];
+    const found = String(body ?? '')
+        .split(/(?=^Final-Recipient:)/im)
+        .filter((part) => /^Final-Recipient:/i.test(part) && /^Action:\s*failed/im.test(part))
+        .map((part) => validEmail(part.match(/^Final-Recipient:\s*rfc822;\s*<?([^\s>]+)/i)?.[1]))
+        .filter((x): x is string => Boolean(x));
+    return Array.from(new Set(found));
 }
 
 export type LetterDraft = { subject: string; text: string };

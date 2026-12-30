@@ -27,6 +27,7 @@ import { getDepartmentRoutes, isForwardEnabled, isDepartmentRoute, getOrderBlock
 import { sendAppEmail, parseOrderNumberFromSubject } from '@/lib/email';
 import { looksLikeYearNotOrder } from '@/lib/email/order-tag';
 import { createEmailLead } from '@/lib/retailcrm/leads';
+import { reportBouncedLetters } from '@/lib/sales-rop/vasilisa-letter';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -339,6 +340,10 @@ export async function GET(req: Request) {
                 if (error) {
                     // На гонке (две параллельные выборки) возможен unique-violation — не падаем.
                     console.warn('[email-poll] insert warning:', error.message);
+                } else {
+                    // Письмо Василисы вернулось — менеджеру. Приём почты из-за этого не падает.
+                    await reportBouncedLetters(rows).catch((err: any) =>
+                        console.warn('[email-poll] возврат письма не разобран:', err?.message || err));
                 }
                 inserted = rows.length;
             }

@@ -17,9 +17,11 @@ import { sendNotification } from '@/lib/notify/send';
 import { enqueueSystemJob } from '@/lib/system-jobs';
 import { vasilisaSignature, withSignature } from '@/lib/templates/signature';
 import { localToday } from '@/lib/sales-rop/local-day';
+import { formatPhone } from '@/lib/sales-rop/missed-calls-rules';
 import {
     LETTER_WAIT_HOURS,
-    emailFromOrders,
+    bouncedAddresses,
+    letterAddress,
     letterDraft,
     letterHtml,
     letterProblem,
@@ -37,7 +39,7 @@ export type VasilisaLetterJob = {
     clientName: string | null;
     managerId: number | null;
     kind: LetterKind;
-    /** Адрес, который клиент продиктовал и подтвердил; нет — из карточки, потом из заказов. */
+    /** Адрес, который клиент продиктовал и подтвердил; нет — `letterAddress`. */
     email: string | null;
     /** Номер, на который звонили: по нему выбираем почту среди заказов. */
     phone?: string | null;
@@ -121,8 +123,7 @@ async function cardEmail(clientId: number): Promise<string | null> {
     return validEmail((data as any)?.email) ?? validEmail((data as any)?.contact_email);
 }
 
-/** Карточка без почты — берём из заказов клиента (владелец 16.12.2026). */
-async function orderEmail(clientId: number, phone: string | null | undefined): Promise<string | null> {
+async function orderContacts(clientId: number): Promise<Array<{ phone: string | null; email: string | null }>> {
     const { data, error } = await supabase
         .from('orders')
         .select('phone, email')
@@ -132,7 +133,7 @@ async function orderEmail(clientId: number, phone: string | null | undefined): P
         .order('created_at', { ascending: false })
         .limit(50);
     if (error) throw new Error(error.message);
-    return emailFromOrders((data ?? []) as any[], phone);
+    return (data ?? []) as any[];
 }
 
 async function askManager(job: VasilisaLetterJob, why: string): Promise<void> {
@@ -158,7 +159,11 @@ export async function processVasilisaLetter(job: VasilisaLetterJob, now = new Da
     const wait = async (reason: string): Promise<LetterOutcome> =>
         now.getTime() - called.getTime() > LETTER_WAIT_HOURS * 3600e3 ? toManager(reason) : { status: 'wait', reason };
 
-    const to = validEmail(job.email) ?? await cardEmail(job.clientId) ?? await orderEmail(job.clientId, job.phone);
+    const to = validEmail(job.email) ?? letterAddress({
+        card: await cardEmail(job.clientId),
+        orders: await orderContacts(job.clientId),
+        calledPhone: job.phone,
+    });
     if (!to) return toManager('почты нет ни в карточке клиента, ни в его заказах');
     if (!isOpenAIConfigured()) return wait('проверка писем не подключена');
 
@@ -189,4 +194,48 @@ export async function processVasilisaLetter(job: VasilisaLetterJob, now = new Da
         return wait(e?.message ?? 'почта не приняла письмо');
     }
     return { status: 'sent', to, subject: ready.subject, fixed: review.reason };
+}
+
+/** Возврат приходит за минуты, но сервер клиента может держать письмо несколько дней. */
+const BOUNCE_DAYS = 7;
+
+/**
+ * Письмо Василисы вернулось — сообщаем менеджеру клиента (Андрей 30.12.2026).
+ * Зовёт приём почты для только что сохранённых писем, поэтому о каждом возврате пишем один раз.
+ * Обычные письма базу не трогают: адреса ищем только в сообщениях почтового сервера.
+ */
+export async function reportBouncedLetters(
+    mails: Array<{ from_email?: string | null; body_text?: string | null }>,
+    now = new Date(),
+): Promise<number> {
+    const addresses = Array.from(new Set(mails.flatMap((m) => bouncedAddresses(m.from_email, m.body_text))));
+    let reported = 0;
+    for (const to of addresses) {
+        const { data: letters, error } = await supabase
+            .from('client_email_sends')
+            .select('client_key')
+            .eq('to_email', to)
+            .like('client_key', 'vasilisa-letter-%')
+            .gte('created_at', new Date(now.getTime() - BOUNCE_DAYS * 864e5).toISOString())
+            .order('created_at', { ascending: false })
+            .limit(1);
+        if (error) throw new Error(error.message);
+        const taskId = Number(String((letters as any)?.[0]?.client_key ?? '').match(/^vasilisa-letter-(\d+)/)?.[1]);
+        if (!taskId) continue;
+        const { data: call, error: callErr } = await supabase
+            .from('sales_rop_now_event')
+            .select('manager_id, payload')
+            .eq('id', taskId)
+            .maybeSingle();
+        if (callErr) throw new Error(callErr.message);
+        const payload = ((call as any)?.payload ?? {}) as any;
+        await sendNotification(
+            'sales.missed_call_dm',
+            `✉️ ${payload.client_name ?? 'Свой клиент'}: письмо Василисы вернулось — адрес ${to} не принимает почту.\n`
+            + `Уточните почту${payload.phone ? ` по телефону ${formatPhone(String(payload.phone))}` : ''}, исправьте её в карточке клиента и отправьте письмо сами.`,
+            { managerId: (call as any)?.manager_id ?? undefined, fallbackToGroup: true },
+        );
+        reported++;
+    }
+    return reported;
 }
