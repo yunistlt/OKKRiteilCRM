@@ -81,6 +81,16 @@ describe('итог звонка своему клиенту', () => {
         expect(s.leads[0].managerId).toBe(249);
         expect(s.notes[0]).toContain('900777');
     });
+    it('обещала соединить, менеджер не взял трубку, потребность неясная — сообщение без заявки', async () => {
+        await saveDevBotResult(input({ facts: { kind: 'unknown', summary: 'может пригодиться шкаф', transfer: 'менеджер не взял трубку' } }));
+        expect(s.leads).toHaveLength(0);
+        expect(s.notes).toHaveLength(1);
+        expect(s.notes[0]).toContain('обещали');
+    });
+    it('соединить не вышло, но просил не звонить — менеджера не зовём', async () => {
+        await saveDevBotResult(input({ facts: { kind: 'unknown', stop: 'не звоните', transfer: 'все заняты' } }));
+        expect(s.notes).toHaveLength(0);
+    });
     it('соединила по рекламации — заявки на продажу нет', async () => {
         await saveDevBotResult(input({ outcome: 'transferred', answeredBy: '118', facts: { kind: 'unknown' } }));
         expect(s.leads).toHaveLength(0);
