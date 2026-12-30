@@ -144,7 +144,7 @@ export default function DutyModal({ period, monthLabel, onClose }: { period: str
                         </div>
                         <div className="w-24">
                             <label className={labelClass} htmlFor="duty-shifts">Дней</label>
-                            <input id="duty-shifts" type="number" min={0} step={0.5} value={shifts}
+                            <input id="duty-shifts" type="number" min={0} step={0.01} value={shifts}
                                 onChange={(e) => setShifts(Number(e.target.value))} className={`${fieldClass} text-right tabular-nums`} />
                         </div>
                         <div className="flex items-end">
@@ -186,7 +186,10 @@ export default function DutyModal({ period, monthLabel, onClose }: { period: str
                                     <tr key={d.id} className="border-t border-slate-200 hover:bg-slate-50">
                                         <td className="px-4 py-2 tabular-nums">{String(d.work_date).slice(0, 10).split('-').reverse().join('.')}</td>
                                         <td className="px-4 py-2">{nameById(d.manager_id)}</td>
-                                        <td className="px-4 py-2 text-slate-500">{KIND_LABEL[d.kind] || d.kind}</td>
+                                        <td className="px-4 py-2 text-slate-500">
+                                            {KIND_LABEL[d.kind] || d.kind}
+                                            {d.note && <div className="mt-0.5 text-xs text-slate-900">{d.note}</div>}
+                                        </td>
                                         <td className="px-4 py-2 text-right tabular-nums">{d.shifts}</td>
                                         <td className="px-4 py-2 text-right">
                                             <button
@@ -216,7 +219,8 @@ export default function DutyModal({ period, monthLabel, onClose }: { period: str
                             ))}
                         </div>
                     )}
-                    Оклад считается пропорционально отработанным дням. Если по менеджеру записей здесь нет,
+                    Оклад считается пропорционально отработанным дням. Кому платим по часам, ставьте часы, делённые на 8:
+                    4 часа — 0,5 дня. Если по менеджеру записей здесь нет,
                     дни берутся из отпусков в модуле распределения заявок. Открытый период пересчитывается сам,
                     закрытый — нет.
                 </div>
