@@ -291,6 +291,7 @@ class Call:
         self.role = ""              # манера голоса — одна на весь разговор
         self.route = "sales"        # куда: sales / complaint / shipping
         self.transferring = False   # файлы для Asterisk готовы
+        self.missed = ""            # обещала соединить, а не вышло: почему
         self.task_info: dict = {}
         self.facts_prompt = FACTS_PROMPT  # у развития клиентов свой разбор итога
         self.facts: dict = {}
@@ -587,11 +588,7 @@ class Call:
                     pass
             self.w.close()
             pump.cancel()
-            if not self.facts:
-                try:
-                    self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
-                except Exception as e:  # noqa: BLE001
-                    print("заявка не собралась:", e, flush=True)
+            await self.finish_facts()
             data = self.save(outcome)
             if self.task_info.get("inbound"):  # входящий обычным голосом: GPT не подключился
                 state = inbound_state(self.id)
@@ -643,6 +640,16 @@ class Call:
         sales = (self.task_info.get("transfer") or {}).get("sales") or []
         return [str(e) for e in sales if str(e).strip() and str(e) != self.route]
 
+    async def finish_facts(self):
+        """Итог разговора. Соединить не вышло — помечаем: клиенту обещали звонок, ОКК скажет об этом менеджеру."""
+        if not self.facts:
+            try:
+                self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
+            except Exception as e:  # noqa: BLE001
+                print("заявка не собралась:", e, flush=True)
+        if self.missed:
+            self.facts = {**(self.facts or {}), "transfer": self.missed}
+
     async def prepare_transfer(self):
         """Перед переводом: кто свободен, заявка для подсказки, файл со строкой набора для Asterisk."""
         person, spare = self.person(), self.spare_exts()
@@ -654,7 +661,7 @@ class Call:
                 await self.speak(f"{person} сейчас разговаривает. Соединяю вас с менеджером, минутку.")
             free, spare = spare, []
         if not free:
-            self.facts = {**(self.facts or {}), "transfer": "все заняты"}
+            self.missed = "все заняты"
             if not self.closed:
                 await self.speak(BUSY)
             return
@@ -1041,11 +1048,9 @@ class LiveCall(Call):
             pass
         self.w.close()
         pump.cancel()
-        if not self.facts:
-            try:
-                self.facts = await asyncio.to_thread(llm_facts, self.log, self.facts_prompt)
-            except Exception as e:  # noqa: BLE001
-                print("заявка не собралась:", e, flush=True)
+        if live.busy:
+            self.missed = self.missed or "все заняты"
+        await self.finish_facts()
         await closing
         if inbound:
             state = inbound_state(self.id)

@@ -295,7 +295,14 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
         await muteClient((p.card_ids ?? []).map(Number), facts.stop, localToday(now));
         return { ok: true };
     }
-    if (!devHasDemand(input.outcome, facts)) return { ok: true };
+    if (!devHasDemand(input.outcome, facts)) {
+        // Обещала соединить, а не вышло: клиенту сказали «менеджер перезвонит». Потребность неясная — без заявки, но менеджер узнаёт.
+        if (facts.transfer && input.outcome !== 'transferred') {
+            const text = botSummary({ taskId: input.taskId, claimedAt: String(p.claimed_at), endedAt, outcome: input.outcome, facts, seconds: input.seconds });
+            await tellManager(`🤖 ${p.client_name ?? 'Свой клиент'}, ${formatPhone(String(p.phone))}\n${text}\nКлиенту обещали, что менеджер перезвонит. Перезвоните.`, clientManager);
+        }
+        return { ok: true };
+    }
 
     // Соединила с рекламациями, логистом или другим не-продавцом — это не продажа, заявка не нужна.
     const picked = input.outcome === 'transferred' && input.answeredBy ? await leadOwner(input.answeredBy) : null;
@@ -315,17 +322,21 @@ export async function saveDevBotResult(input: BotResultInput, now = new Date()):
 
     if (input.outcome !== 'transferred') {
         const text = botSummary({ taskId: input.taskId, claimedAt: String(p.claimed_at), endedAt, outcome: input.outcome, facts, seconds: input.seconds });
-        try {
-            await sendNotification(
-                'sales.missed_call_dm',
-                `🤖 ${p.client_name ?? 'Свой клиент'}, ${formatPhone(String(p.phone))} (заявка №${lead.number})\n${text}\nПерезвоните клиенту: ему нужна наша продукция.`,
-                { managerId: lead.managerId, fallbackToGroup: true },
-            );
-        } catch (e: any) {
-            console.warn('[voicebot-dev] сообщение менеджеру не ушло:', e?.message);
-        }
+        await tellManager(
+            `🤖 ${p.client_name ?? 'Свой клиент'}, ${formatPhone(String(p.phone))} (заявка №${lead.number})\n${text}\nПерезвоните клиенту: ему нужна наша продукция.`,
+            lead.managerId,
+        );
     }
     return { ok: true };
+}
+
+/** Сообщение менеджеру клиента; менеджера нет — в общую группу. Не ушло — итог звонка всё равно записан. */
+async function tellManager(text: string, managerId: number | null): Promise<void> {
+    try {
+        await sendNotification('sales.missed_call_dm', text, { managerId, fallbackToGroup: true });
+    } catch (e: any) {
+        console.warn('[voicebot-dev] сообщение менеджеру не ушло:', e?.message);
+    }
 }
 
 /** Все номера клиента: из заказа, по которому звоним, затем контактные лица и прочие заказы карточек. */
