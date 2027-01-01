@@ -373,7 +373,7 @@ export async function decideHandoff(params: {
     if (h.state !== 'handed') return { ok: false, reason: 'Решение по заявке уже принято' };
     const why = String(params.reason ?? '').trim();
     if (!params.accept && why.length < 10) {
-        return { ok: false, reason: 'Напишите, почему заявка пустая — одним предложением' };
+        return { ok: false, reason: 'Напишите, почему это не заявка — одним предложением' };
     }
     const step: HandoffEvent = params.accept
         ? { code: 'accepted', name: STATE_NAMES.accepted }

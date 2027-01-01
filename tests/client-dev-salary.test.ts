@@ -76,6 +76,20 @@ describe('ЗП менеджера по развитию клиентов', () =>
         expect(sale.explain).toMatch(/2 продаж/);
     });
 
+    it('декабрь 2026 по часам и одной реальной заявке: 3,72 дня из 23', () => {
+        const r = compose(
+            [
+                { code: 'oklad', params: { oklad: 30000 } },
+                { code: 'dev_handoff_bonus', params: { rate: 2000 } },
+                { code: 'dev_handoff_sale_bonus', params: { rate: 5000 } },
+            ] as any,
+            { ...dev, workedDays: 3.72, devHandoffs: dev.devHandoffs!.slice(0, 1), devHandoffSales: [] },
+            { ...ctx, businessDays: 23 },
+        );
+        const by = Object.fromEntries(r.contributions.map((c) => [c.code, c.amount]));
+        expect(by).toEqual({ oklad: 4852.17, dev_handoff_bonus: 2000, dev_handoff_sale_bonus: 0 });
+    });
+
     it('у менеджера ОП блоки развития дают ноль', () => {
         const r = compose([{ code: 'dev_handoff_bonus', params: { rate: 2000 } }] as any, op, ctx);
         expect(r.contributions[0].amount).toBe(0);
