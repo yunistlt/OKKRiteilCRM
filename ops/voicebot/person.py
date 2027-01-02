@@ -68,14 +68,20 @@ def extension(text: str, staff: list[dict]) -> str:
     return next((e for e in (str(100 + tens + ones), str(100 + tens)) if tens and e in exts), "")
 
 
-def wanted(said: str, question: str, task: dict, blocked=()) -> str:
+def only_connect(said: str) -> bool:
+    """Сказано лишь «соедините, пожалуйста»: с кем — клиент может договорить следом."""
+    return bool(re.fullmatch(r"\W*(?:пожалуйста\W+)?" + CONNECT.pattern + r"(?:\W+(?:меня|пожалуйста))*\W*", said, re.I))
+
+
+def wanted(said: str, question: str, task: dict, blocked=(), by_name: bool = False) -> str:
     """С кем соединить прямо сейчас: добавочный или «sales»; пусто — просьбы нет, разговор ведёт модель.
-    said — что клиент сказал, question — на какую её фразу он отвечал, blocked — с кем уже не вышло или кого нет на линии."""
+    said — что клиент сказал, question — на какую её фразу он отвечал, blocked — с кем уже не вышло или кого нет на линии.
+    by_name — только если клиент назвал человека; «соедините с менеджером» не в счёт."""
     if NOT.search(said):
         return ""
     routes = task.get("transfer") or {}
     owner = str((task.get("owner") or {}).get("ext") or "")
-    anyone = bool(ANYONE.search(said)) or bool(re.fullmatch(r"\W*(?:пожалуйста\W+)?" + CONNECT.pattern + r"(?:\W+(?:меня|пожалуйста))*\W*", said, re.I))
+    anyone = bool(ANYONE.search(said)) or only_connect(said)
     angry = bool(ANGRY.search(said))
     # Имя без «соедините» — тоже просьба, если это весь ответ и она не спрашивала, как его зовут.
     words = [w for w in re.findall(r"[а-яё]+", said.lower()) if w not in ("здравствуйте", "алло", "добрый", "день", "утро", "доброе", "пожалуйста", "а")]
@@ -90,7 +96,7 @@ def wanted(said: str, question: str, task: dict, blocked=()) -> str:
         if TOPIC.search(said) and not angry and who not in special:
             return ""
         return who if who in routes and who not in blocked else ""
-    if not (anyone or angry) or (TOPIC.search(said) and not angry):
+    if by_name or not (anyone or angry) or (TOPIC.search(said) and not angry):
         return ""
     return next((r for r in (owner, "sales") if r and r in routes and r not in blocked), "")
 

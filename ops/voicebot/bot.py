@@ -610,7 +610,11 @@ class Call:
             exts = [str(self.task_info["extension"])]
         return [str(e) for e in exts if str(e).strip()]
 
-    def person_wanted(self, said: str, question: str, tried=None) -> str:
+    def tried_now(self) -> list:
+        """С кем в этом звонке уже не вышло соединить."""
+        return (inbound_state(self.id).get("tried") or []) + ([self.wanted] if self.wanted else [])
+
+    def person_wanted(self, said: str, question: str, tried=None, by_name: bool = False) -> str:
         """Входящий: просит человека или злится — с кем соединить сразу (person.py)."""
         if not self.task_info.get("inbound"):
             return ""
@@ -621,7 +625,7 @@ class Call:
         blocked = self.away_routes() | set(tried)
         # логиста и рекламации набирали видом вопроса, а просят по имени — это один и тот же человек
         blocked |= {str(e) for t in tried for e in (self.task_info.get("transfer") or {}).get(t) or [] if t != "sales"}
-        return wanted(said, question, self.task_info, blocked)
+        return wanted(said, question, self.task_info, blocked, by_name)
 
     def away_routes(self) -> set:
         """Специалисты не на линии: вид и добавочный (по имени Василиса соединяет добавочным)."""
@@ -883,6 +887,9 @@ async def inbound_watcher():
             asyncio.create_task(ready())
 
 
+NAME_WAIT = 2.0  # сказал только «соедините» — столько секунд ждём, с кем
+
+
 class LiveCall(Call):
     """Звонок живым голосом GPT-Live (live.py). Запись, итоги и перевод на менеджера — те же, что у обычного."""
 
@@ -898,13 +905,33 @@ class LiveCall(Call):
                 return "complaint"
             if re.search(r"логист", last, re.I):
                 return "shipping"
-            if owner.get("ext") and re.search(r"ваш\S*\s+менеджер", last, re.I):
-                return str(owner["ext"])
-            return promised(last, self.task_info.get("staff") or []) or "sales"
+            own = str(owner["ext"]) if owner.get("ext") and re.search(r"ваш\S*\s+менеджер", last, re.I) else ""
+            route = own or promised(last, self.task_info.get("staff") or []) or "sales"
+            if route in ("sales", str(owner.get("ext") or "")):
+                # клиент назвал другого человека — идём к нему, что бы она ни сказала (28.12.2026 вместо Симоновой ушёл к Ирине)
+                from person import last_said
+                return self.person_wanted(*last_said(live.log, live.cut), self.tried_now(), by_name=True) or route
+            return route
         ext = promised(last, self.task_info.get("staff") or [])
         if ext:
             return ext
         return "complaint" if re.search(r"рекламац|брак|слома|жалоб|претензи|плох\S* качеств", client, re.I) else "sales"
+
+    def ask_heard(self, live, start: int, pushed: int, tried: list) -> str | None:
+        """Клиент просит человека — куда соединять. None — просьбы нет или ещё не договорил; пусто — имя уже учтено, клиент торопит."""
+        from live import promise
+        from person import last_said, only_connect
+        said, question = last_said(live.log, max(start, live.cut))
+        if not said or promise(live.log[live.cut:]):
+            return None
+        # «Соедините, пожалуйста…» — имя ещё может прийти следом: расшифровка отстаёт от голоса
+        if only_connect(said) and live.t() - live.heard < NAME_WAIT:
+            return None
+        route = self.person_wanted(said, question, tried)
+        if route and pushed and not self.person_wanted(said, question, tried, by_name=True) \
+                and self.person_wanted(*last_said(live.log, live.cut), tried, by_name=True):
+            return ""
+        return route or None
 
     async def run(self):
         head = await self.r.readexactly(3)  # первым кадром Asterisk присылает id звонка
@@ -918,7 +945,7 @@ class LiveCall(Call):
         self.wanted = ""
         inbound = bool(self.task_info.get("inbound"))
         from live import promise
-        from person import hint as person_hint, last_said
+        from person import hint as person_hint
         state = inbound_state(self.id) if inbound else {}
         segment = int(state.get("segments") or 0)
         if inbound:
@@ -1003,9 +1030,10 @@ class LiveCall(Call):
                         continue
                     break
                 if inbound and pushed < 3 and live.heard and live.t() - live.heard > 0.5:
-                    said, question = last_said(live.log, max(heard_to, live.cut))
-                    if said and not promise(live.log[live.cut:]):
-                        route = self.person_wanted(said, question, (state.get("tried") or []) + ([self.wanted] if self.wanted else []))
+                    route = self.ask_heard(live, heard_to, pushed, (state.get("tried") or []) + ([self.wanted] if self.wanted else []))
+                    if route is not None:
+                        if route == "":
+                            heard_to = len(live.log)
                         if route:
                             pushed, heard_to = pushed + 1, len(live.log)
                             print("просит человека, соединяем:", route, flush=True)
